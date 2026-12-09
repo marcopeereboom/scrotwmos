@@ -519,7 +519,8 @@ $(RS)/verified: $(RS)/clean
 	    tr -cd 'a-z0-9\n' | grep -qx "$$w" || \
 	    fail "locale $(ROOTFS_LOCALE) not generated"; \
 	    if [ $(ROOTFS_FLAVOR) = void ]; then for a in chromium firefox gvim \
-	    tmux; do [ -e $(RFS)/usr/bin/$$a ] || fail "no $$a"; done; \
+	    tmux; do $(R) chroot $(RFS) test -e /usr/bin/$$a || \
+	    fail "no $$a"; done; \
 	    ls $(RFS)/usr/lib/dri/*_dri.so > /dev/null 2>&1 || \
 	    fail "no DRI driver in usr/lib/dri"; else \
 	    [ -e $(RFS)/usr/bin/tmux ] || warn "no tmux"; \
