@@ -473,12 +473,18 @@ keys_image_sign(const uint8_t sk[KEYS_SIGN_SK_LEN],
 	h.handoff = meta->handoff;
 	h.version = meta->version;
 	h.date = meta->date;
-	if (keys_random(h.nonce, sizeof(h.nonce)) != 0)
-		return (0);
 	/* sk is seed || public key: the number is the public key's. */
 	keys_image_keynum(sk + KEYS_SIGN_SK_LEN - KEYS_SIGN_PK_LEN, h.keynum);
 	h.image_len = imglen;
 	keys_hash(h.image_sha512, image, imglen);
+	/*
+	 * The nonce is the SHA-512 of the header with a zero nonce, cut to
+	 * its length: one image, header and key sign to the same bytes, so
+	 * two builders of one release make one file.
+	 */
+	keys_image_hdr_encode(&h, out + KEYS_SIG_LEN);
+	keys_hash(dg, out + KEYS_SIG_LEN, KEYS_IMAGE_HDR_LEN);
+	memcpy(h.nonce, dg, sizeof(h.nonce));
 	keys_image_hdr_encode(&h, out + KEYS_SIG_LEN);
 	memcpy(out + KEYS_IMAGE_PREFIX_LEN, image, imglen);
 	/*

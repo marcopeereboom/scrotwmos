@@ -1126,10 +1126,11 @@ int	keys_signify_pubkey(const char *path, uint8_t pk[KEYS_SIGN_PK_LEN],
 /*
  * Sign image under sk into out, [sig || header || image]; out_cap must be
  * >= imglen + KEYS_IMAGE_PREFIX_LEN.  meta gives the version, date, arch
- * and handoff; the format, a fresh nonce, the key's number and the image's
- * length and SHA-512 are filled here.  image must not overlap out.  Returns
- * the signed length, or 0 on failure.  Write path (never in the signed
- * stub).
+ * and handoff; the format, the nonce, the key's number and the image's
+ * length and SHA-512 are filled here.  The nonce is a digest of the rest
+ * of the header, so the same arguments sign to the same bytes.  image must
+ * not overlap out.  Returns the signed length, or 0 on failure.  Write
+ * path (never in the signed stub).
  */
 size_t	keys_image_sign(const uint8_t sk[KEYS_SIGN_SK_LEN],
 	    const struct keys_image_hdr *meta, const uint8_t *image,

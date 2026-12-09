@@ -28,10 +28,11 @@
  * slot table full, and deserialize rejecting a weaponized rounds or an
  * unknown type; the signed image: its header laid big-endian where keys.h
  * says, the decoder's refusals, the key number's known answer, sign's
- * fields, fresh nonce and digest, verify's refusal of every tamper, a
- * wrong key, key number or length; the signify key files read, against
- * signify/ (RFC 8032 test 1's key, written by another implementation):
- * the key with and without its passphrase, and every refusal; and
+ * fields, nonce (the same for the same header) and digest, verify's
+ * refusal of every tamper, a wrong key, key number or length; the signify
+ * key files read, against signify/ (RFC 8032 test 1's key, written by
+ * another implementation): the key with and without its passphrase, and
+ * every refusal; and
  * arc4random_buf is libc's (no zeros), not one of ours.  Links libkeys;
  * low bcrypt rounds keep it fast.
  */
@@ -351,7 +352,7 @@ test_sign_keypair(void)
  * where keys.h says, into a poisoned buffer; the decoder refuses a wrong
  * magic, format or reserved field; the key number is the first bytes of the
  * public key's SHA-512; sign carries the given arch, handoff, version and
- * date and fills the digest, length, key number and a fresh nonce; verify
+ * date and fills the digest, length, key number and the nonce; verify
  * refuses every tamper, a wrong key, a number not the key's, a wrong length,
  * and on every failure leaves the header zeroed.
  */
@@ -428,7 +429,7 @@ test_image_sign(void)
 	tally_check(keys_image_hdr_decode(enc, &h2) == -1,
 	    "image: a reserved field not zero is refused");
 
-	/* Sign: the buffer, what it carries and fills, a fresh nonce. */
+	/* Sign: the buffer, what it carries and fills, the same bytes again. */
 	tally_check(keys_image_sign(sk, &m, img, sizeof(img), sm,
 	    slen - 1) == 0,
 	    "image: a short sign buffer is refused");
@@ -445,10 +446,14 @@ test_image_sign(void)
 	    "image: the header carries the arch, handoff, version, date, key "
 	    "number, length and digest");
 	tally_check(keys_image_sign(sk, &m, img, sizeof(img), sm2,
-	    sizeof(sm2)) ==
-	    slen && memcmp(sm + KEYS_SIG_LEN + 24, sm2 + KEYS_SIG_LEN + 24,
-	    KEYS_IMAGE_NONCE_LEN) != 0,
-	    "image: each signing draws a fresh nonce");
+	    sizeof(sm2)) == slen && memcmp(sm, sm2, slen) == 0,
+	    "image: one image and header sign to the same bytes");
+	m.date++;
+	tally_check(keys_image_sign(sk, &m, img, sizeof(img), sm2,
+	    sizeof(sm2)) == slen && memcmp(sm + KEYS_SIG_LEN + 24,
+	    sm2 + KEYS_SIG_LEN + 24, KEYS_IMAGE_NONCE_LEN) != 0,
+	    "image: another date, another nonce");
+	m.date--;
 
 	/* Verify: good, then every tamper and wrong key refused. */
 	tally_check(keys_image_verify(pk, sm, slen, &h) == 0 &&
@@ -525,9 +530,9 @@ test_image_sign(void)
 
 	/*
 	 * The header's digest, what a slot's config names: the SHA-512 of the
-	 * encoded header alone -- a new nonce is a new digest, the image's
-	 * bytes past the header are not in it -- and nothing short of a
-	 * header is taken.
+	 * encoded header alone -- another header is another digest, the
+	 * image's bytes past the header are not in it -- and nothing short of
+	 * a header is taken.
 	 */
 	{
 		uint8_t	d1[KEYS_IMAGE_SHA_LEN], d2[KEYS_IMAGE_SHA_LEN];
@@ -538,7 +543,7 @@ test_image_sign(void)
 		    "image: the header digest is the header's SHA-512");
 		tally_check(keys_image_hdr_digest(sm2, slen, d2) == 0 &&
 		    memcmp(d1, d2, sizeof(d1)) != 0,
-		    "image: another signing is another header digest");
+		    "image: another header is another header digest");
 		memcpy(work, sm, sizeof(sm));
 		work[KEYS_IMAGE_PREFIX_LEN] ^= 1;
 		tally_check(keys_image_hdr_digest(work, slen, d2) == 0 &&
@@ -2592,7 +2597,7 @@ main(void)
 	uint8_t			buf[KEYS_WRAP_WIRE_LEN];
 	uint8_t			id1[KEYS_ID_LEN], id2[KEYS_ID_LEN];
 
-	tally_plan(404);
+	tally_plan(405);
 	memset(&sa, 0, sizeof(sa));
 	sa.sa_handler = fatal_handler;
 	(void)sigaction(SIGSEGV, &sa, NULL);
