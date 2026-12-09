@@ -1205,10 +1205,8 @@ check-kernel:
 	$(REGRESS)
 	cd regress && SWMTOOL=$(abspath $(SWMTOOL_BIN)) sh test_kernel.sh
 
-check-install.needs = swmtool swmtool-static swm-wl scrotwmctl scrotwmd vmm \
-    ttd swm-exchange kernel
-check-boot.needs = swmtool swmtool-static swm-wl scrotwmctl scrotwmd vmm ttd \
-    swm-exchange kernel
+check-install.needs = swmtool $(BYOL_NEEDS)
+check-boot.needs = swmtool $(BYOL_NEEDS)
 check-keys.needs = libkeys
 
 # The session launcher's tests alone, as root; the installer's alone.

@@ -66,6 +66,11 @@ BYOL_MAN = bin/swm-wl/swm-wl.1 bin/scrotwmctl/scrotwmctl.1 \
 	lib/libswm/scrotwmos.conf.5 installer/swmtool.8 \
 	installer/swmtool-answer.5 vmm/swm-vmm.8 bin/scrotwmd/scrotwmd.8
 
+# The top make's targets that build what byol_take and byol_take_kernel
+# take, but vmm-gfx: a suite that makes the tree has them as its needs.
+BYOL_NEEDS = swm-wl scrotwmctl scrotwmd ttd tt swm-exchange \
+	swmtool-static vmm stub kernel nctx-mesa
+
 # The one list: each file the tree takes, "<from> <to, under the tree>
 # <mode>".  $(call byol_take,<build>,<vmm-gfx or nothing>) is all but
 # the kernel index's, which the top make has as prerequisites too;

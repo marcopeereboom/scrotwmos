@@ -42,8 +42,9 @@ VOID_MEDIA = sudo meson ninja bison flex bc perl openssl-devel \
 	elfutils-devel wayland-protocols python3 xz binutils glibc-devel \
 	libffi-devel expat-devel cryptsetup xfsprogs dosfstools util-linux \
 	bash
-# The proofs (qemu) and the test legs.
-VOID_PROOFS = qemu edk2-ovmf ImageMagick
+# The proofs (qemu) and the test legs: cdrtools has the mkisofs that
+# makes the netplace seed.
+VOID_PROOFS = qemu edk2-ovmf ImageMagick cdrtools
 VOID_LEGS = wlrctl wtype grim xorg-server-xwayland xorg-server-xvfb \
 	xdotool xterm xdpyinfo strace foot gvim
 
