@@ -257,8 +257,10 @@ ll_rule(int rs, const char *path, int flags, uint64_t access)
 
 /*
  * The work's whole environment, so every tool it starts has that alone:
- * PATH run_cmd's, HOME and TMPDIR w, LANG C.  Nothing of the caller's:
- * root's /root is 0700 to the range, and SSH_AUTH_SOCK names a path
+ * PATH run_cmd's, HOME and TMPDIR w, LANG C, and w its working
+ * directory.  Nothing of the caller's: root's /root is 0700 to the
+ * range, and so is the caller's working directory when it is a home;
+ * mkisofs reads .mkisofsrc there and fails.  SSH_AUTH_SOCK names a path
  * socket, which Landlock does not scope, so the work could use root's
  * ssh-agent.  0, or -1 said.
  */
@@ -269,6 +271,10 @@ range_env(const char *w)
 	    setenv("HOME", w, 1) != 0 || setenv("TMPDIR", w, 1) != 0 ||
 	    setenv("LANG", "C", 1) != 0) {
 		warn("environment");
+		return (-1);
+	}
+	if (chdir(w) != 0) {
+		warn("%s", w);
 		return (-1);
 	}
 	return (0);

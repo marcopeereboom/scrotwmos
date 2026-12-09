@@ -35,7 +35,8 @@
  *	       its own maps and ids into its log: 0 100000 65536 for both,
  *	       root, no group, pid 1, no new privileges, no controlling
  *	       tty; its environment PATH, HOME and TMPDIR w, LANG C
- *	       alone, SSH_AUTH_SOCK set here not in it; a file made
+ *	       alone, SSH_AUTH_SOCK set here not in it; its working
+ *	       directory w, not the caller's; a file made
  *	       outside w refused (Landlock), though its directory is
  *	       anyone's; an abstract socket the test listens on, refused
  *	       (Landlock's scope, ABI 6; an older kernel's is said);
@@ -88,7 +89,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define NCHECK_IDS	21
+#define NCHECK_IDS	22
 #define NCHECK_KVM	7
 #define PASS_IDS	"ids"
 #define PASS_KVM	"kvm"
@@ -271,6 +272,17 @@ env_of(char *b, size_t n, const char *w)
 	return (b);
 }
 
+/* The working directory into b (n bytes): w's as "w".  b. */
+static char *
+cwd_of(char *b, size_t n, const char *w)
+{
+	if (getcwd(b, n) == NULL)
+		(void)snprintf(b, n, "?%d", errno);
+	else if (strcmp(b, w) == 0)
+		(void)snprintf(b, n, "w");
+	return (b);
+}
+
 /*
  * The work's own maps, ids and reach into w/console.log: a file outside
  * w, the test's abstract socket, /dev/kvm and /dev/full written and
@@ -280,6 +292,7 @@ static int
 work_ids(const void *arg, const char *w, const char *self)
 {
 	char	p[VMB_PATH], m[256], g[256], gs[64], st[4096], en[512], *nnp;
+	char	cw[VMB_PATH];
 	FILE	*f;
 	int	e, s, a;
 
@@ -300,12 +313,13 @@ work_ids(const void *arg, const char *w, const char *self)
 		return (1);
 	fprintf(f, "uid_map %s gid_map %s uid %d gid %d groups %s pid %d "
 	    "nnp %c tty %ld escape %d abstract %d kvm %d kvmioctl %d full %d "
-	    "fullioctl %d agent %d env %s\n", m, g, (int)getuid(),
+	    "fullioctl %d agent %d cwd %s env %s\n", m, g, (int)getuid(),
 	    (int)getgid(), groups_of(gs, sizeof(gs)), (int)getpid(),
 	    nnp != NULL ? nnp[strcspn(nnp, "01")] : '?', tty_nr(), e, a,
 	    open_err("/dev/kvm", O_RDWR), ioctl_err("/dev/kvm"),
 	    open_err("/dev/full", O_WRONLY), ioctl_err("/dev/full"),
-	    getenv("SSH_AUTH_SOCK") != NULL, env_of(en, sizeof(en), w));
+	    getenv("SSH_AUTH_SOCK") != NULL, cwd_of(cw, sizeof(cw), w),
+	    env_of(en, sizeof(en), w));
 	if (fclose(f) != 0)
 		return (1);
 	return (make(vmb_at(p, sizeof(p), w, "disk.qcow2")) != 0);
@@ -686,6 +700,8 @@ pass_ids(int abi, int dev)
 	    "TMPDIR w, LANG C alone (\"%s\")", b);
 	tally_check(strstr(b, " agent 0 ") != NULL, "SSH_AUTH_SOCK, the "
 	    "caller's, not the work's (\"%s\")", b);
+	tally_check(strstr(b, " cwd w ") != NULL, "the work's working "
+	    "directory w, not the caller's (\"%s\")", b);
 	(void)snprintf(p, sizeof(p), "%s/escape-ids", open_dir);
 	if (abi < 6)
 		tally_skip_note(1, "Landlock ABI %d: no scopes, so an "
