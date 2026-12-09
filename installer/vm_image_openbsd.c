@@ -50,6 +50,7 @@
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -478,21 +479,75 @@ has_socket(pid_t pid, unsigned long ino)
 }
 
 /*
+ * pid, this process's child, as /proc names it.  The work runs in a PID
+ * namespace of its own but with the host's /proc (no mount namespace),
+ * where pid is another process's: /proc/self is this one's host pid,
+ * and its tasks' children files list its children's.  The one whose
+ * NSpid ends in pid.  It, or -1.
+ */
+static pid_t
+proc_pid(pid_t pid)
+{
+	DIR		*d;
+	struct dirent	*e;
+	FILE		*f;
+	char		 p[PATH_MAX], line[256], *s;
+	long		 h, last;
+	pid_t		 found = -1;
+
+	if ((d = opendir("/proc/self/task")) == NULL)
+		return (-1);
+	while (found < 0 && (e = readdir(d)) != NULL) {
+		if (e->d_name[0] == '.')
+			continue;
+		(void)snprintf(p, sizeof(p), "/proc/self/task/%s/children",
+		    e->d_name);
+		if ((f = fopen(p, "re")) == NULL)
+			continue;
+		while (found < 0 && fscanf(f, "%ld", &h) == 1) {
+			FILE	*g;
+
+			(void)snprintf(p, sizeof(p), "/proc/%ld/status", h);
+			if ((g = fopen(p, "re")) == NULL)
+				continue;
+			while (fgets(line, sizeof(line), g) != NULL) {
+				if (strncmp(line, "NSpid:", 6) != 0)
+					continue;
+				last = -1;
+				for (s = strtok(line + 6, " \t\n"); s != NULL;
+				    s = strtok(NULL, " \t\n"))
+					last = strtol(s, NULL, 10);
+				if (last == (long)pid)
+					found = (pid_t)h;
+				break;
+			}
+			(void)fclose(g);
+		}
+		(void)fclose(f);
+	}
+	(void)closedir(d);
+	return (found);
+}
+
+/*
  * The port qemu's hostfwd listens on, 127.0.0.1's: hostfwd's port 0, the
  * kernel's pick at qemu's bind, read back from the LISTEN row of
- * /proc/<pid>/net/tcp whose socket is pid's.  A port picked here and
- * bound by qemu after would leave a local user the time between to take
- * it.  It, or -1: not bound yet.
+ * /proc/<pid>/net/tcp whose socket is pid's, pid as /proc names it
+ * (proc_pid).  A port picked here and bound by qemu after would leave a
+ * local user the time between to take it.  It, or -1: not bound yet.
  */
 static int
-port_of(pid_t pid)
+port_of(pid_t ns_pid)
 {
 	FILE		*f;
 	char		 p[64], line[256];
 	unsigned int	 addr, port, st;
 	unsigned long	 ino;
+	pid_t		 pid;
 	int		 found = -1;
 
+	if ((pid = proc_pid(ns_pid)) < 0)
+		return (-1);
 	(void)snprintf(p, sizeof(p), "/proc/%ld/net/tcp", (long)pid);
 	if ((f = fopen(p, "re")) == NULL)
 		return (-1);
