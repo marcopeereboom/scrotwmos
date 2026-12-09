@@ -926,14 +926,18 @@ udevadm settle --timeout=30 >> "$LOG" 2>&1
 # The boot scrolled by; from here the kernel keeps to its log.
 dmesg -n 1
 
-# A plan on the stick, on metal: swm/plan on its FAT partition (labelled
-# SWMINSTALL, as make install-media labels it), and beside it, if there,
+# The stick's FAT partition (labelled SWMINSTALL, as make install-media
+# labels it), mounted read-only at /run/stick while this runs: the
+# release's VM kernels are on it, not in memory, each checked against
+# their signed index as they are laid (a 2 GiB box holds the rest).
+# Sticks written from one image are alike: of two, either.
+#
+# A plan on it, on metal: swm/plan, and beside it, if there,
 # swm/passwords (a dom0's worlds, as --passwords reads them) and
 # swm/passphrase (byol's password).  Each copied to /run, root's and
-# 0600, and the stick let go: nothing reads it after.  One stick alone:
-# sticks written from one image are alike, and two give none.  The plan's
-# repo is the mirror the network step proves; unattended = yes installs
-# it with no question (below).
+# 0600.  One stick alone: two give no plan.  The plan's repo is the
+# mirror the network step proves; unattended = yes installs it with no
+# question (below).
 STICK=
 UNATTENDED=
 stick_label() {
@@ -947,21 +951,21 @@ stick_label() {
 		esac
 	done
 }
-stick_plan() {
-	# A USB stick comes after udev settles: up to 15 s for it.
-	_t=0
+# A USB stick comes after udev settles: up to 15 s for it.
+_t=0
+stick_label
+while [ "$_n" -eq 0 ] && [ "$_t" -lt 15 ]; do
+	sleep 1
+	_t=$((_t + 1))
 	stick_label
-	while [ "$_n" -eq 0 ] && [ "$_t" -lt 15 ]; do
-		sleep 1
-		_t=$((_t + 1))
-		stick_label
-	done
+done
+mkdir -p /run/stick
+[ "$_n" -gt 0 ] && mount -t vfat -o ro,nosuid,nodev,noexec,umask=077 \
+    "$_dev" /run/stick >> "$LOG" 2>&1 ||
+    failed "the stick (SWMINSTALL) does not mount: the VM kernels are on it"
+stick_plan() {
 	[ "$_n" -eq 1 ] || { tell "stick: $_n partitions labelled SWMINSTALL:" \
 	    "no plan read ($(ls /sys/class/block | tr '\n' ' '))"; return 0; }
-	mkdir -p /run/stick
-	mount -t vfat -o ro,nosuid,nodev,noexec "$_dev" /run/stick \
-	    >> "$LOG" 2>&1 || { tell "stick: $_dev does not mount"
-	    rmdir /run/stick; return 0; }
 	[ -f /run/stick/swm/plan ] || tell "stick: no swm/plan"
 	if [ -f /run/stick/swm/plan ]; then
 		( umask 077
@@ -972,8 +976,6 @@ stick_plan() {
 		      cp /run/stick/swm/passphrase /run/passphrase ) &&
 		    STICK=1
 	fi
-	umount /run/stick
-	rmdir /run/stick
 }
 if [ -z "$PROOF" ]; then
 	stick_plan

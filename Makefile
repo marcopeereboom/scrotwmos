@@ -2692,7 +2692,9 @@ $(KOBJ)/host/arch/$(KARCH)/boot/$(KIMAGE): $(KOUT)/dom0root.done \
 # INSTALLER_SEC for a key directory); then the image: one MBR partition of
 # type 0xef (an MBR, not a GPT: the image goes to a stick of any size, and a
 # GPT's backup header would sit at the image's end), FAT, swminstall as the
-# loader and the signed PE beside it, and its sha256.  The package install,
+# loader, the signed PE beside it and the release's VM kernels, and its
+# sha256.  The kernels are read from the stick, not from memory: the
+# signed index checks each as it is laid, and a 2 GiB box boots the PE.  The package install,
 # the tree's ownership and the loop mount are root's (sudo -n); the rest is
 # the user's.  RELEASE_OUT is the release it stages, MEDIA_OUT the image.
 # Set here, before a rule names the release's files: make expands a
@@ -2819,11 +2821,12 @@ $(MEDIA_DIR)/media-key: $(VERSION_FILE) \
 	    '$(word 2,$(file <$(VERSION_FILE)))'; } > $@
 
 # swmtool and its manuals (man swmtool, man swmtool-answer: mandoc as
-# man), the release (byol's tree and the worlds' repo with it), and
-# media-init as /init; poweroff, halt and reboot, as the media has no init
+# man), the release (byol's tree and the worlds' repo with it; its VM
+# kernels a link to the stick's, media-init mounts it), and media-init
+# as /init; poweroff, halt and reboot, as the media has no init
 # system to ask.
 $(LIVE)/.staged: $(LIVE)/.base $(SWMTOOL_STATIC) $(MEDIA_DIR)/media-key \
-    $(RELEASE_FILES) scripts/appliance/media-init scripts/appliance/media-power \
+    $(filter-out $(REL)/kernels/index.sig,$(RELEASE_FILES)) scripts/appliance/media-init scripts/appliance/media-power \
     installer/swmtool.8 installer/swmtool-answer.5
 	@echo "install-media: swmtool, the release, media-init"
 	@$(call no_test_build,$(RELEASE_KEY),install-media,$(SWMTOOL_STATIC) \
@@ -2845,7 +2848,7 @@ $(LIVE)/.staged: $(LIVE)/.base $(SWMTOOL_STATIC) $(MEDIA_DIR)/media-key \
 	cp -R $(REL)/byol $(LIVE)/opt/scrotwmos/release/byol
 	rm -f $(LIVE)/opt/scrotwmos/release/byol/.made
 	cp -R $(REL)/repo $(LIVE)/opt/scrotwmos/release/repo
-	cp -R $(REL)/kernels $(LIVE)/opt/scrotwmos/release/kernels
+	ln -s /run/stick/kernels $(LIVE)/opt/scrotwmos/release/kernels
 	install -m 0755 scripts/appliance/media-init $(LIVE)/init
 	install -m 0755 scripts/appliance/media-power \
 	    $(LIVE)/opt/scrotwmos/bin/poweroff
@@ -2925,8 +2928,9 @@ $(MEDIA_DIR)/installer.signed: $(call KDONE,installer) \
 # The image.  The partition is filled as root, through a loop device; the
 # signed PE is read as the user and written by root.
 $(MEDIA_OUT): $(MEDIA_DIR)/installer.signed $(BUILDDIR)/swmstub/swminstall.efi \
-    $(HOST_MANIFEST)
-	@mib=$$(( $$(stat -c %s $<) / 1048576 + 64 )); [ $$mib -ge 256 ] || \
+    $(HOST_MANIFEST) $(REL)/kernels/index.sig
+	@mib=$$(( ($$(stat -c %s $<) + $$(du -sb $(REL)/kernels | cut -f1)) / \
+	    1048576 + 64 )); [ $$mib -ge 256 ] || \
 	    mib=256; echo "install-media: $@ (ESP $$mib MiB)"; \
 	rm -f $@ $@.tmp && truncate -s "$$(( mib + 2 ))M" $@.tmp && \
 	printf 'label: dos\nstart=1MiB, size=%sMiB, type=ef, bootable\n' \
@@ -2944,8 +2948,9 @@ $(MEDIA_OUT): $(MEDIA_DIR)/installer.signed $(BUILDDIR)/swmstub/swminstall.efi \
 		mount "$${loop}p1" "$$mnt"; \
 		install -d "$$mnt/EFI/BOOT"; \
 		cp "$$2" "$$mnt/EFI/BOOT/BOOTX64.EFI"; \
+		cp -R "$$3" "$$mnt/kernels"; \
 		cat > "$$mnt/installer.signed"; sync' \
-	    sh $@.tmp $(BUILDDIR)/swmstub/swminstall.efi
+	    sh $@.tmp $(BUILDDIR)/swmstub/swminstall.efi $(REL)/kernels
 	mv $@.tmp $@
 	@echo "install-media: done -> $@"
 # Its digest beside it, by its own name: sha256sum -c in its directory

@@ -147,9 +147,9 @@ block_scan(const char *sysroot, const char *devroot, struct blockdev *out,
 	/*
 	 * The label names the stick this runs from only when one disk
 	 * carries it: sticks written from one image are alike byte for
-	 * byte, and nothing reads the stick after boot (the installer runs
-	 * from memory), so none of them is the media.  Being removable, a
-	 * rule never picks one; the operator names it.
+	 * byte, so none of them is the media.  Being removable, a rule never
+	 * picks one; the operator names it, and the one media-init mounted
+	 * (the VM kernels on it) is in use and never taken.
 	 */
 	if (media > 1)
 		for (i = 0; i < n; i++)
