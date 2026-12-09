@@ -114,7 +114,7 @@
 #                       beside the stick (a virtio disk, there before
 #                       USB is): each boot must take the stick's
 #                       swmdata, on the disk the stub booted from, and
-#                       name that disk's as not taken
+#                       read no partition table but that disk's
 set -u
 
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -350,14 +350,22 @@ fw_why() {
 }
 
 # <boot log>: the stub named the image's ESP as the boot partition, and
-# with another install's disk beside it (OTHER_DISK) the dom0 named that
-# disk's swmdata as not this machine's, and did not take it.  Why not.
+# with another install's disk beside it (OTHER_DISK) the dom0 read the
+# partition table of the boot disk alone: the kernel reads a disk's table
+# only when the dom0 asks, and the dom0 asks for the boot disk's.  So the
+# other disk's swmdata is never seen, and never taken.  Why not.
 boot_disk_why() {
 	tr -d '\r' < "$1" > "$W/boot.log"
 	grep -aq "monitor: the boot partition: $ESP_GUID\$" "$W/boot.log" ||
 	    { echo "the boot partition was not $ESP_GUID"; return; }
-	[ -z "$OTHER_DISK" ] || grep -aqE "dom0 init: labelled 'swmdata', not on the boot disk: /dev/[a-z0-9]+: not this machine's, not taken\$" "$W/boot.log" ||
-	    echo "the other install's swmdata was not named and left"
+	[ -n "$OTHER_DISK" ] || return
+	_bd=$(sed -n "s|^.*dom0 init: the boot disk /dev/\([a-z0-9]*\): its partitions asked\$|\1|p" \
+	    "$W/boot.log" | head -1)
+	[ -n "$_bd" ] || { echo "the boot disk's partitions were not asked"; return; }
+	# The kernel's line for each table it read: "[ t]  sda: sda1 ...".
+	_rd=$(sed -n "s|^\[ *[0-9.]*\]  *\([a-z][a-z0-9]*\): \1p*[0-9].*$|\1|p" \
+	    "$W/boot.log" | grep -vx "$_bd" | head -1)
+	[ -z "$_rd" ] || echo "the dom0 read the partition table of $_rd, not the boot disk"
 }
 
 # <boot log> <session>: the network.  ab and the decoy: the net VM was given
