@@ -46,7 +46,7 @@ set -u
 MEDIA_INIT="$(cd "$(dirname "$0")" && pwd)/../scripts/appliance/media-init"
 
 . "$(dirname "$0")/tally.sh"
-PLAN=56
+PLAN=61
 
 [ -r "$MEDIA_INIT" ] || skip "no media-init"
 
@@ -86,6 +86,15 @@ pkill() { :; }
 links_up() { :; }
 addr_off() { :; }
 wifi_dev() { :; }
+# The wired cards: TBNIC's eth0 on Thunderbolt, GRPNIC's eth2 in a
+# shared IOMMU group; with BOTH an eth1 the dom0 can use, with USBNIC a
+# USB card (dev.vm's).
+wired_dev() {
+	[ -z "$TBNIC" ] || echo "0000:05:00.0 eth0"
+	[ -z "$BOTH" ] || echo "0000:06:00.0 eth1"
+	[ -z "$GRPNIC" ] || echo "0000:07:00.0 eth2"
+	[ -z "$USBNIC" ] || echo "usb eth3"
+}
 wired_if() { [ -n "$NOWIRED" ] || echo eth0; }
 wifi_if() { [ -z "$RADIO" ] || echo wlan0; }
 wifi_join() { echo "joined${1:+, back}" >> "$OUT"; }
@@ -95,7 +104,18 @@ net_try() { echo "tried" >> "$OUT"; }
 console_keyboard() { [ -f "$KEYMAPS/$1.xkb" ]; }
 # survey --iommu: an IOMMU on unless NOIOMMU.
 SWMTOOL=swmtool
-swmtool() { [ "$1 $2" = "survey --iommu" ] && [ -z "$NOIOMMU" ]; }
+# survey --nic: the card on Thunderbolt said, any other nothing.
+swmtool() {
+	case "$1 $2" in
+	"survey --iommu") [ -z "$NOIOMMU" ] ;;
+	"survey --nic")
+		case $3 in
+		0000:05:00.0) echo "$3 8086:15f3: on Thunderbolt" ;;
+		0000:07:00.0) echo "$3 8086:15b8: IOMMU group shared" ;;
+		usb) echo "survey --nic asked of a USB card" ;;
+		esac ;;
+	esac
+}
 EOF
 
 # ask <answers> <function> [radio] [address]: the function run, its
@@ -108,7 +128,8 @@ ask() {
 	rm -f "$W/run/"*
 	MEDIA_INIT=$MEDIA_INIT RUN=$W/run BLOCK=$W/block KEYMAPS=$W/keymaps \
 	    OUT=$W/out RADIO=${3:-} ADDR=${4:-} TASK=$T NOWIRED=$NOW \
-	    NOIOMMU=${NOIOMMU:-} \
+	    NOIOMMU=${NOIOMMU:-} TBNIC=${TBNIC:-} BOTH=${BOTH:-} \
+	    GRPNIC=${GRPNIC:-} USBNIC=${USBNIC:-} \
 	    sh -c '. "$1"; exec 5< "$2"; '"$2" sh "$W/h.sh" "$W/in" \
 	    > /dev/null 2>&1
 	RC=$?
@@ -190,6 +211,35 @@ ask 'n\n' net_ask radio
 grep -q '(W)ired, W(i)-Fi or (N)o network? \[w\] ' "$W/out" &&
     pass "network: Wi-Fi in the menu with a radio" ||
     fail "network: $(cat "$W/out")"
+# A wired card on Thunderbolt alone: said, the box has no network after
+# install; one the dom0 uses beside it: nothing said.
+TBNIC=1
+ask '\n' net_ask
+grep -q "This network card works now, not after install (eth0,\
+ 0000:05:00.0 8086:15f3: on Thunderbolt). Plug in another card, or go\
+ on." "$W/out" && pass "network: a Thunderbolt card alone said" ||
+    fail "network: Thunderbolt alone: $(cat "$W/out")"
+BOTH=1
+ask '\n' net_ask
+! grep -q "not after install" "$W/out" &&
+    pass "network: a Thunderbolt card beside a usable one: nothing said" ||
+    fail "network: Thunderbolt beside: $(cat "$W/out")"
+BOTH= USBNIC=1
+ask '\n' net_ask
+! grep -q "not after install" "$W/out" &&
+    ! grep -q "asked of a USB card" "$W/out" &&
+    pass "network: a Thunderbolt card beside a USB one: nothing said" ||
+    fail "network: Thunderbolt beside USB: $(cat "$W/out")"
+TBNIC= USBNIC= GRPNIC=1
+ask '\n' net_ask
+grep -q "not after install (eth2, 0000:07:00.0 8086:15b8: IOMMU group\
+ shared)" "$W/out" && pass "network: a card in a shared group alone said" ||
+    fail "network: shared group alone: $(cat "$W/out")"
+GRPNIC=
+ask '\n' net_ask
+! grep -q "not after install" "$W/out" &&
+    pass "network: a usable card alone: nothing said" ||
+    fail "network: usable: $(cat "$W/out")"
 NOW=1
 ask '' net_ask
 [ "$RC" = 12 ] && ! grep -q '? \[' "$W/out" &&

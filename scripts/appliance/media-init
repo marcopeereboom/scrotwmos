@@ -182,6 +182,21 @@ wifi_dev() {
 	done | sort | sed -n 1p
 }
 
+# The wired cards, "<where> <interface>" each, sorted: the Ethernet
+# links with no radio and a device.  <where> is a PCI function's address,
+# or "usb" for a card the installed box gives through dev.vm (F7).
+wired_dev() {
+	for _i in /sys/class/net/*; do
+		[ "$(cat "$_i/type" 2>/dev/null)" = 1 ] &&
+		    [ ! -d "$_i/wireless" ] || continue
+		_d=$(readlink -f "$_i/device") || continue
+		case ${_d##*/} in
+		*:*:*.*) echo "${_d##*/} ${_i##*/}" ;;
+		*) case $_d in */usb[0-9]*) echo "usb ${_i##*/}" ;; esac ;;
+		esac
+	done | sort
+}
+
 # The stick's radio's interface, or nothing.
 wifi_if() {
 	wifi_dev | sed 's/.* //'
@@ -514,17 +529,39 @@ or_last() {
 # dhcpcd -- none runs while the network is not up, so one is a stray,
 # started just before the Ctrl-C -- and the links' addresses.  A Wi-Fi
 # card the installed dom0 cannot use (swmtool survey --nic, F5's words)
-# said above the question: works now, none after install.  Exit 0 with
+# said above the question: works now, none after install.  So too a
+# wired card the installed dom0 cannot use when no card it can use is
+# there beside it: the box has no network after install.  "Cannot use"
+# is exactly the reasons survey --nic prints (dev_net_said): unread,
+# host's, no pci-stub, its IOMMU group shared or none, not held, not
+# listed, excluded, kernel cannot pass it, and on Thunderbolt -- each a
+# card the installed dom0 gives to no VM.  A USB card counts as one it
+# can use: the installed box gives it through dev.vm.  Exit 0 with
 # the mirror answering, $NONET for none, $WIZARD at the end of input.
 net_ask() {
 	pkill -x dhcpcd 2>/dev/null
 	for _l in $(wired_if) $(wifi_if); do
 		addr_off "$_l" 2>/dev/null
 	done
-	_w=$(wifi_dev)
-	[ -z "$_w" ] || _w=$("$SWMTOOL" survey --nic "${_w%% *}" 2>/dev/null)
+	_w=$(wifi_dev) _use=
+	[ -z "$_w" ] || { _w=$("$SWMTOOL" survey --nic "${_w%% *}" \
+	    2>/dev/null); [ -n "$_w" ] || _use=1; }
 	[ -z "$_w" ] || say "Wi-Fi after install: none ($_w)" \
 	    "This Wi-Fi card works now, not after install ($_w)."
+	_off=
+	for _p in $(wired_dev | sed 's/ /=/'); do
+		_y=
+		[ "${_p%%=*}" = usb ] ||
+		    _y=$("$SWMTOOL" survey --nic "${_p%%=*}" 2>/dev/null)
+		if [ -z "$_y" ]; then
+			_use=1
+		elif [ -z "$_off" ]; then
+			_off="${_p#*=}, $_y"
+		fi
+	done
+	[ -z "$_off" ] || [ -n "$_use" ] ||
+	    say "network after install: none ($_off)" "This network card\
+ works now, not after install ($_off). Plug in another card, or go on."
 	while :; do
 		links_up
 		_link=$(wired_if)

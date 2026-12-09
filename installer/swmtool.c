@@ -740,7 +740,8 @@ cmd_survey(void)
  * survey --nic ADDR, the stick's network question: why the dom0 cannot
  * use network function ADDR, in F5's words (dev_net_why on the box as
  * the dom0 holds it, gpu_net_line): "<address> <ids>: <why>"; nothing
- * when it can, its row allowed or not measured (allowed at install).
+ * when it can, its row allowed or not measured (allowed at install):
+ * dev_net_said.
  * 0; 1 with no such network function.
  */
 static int
@@ -765,7 +766,7 @@ cmd_nic(const char *addr)
 		return (1);
 	}
 	why = dev_net_why(&box, g, &with);
-	if (why < HELPER_NET_UPLINK_UNMEASURED) {
+	if (dev_net_said(why)) {
 		dev_net_card(&box, g, with, &c);
 		gpu_net_line(line, sizeof(line), why, &c);
 		printf("%s\n", line);

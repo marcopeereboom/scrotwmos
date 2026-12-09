@@ -7439,6 +7439,16 @@ net_why_cases(void)
 	ASSERT(survey_of(r, "--nic 0000:59:00.0", out, sizeof(out)) == 0 &&
 	    out[0] == '\0', "stick: I225 not measured, allowed at install: "
 	    "nothing");
+	/* The same card on Thunderbolt (removable): the dom0 never sees it. */
+	ASSERT(fake_sys(r, "devices/pci0000:00/0000:00:1c.0/0000:59:00.0/"
+	    "removable", "removable") == 0 && survey_of(r,
+	    "--nic 0000:59:00.0", out, sizeof(out)) == 0 &&
+	    strstr(out, "0000:59:00.0 ") == out &&
+	    strstr(out, ": on Thunderbolt\n") != NULL, "stick: I225 on "
+	    "Thunderbolt: said");
+	(void)snprintf(line, sizeof(line), "%s/devices/pci0000:00/0000:00:1c.0/"
+	    "0000:59:00.0/removable", r);
+	(void)unlink(line);
 	ASSERT(survey_of(r, "--nic 0000:00:14.0", out, sizeof(out)) != 0,
 	    "stick: the xHCI is no network function");
 	ASSERT(survey_of(r, "--json --nic 0000:00:14.3", out, sizeof(out)) !=
@@ -7533,6 +7543,32 @@ net_why_cases(void)
 		ASSERT(gpu_net_words((uint32_t)k) != NULL &&
 		    strncmp(gpu_net_words((uint32_t)k), "the ", 4) != 0,
 		    "each reason its words, labels");
+	/*
+	 * The order is a table: a card on Thunderbolt the least far; the
+	 * stick says exactly the reasons the installed dom0 cannot get
+	 * past (unread to impossible, and on Thunderbolt).
+	 */
+	for (k = HELPER_NET_UPLINK_HELD; k <= HELPER_NET_UPLINK_MAX; k++) {
+		ASSERT(dev_net_far((uint32_t)k) != 0 &&
+		    (k == HELPER_NET_UPLINK_EXTERNAL ||
+		    dev_net_far((uint32_t)k) >
+		    dev_net_far(HELPER_NET_UPLINK_EXTERNAL)), "far: a card "
+		    "on Thunderbolt the least far");
+		ASSERT(dev_net_said((uint32_t)k) ==
+		    (k == HELPER_NET_UPLINK_EXTERNAL ||
+		    (k >= HELPER_NET_UPLINK_UNREAD &&
+		    k <= HELPER_NET_UPLINK_IMPOSSIBLE)), "said: the reasons "
+		    "the installed dom0 cannot get past");
+	}
+	ASSERT(dev_net_far(HELPER_NET_UPLINK_UNREAD) <
+	    dev_net_far(HELPER_NET_UPLINK_GROUP) &&
+	    dev_net_far(HELPER_NET_UPLINK_GROUP) <
+	    dev_net_far(HELPER_NET_UPLINK_UNMEASURED) &&
+	    dev_net_far(HELPER_NET_UPLINK_UNMEASURED) <
+	    dev_net_far(HELPER_NET_UPLINK_NOT) && dev_net_far(0) == 0 &&
+	    dev_net_said(0) == 0 &&
+	    dev_net_far(HELPER_NET_UPLINK_MAX + 1) == 0, "far: the steps "
+	    "in order; none past the reasons");
 	PASS("gpu: why a network function goes to no VM; F5's and the "
 	    "stick's words");
 }

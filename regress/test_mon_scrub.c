@@ -1784,6 +1784,22 @@ test_pick(void)
 	check(r < gpu_nrows && mon_scrub_uplink(&box, &g, NULL) ==
 	    HELPER_NET_UPLINK_UNMEASURED && g == 1, "uplink: both not "
 	    "measured, wired before Wi-Fi scanned first");
+	/*
+	 * A wired card on Thunderbolt beside the onboard one: the onboard
+	 * one is named, with its own reason (and so its own alert).
+	 */
+	fn[0].cls = 0x020000;
+	box.g[0].where = GPU_EXTERNAL;
+	check(mon_scrub_uplink(&box, &g, NULL) ==
+	    HELPER_NET_UPLINK_UNMEASURED && g == 1, "uplink: a card on "
+	    "Thunderbolt never named over one the dom0 sees");
+	box.g[0].where = GPU_NET;
+	fn[0].cls = 0x028000;
+	box.g[1].where = GPU_EXTERNAL;
+	check(mon_scrub_uplink(&box, &g, NULL) ==
+	    HELPER_NET_UPLINK_UNMEASURED && g == 0, "uplink: the Wi-Fi card "
+	    "before a wired card on Thunderbolt");
+	box.g[1].where = GPU_NET;
 	fn[0].held = 0;
 	check(mon_scrub_uplink(&box, &g, NULL) ==
 	    HELPER_NET_UPLINK_UNMEASURED &&
@@ -3239,7 +3255,7 @@ test_nicm_seam(void)
 int
 main(void)
 {
-	tally_plan(223);
+	tally_plan(225);
 	printf("the monitor's GPU hand-off:\n");
 	test_routine();
 	test_probe();

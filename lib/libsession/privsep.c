@@ -3643,6 +3643,10 @@ monitor_gpu_gate(void)
 		[HELPER_NET_UPLINK_IMPOSSIBLE] = ALERT_NET_NIC_IMPOSSIBLE,
 		[HELPER_NET_UPLINK_UNMEASURED] = ALERT_NET_NIC_UNMEASURED,
 		[HELPER_NET_UPLINK_GATE] = ALERT_NET_NIC_GATE,
+		/*
+		 * EXTERNAL none: the dom0 kernel has no Thunderbolt, so no
+		 * such card is in its box; the stick says it at install.
+		 */
 	};
 	const struct gpu_fn	*nic;
 	uint32_t		 code, why;

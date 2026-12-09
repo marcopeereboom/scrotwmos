@@ -596,13 +596,21 @@ int	dev_unit_reset(const char *sysroot, const struct dev_box *box,
 	    size_t g);
 /*
  * Why network function g goes to no VM (helper.h HELPER_NET_UPLINK_*,
- * UNREAD to NOT), in the order a NIC gets there: its box (unread, the
- * host's, no pci-stub), its group (dev_net_alone), its hold, its VFIO
+ * UNREAD to NOT, and EXTERNAL), in the order a NIC gets there: its path
+ * (on Thunderbolt, which the dom0 kernel does not see), its box (unread,
+ * the host's, no pci-stub), its group (dev_net_alone), its hold, its VFIO
  * row, its gate, its ROM; NOT past them all, held for its hand-off.  The
  * function its group shares in *with, -1.  One reason for F5's uplink and
  * Wi-Fi lines, the alert and the stick.
  */
 uint32_t	dev_net_why(const struct dev_box *box, size_t g, int *with);
+/*
+ * Of a dev_net_why reason: how far its NIC got towards the net VM (1 the
+ * least, a card on Thunderbolt; 0 no reason), and whether the stick says
+ * it, the installed dom0 unable to use the card (1 or 0).  One table.
+ */
+uint32_t	dev_net_far(uint32_t why);
+int		dev_net_said(uint32_t why);
 /*
  * Network function g's state, the one rule that a card is in the net VM:
  * MEASURING when it is the card measuring names (mon_nicm, -1 none), HELD

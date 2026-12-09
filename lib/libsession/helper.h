@@ -377,7 +377,8 @@ _Static_assert(sizeof(struct helper_log_tail) ==
 #define HELPER_NET_UPLINK_ROM	14	/* its ROM waits for approval */
 #define HELPER_NET_UPLINK_NOT	15	/* held for its hand-off */
 #define HELPER_NET_UPLINK_MEASURING 16	/* GPU_STATUS's: measured now */
-#define HELPER_NET_UPLINK_MAX	16
+#define HELPER_NET_UPLINK_EXTERNAL 17	/* on Thunderbolt: the dom0 has none */
+#define HELPER_NET_UPLINK_MAX	17
 
 /*
  * An xHCI's place (device_devvm_hold), GPU_STATUS's: the dom0's and why, or

@@ -1712,7 +1712,9 @@ prints only the network function at
 .Ar address ,
 and only when dom0 gives it to no VM: its address, ids, and reason
 in the words of dom0's F5 (its IOMMU group shared or none, or its
-row not listed, excluded, or impossible).
+row not listed, excluded, or impossible), or
+.Dq on Thunderbolt :
+dom0 does not see a card on Thunderbolt or USB4.
 .Fl \-iommu
 prints nothing and exits 0 when the machine has an IOMMU on, 1 when it
 has none: the install stick asks it before it offers a dom0.

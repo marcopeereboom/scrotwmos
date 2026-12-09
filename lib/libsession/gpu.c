@@ -816,6 +816,9 @@ dev_net_why(const struct dev_box *box, size_t g, int *with)
 	const struct gpu_row	*r = o->row[gpu_path_slot(GPU_VFIO)];
 
 	*with = -1;
+	/* The dom0 kernel has no Thunderbolt: it never sees this card. */
+	if (o->where == GPU_EXTERNAL)
+		return (HELPER_NET_UPLINK_EXTERNAL);
 	if (!dev_box_usable(box, g))
 		return (box->box == GPU_BOX_SCAN_FAILED ?
 		    HELPER_NET_UPLINK_UNREAD : box->box == GPU_BOX_NO_STUB ?
@@ -933,6 +936,48 @@ gpu_kind(unsigned int cls)
 	return ("other");
 }
 
+/*
+ * Each reason dev_net_why gives, in a table, never by its number: far,
+ * how far a NIC got towards the net VM (the furthest NIC names the
+ * uplink's reason, mon_scrub_uplink; 0 none); said, whether the stick
+ * says it (the installed dom0 cannot use the card).  A card on
+ * Thunderbolt is the least far: the dom0 kernel never sees it, so a
+ * card it sees is always the one named.
+ */
+static const struct {
+	uint8_t	far;
+	uint8_t	said;
+} dev_net_order[HELPER_NET_UPLINK_MAX + 1] = {
+	[HELPER_NET_UPLINK_EXTERNAL] =		{ 1, 1 },
+	[HELPER_NET_UPLINK_HELD] =		{ 2, 0 },
+	[HELPER_NET_UPLINK_UNREAD] =		{ 3, 1 },
+	[HELPER_NET_UPLINK_HOST] =		{ 4, 1 },
+	[HELPER_NET_UPLINK_NO_STUB] =		{ 5, 1 },
+	[HELPER_NET_UPLINK_GROUP] =		{ 6, 1 },
+	[HELPER_NET_UPLINK_NO_GROUP] =		{ 7, 1 },
+	[HELPER_NET_UPLINK_NOT_HELD] =		{ 8, 1 },
+	[HELPER_NET_UPLINK_UNLISTED] =		{ 9, 1 },
+	[HELPER_NET_UPLINK_REFUSED] =		{ 10, 1 },
+	[HELPER_NET_UPLINK_IMPOSSIBLE] =	{ 11, 1 },
+	[HELPER_NET_UPLINK_UNMEASURED] =	{ 12, 0 },
+	[HELPER_NET_UPLINK_GATE] =		{ 13, 0 },
+	[HELPER_NET_UPLINK_ROM] =		{ 14, 0 },
+	[HELPER_NET_UPLINK_NOT] =		{ 15, 0 },
+	[HELPER_NET_UPLINK_MEASURING] =		{ 16, 0 },
+};
+
+uint32_t
+dev_net_far(uint32_t why)
+{
+	return (why <= HELPER_NET_UPLINK_MAX ? dev_net_order[why].far : 0);
+}
+
+int
+dev_net_said(uint32_t why)
+{
+	return (why <= HELPER_NET_UPLINK_MAX && dev_net_order[why].said);
+}
+
 const char *
 gpu_net_words(uint32_t why)
 {
@@ -952,6 +997,7 @@ gpu_net_words(uint32_t why)
 		[HELPER_NET_UPLINK_ROM] = "ROM not approved",
 		[HELPER_NET_UPLINK_NOT] = "held, not given",
 		[HELPER_NET_UPLINK_MEASURING] = "measuring",
+		[HELPER_NET_UPLINK_EXTERNAL] = "on Thunderbolt",
 	};
 
 	return (why <= HELPER_NET_UPLINK_MAX ? w[why] : NULL);

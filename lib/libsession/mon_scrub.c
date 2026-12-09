@@ -1110,11 +1110,11 @@ mon_scrub_cycles(const struct dev_box *box, size_t g)
 	    o->boot_fails == 0 && r != NULL && r->state == GPU_ALLOWED);
 }
 
-/* A NIC's rank among the NICs as far: held, then wired. */
+/* A NIC's rank: how far (dev_net_far), then held, then wired. */
 static uint32_t
 mon_scrub_uplink_rank(const struct gpu_fn *f, uint32_t why)
 {
-	return (why << 2 | (f->held ? 2 : 0) |
+	return (dev_net_far(why) << 2 | (f->held ? 2 : 0) |
 	    ((f->cls >> 8) == GPU_NET_WIRED ? 1 : 0));
 }
 
@@ -1122,7 +1122,7 @@ uint32_t
 mon_scrub_uplink(const struct dev_box *box, int *g, int *with)
 {
 	const struct gpu_fn	*f;
-	uint32_t		 rank, best = 0;
+	uint32_t		 rank, why, best = 0, bwhy = 0;
 	size_t			 i;
 	int			 w, bw = -1;
 
@@ -1135,16 +1135,18 @@ mon_scrub_uplink(const struct dev_box *box, int *g, int *with)
 		f = &box->fn[box->g[i].fi];
 		if (!gpu_is_net(f))
 			continue;
-		rank = mon_scrub_uplink_rank(f, dev_net_why(box, i, &w));
+		why = dev_net_why(box, i, &w);
+		rank = mon_scrub_uplink_rank(f, why);
 		if (rank > best) {
 			best = rank;
+			bwhy = why;
 			bw = w;
 			*g = (int)i;
 		}
 	}
 	if (with != NULL)
 		*with = bw;
-	return (*g < 0 ? HELPER_NET_UPLINK_GROUP : best >> 2);
+	return (*g < 0 ? HELPER_NET_UPLINK_GROUP : bwhy);
 }
 
 uint32_t
