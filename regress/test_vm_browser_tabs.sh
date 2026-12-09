@@ -105,7 +105,7 @@ trap 'exit 1' INT TERM HUP
 
 # The guest opens the disk as the dropped session user, so it must own
 # the file and be able to traverse the directory to it.
-if ! make_volume "$ROOTFS" "$DISK" 4G > "$WORK/vol.log" 2>&1; then
+if ! make_volume "$ROOTFS" "$DISK" "${VM_VOLUME_GB:?}G" > "$WORK/vol.log" 2>&1; then
 	sed 's/^/    /' "$WORK/vol.log"
 	skip_note "make volume failed" 3
 	tally_done

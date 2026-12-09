@@ -2506,7 +2506,7 @@ $(KOUT)/wpa_supplicant $(KOUT)/mkfs.xfs:
 # built beside it): the real binary in a root of the render node alone,
 # its capset, list and the patch's refusals, one empty batch run.  A box
 # with no Intel GPU on i915 says so and skips.  As the user.
-check-gfx: $(MUSL_GFX)
+check-gfx: check-env-check-gfx $(MUSL_GFX)
 	unset LD_PRELOAD; $(MUSLTREE)/bin/vmm-gfx/test_vgfx_hw $(MUSL_GFX)
 
 # fuzz_vgfx_race (regress/fuzz_vgfx_race.c): vmm-gfx's server on this
@@ -3323,7 +3323,164 @@ check-appliance-wifi = $(MAKE) -k wifi-legs
 check-appliance.goal = appliance-tools netplace-vm
 check-appliance-tools.goal = $(check-appliance.goal)
 check-appliance.needs = media all vmm
-check-appliance-tools: regress-tools $(check-appliance.needs)
+# What each suite needs of the box (CONTRIBUTING.md, "A test box"),
+# checked before it runs: a suite that finds a need missing skips, and
+# FAIL_ON_SKIP makes the skip a failure far into the run.  The needs are
+# data, one rule checks them (check-env-<suite>), and each gated suite
+# takes its check as its first prerequisite; check-all takes the union of
+# its suites' as its first, check-env.  A box's lacks are named in one
+# list, then the make stops.
+#
+# <suite>.box: any of
+#   rootfs  the test root, ROOTFS: the guests' and containers' root;
+#   tree    no directory from / to the tree or to BUILDDIR, its links
+#           resolved, that a group or other may write unless it is
+#           sticky: the session launcher trusts no such tree (a checkout
+#           made under umask 002 makes one);
+#   kvm     /dev/kvm to open;
+#   sudo    sudo -n;
+#   ovmf    OVMF and OVMF_VARS.
+# <suite>.pkgs: the packages it needs (mk/void-pkgs.mk), on Void.
+# <suite>.build: the KiB it writes under BUILDDIR beyond what is there.
+# <suite>.tmp: the KiB it writes in /tmp, where the VM tests make their
+# volumes.
+include $(CURDIR)/mk/void-pkgs.mk
+include $(CURDIR)/mk/testbox.mk
+GIB = 1048576
+# The install proof's disks (mk/proof.mk): the base disk and a copy for
+# each leg, DISK_GB each, less what each already holds.
+PROOF_DISKS = $(PROOF_DISK) $(foreach L,$(PROOF_LEGS),$(PROOF_LEG_IMG))
+proof_disk_kib = $$(n=0; for f in $(PROOF_DISKS); do \
+	h=$$(du -k "$$f" 2>/dev/null | cut -f1); \
+	n=$$((n + $(DISK_GB) * $(GIB) - $${h:-0})); done; echo $$n)
+VM_TMP_KIB = $(shell echo $$(($(VM_VOLUME_GB) * $(VM_VOLUMES) * $(GIB))))
+GATE_VM = tree sudo kvm rootfs
+GATE_VM_PKGS = $(VOID_TREE) $(VOID_MEDIA) $(VOID_PROOFS) $(VOID_LEGS)
+GATE_BOOT = tree sudo kvm ovmf
+GATE_BOOT_PKGS = $(VOID_TREE) $(VOID_MEDIA) $(VOID_PROOFS)
+check-root.box = tree sudo kvm
+check-root.pkgs = $(VOID_TREE) $(VOID_PROOFS) $(VOID_ROOT)
+check-ns.box = tree sudo rootfs
+check-ns.pkgs = $(VOID_TREE) $(VOID_ROOT)
+check-seat.box = sudo
+check-seat.pkgs = $(VOID_TREE) $(VOID_LEGS)
+check-container.box = tree sudo rootfs
+check-container.pkgs = $(VOID_TREE) $(VOID_ROOT)
+check-ta.box = sudo
+check-ta.pkgs = $(VOID_TREE) $(VOID_MEDIA)
+check-vm.box = $(GATE_VM)
+check-vm.pkgs = $(GATE_VM_PKGS)
+check-vm.tmp = $(VM_TMP_KIB)
+check-vm-cold.box = $(GATE_VM)
+check-vm-cold.pkgs = $(GATE_VM_PKGS)
+check-vm-dmabuf.box = $(GATE_VM)
+check-vm-dmabuf.pkgs = $(GATE_VM_PKGS)
+check-vm-switch.box = $(GATE_VM)
+check-vm-switch.pkgs = $(GATE_VM_PKGS)
+check-backup-vm.box = sudo kvm
+check-backup-vm.pkgs = $(GATE_BOOT_PKGS)
+check-months.box = sudo kvm
+check-months.pkgs = $(GATE_BOOT_PKGS)
+check-gfx.box = sudo kvm
+check-gfx.pkgs = $(GATE_BOOT_PKGS)
+check-install.box = sudo kvm
+check-install.pkgs = $(GATE_BOOT_PKGS)
+check-kernel.box = sudo kvm
+check-kernel.pkgs = $(GATE_BOOT_PKGS)
+check-handoff.box = sudo kvm
+check-handoff.pkgs = $(GATE_BOOT_PKGS)
+check-boot.box = $(GATE_BOOT)
+check-boot.pkgs = $(GATE_BOOT_PKGS)
+check-hostboot.box = $(GATE_BOOT)
+check-hostboot.pkgs = $(GATE_BOOT_PKGS)
+check-stub.box = $(GATE_BOOT)
+check-stub.pkgs = $(GATE_BOOT_PKGS)
+install-proof.box = $(GATE_BOOT)
+install-proof.pkgs = $(GATE_BOOT_PKGS)
+install-proof.build = $(proof_disk_kib)
+check-appliance-tools.box = $(GATE_BOOT) rootfs
+check-appliance-tools.pkgs = $(GATE_VM_PKGS)
+check-appliance-tools.build = $(proof_disk_kib)
+CHECK_ENV_GATED = check-root check-ns check-seat check-container check-ta \
+	check-vm check-vm-cold check-vm-dmabuf check-vm-switch \
+	check-backup-vm check-months check-gfx check-install check-kernel \
+	check-handoff check-boot check-hostboot check-stub install-proof \
+	check-appliance-tools
+# check-all's: the union of its gated suites' needs, the space summed.
+CHECK_ALL_GATED = $(filter $(CHECK_ENV_GATED),$(CHECK_ALL))
+check-env.box = $(sort $(foreach s,$(CHECK_ALL_GATED),$($(s).box)))
+check-env.pkgs = $(sort $(foreach s,$(CHECK_ALL_GATED),$($(s).pkgs)))
+check-env.build = $$(( 0 $(foreach s,$(CHECK_ALL_GATED),$(if \
+	$($(s).build),+ $($(s).build))) ))
+check-env.tmp = $$(( 0 $(foreach s,$(CHECK_ALL_GATED),$(if \
+	$($(s).tmp),+ $($(s).tmp))) ))
+$(foreach s,$(CHECK_ENV_GATED),$(eval $(s): check-env-$(s)))
+# Once a run: the top make checks; the makes it starts find
+# CHECK_ENV_DONE in their environment and check nothing again.
+ifeq ($(origin CHECK_ENV_DONE),environment)
+CHECK_ENV_SKIP = 1
+endif
+export CHECK_ENV_DONE = 1
+# Each need's check, adding to m what the box lacks.  A package counts
+# as there when installed, or when a command it provides is on the box.
+env_say = m="$$m\n  $(1)"
+env_rootfs = [ -d '$(ROOTFS)' ] || \
+	$(call env_say,the test root $(ROOTFS) (ROOTFS));
+env_gw = a group or other may write it (chmod go-w; umask 022)
+env_tree = for t in '$(CURDIR)' '$(abspath $(BUILDDIR))'; do \
+	d=$$(realpath -m "$$t"); \
+	while [ "$$d" != / ] && [ -n "$$d" ]; do \
+		[ ! -d "$$d" ] || [ -z "$$(find "$$d" -maxdepth 0 \
+		    -perm /022 ! -perm -1000)" ] || \
+		    $(call env_say,$$d: $(env_gw)); \
+		d=$$(dirname "$$d"); \
+	done; \
+	done;
+env_kvm = [ -r /dev/kvm ] && [ -w /dev/kvm ] || \
+	$(call env_say,/dev/kvm to open);
+env_sudo = sudo -n true 2>/dev/null || $(call env_say,sudo -n);
+env_ovmf = for f in '$(OVMF)' '$(OVMF_VARS)'; do \
+	[ -f "$$f" ] || $(call env_say,$$f (OVMF or OVMF_VARS)); \
+	done;
+env_cmd = sed -n 's/^cmd:\(.*\)-[^-]*$$/\1/p'
+env_pkgs = if ! command -v xbps-query > /dev/null 2>&1; then \
+	$(call env_say,xbps-query: the packages are Void's); \
+	else for p in $(1); do \
+	[ "$$(xbps-query -p state $$p 2>/dev/null)" != installed ] || \
+	    continue; \
+	for r in $$(xbps-query -Rp provides $$p 2>/dev/null); do \
+		r=$$(echo "$$r" | $(env_cmd)); \
+		[ -z "$$r" ] || ! command -v "$$r" > /dev/null 2>&1 || \
+		    continue 2; \
+	done; \
+	$(call env_say,the package $$p (make -f Makefile.void deps)); \
+	done; fi;
+env_room = for t in "$(abspath $(BUILDDIR)):$(or $(strip $(1)),0)" \
+	    "/tmp:$(or $(strip $(2)),0)"; do \
+	n=$${t\#\#*:}; n=$$(($$n)); d=$${t%:*}; t=$$d; \
+	[ $$n -gt 0 ] || continue; \
+	while [ ! -d "$$d" ]; do d=$$(dirname "$$d"); done; \
+	k=$$(df -Pk "$$d" | awk 'NR == 2 { print $$4 }'); \
+	[ "$$k" -ge "$$n" ] || $(call env_say,$$((n / $(GIB))) GiB free \
+	    where $$t is: $$((k / $(GIB))) GiB); \
+	done;
+# $(call check_env,<box>,<pkgs>,<build KiB>,<tmp KiB>)
+check_env = m=; \
+	$(foreach n,rootfs tree kvm sudo ovmf,$(if $(filter $(n),$(1)), \
+	    $(env_$(n)))) \
+	$(if $(2),$(call env_pkgs,$(2))) \
+	$(call env_room,$(3),$(4)) \
+	[ -z "$$m" ] || { printf 'check-env: this box lacks:%b\n' "$$m" >&2; \
+	    exit 1; }
+# A gate's suite: check-env-<suite>'s <suite>, check-env's own.
+gate_of = $(patsubst check-env-%,%,$@)
+gate_check = $(call check_env,$($(gate_of).box),$($(gate_of).pkgs), \
+	$($(gate_of).build),$($(gate_of).tmp))
+check-all: check-env
+check-env $(CHECK_ENV_GATED:%=check-env-%):
+	@$(if $(CHECK_ENV_SKIP),:,$(gate_check))
+check-appliance-tools: check-env-check-appliance-tools regress-tools \
+    $(check-appliance.needs)
 	$(REGRESS)
 $(CHECK_APPLIANCE_PARTS) $(CHECK_APPLIANCE_APART): check-appliance-tools
 	@mkdir -p $(CHECK_APPLIANCE_LOG)
@@ -3450,4 +3607,4 @@ guestrd: $(if $(GUESTRD_AGENT),,$(BUILDDIR)/agent/scrotwmd)
 # A recipe that fails leaves no target behind to pass for made.
 .DELETE_ON_ERROR:
 
-.PHONY: check-appliance-tools $(CHECK_APPLIANCE_PARTS) $(CHECK_APPLIANCE_APART) rootfs volume guestrd regress-tools cflags agent-swap swmtool-static check-fuzz check-tsan check-gpu-hold check-vfio check-handoff nest-l2 check-gpu-ids check-gfx-fuzz libswmhack lint-man swm-ntp agent kernel kernel-host kernel-installer vmm stub musl-root root-prefix-gone musl-root-again glibc-root glibc-root-again musl-root-mirror glibc-root-mirror musl-dom0 musl-gfxvm pkg release media install-media check-appliance install-proof check-sleep-resume check-power-off check-keys check-session check-installer check-ta check-kernel check-hostboot check-vm check-vm-cold check-vm-dmabuf check-vm-switch check-vm-switch-nics check-install check-boot check-stub check-backup-vm check-months check-all check-seat check-root all libcompat libswm libbus libsession libtt libkeys swm-x11 swm-web swm-wl swm-wl-testkeys scrotwmd scrotwmctl swmtool ttd tt swm-exchange clean test check-x11 check-wl check-e2e check-compositor-e2e check-x11-e2e check-container check-ns regress check-build media-files release-files swm-tt
+.PHONY: check-env $(CHECK_ENV_GATED:%=check-env-%) check-appliance-tools $(CHECK_APPLIANCE_PARTS) $(CHECK_APPLIANCE_APART) rootfs volume guestrd regress-tools cflags agent-swap swmtool-static check-fuzz check-tsan check-gpu-hold check-vfio check-handoff nest-l2 check-gpu-ids check-gfx-fuzz libswmhack lint-man swm-ntp agent kernel kernel-host kernel-installer vmm stub musl-root root-prefix-gone musl-root-again glibc-root glibc-root-again musl-root-mirror glibc-root-mirror musl-dom0 musl-gfxvm pkg release media install-media check-appliance install-proof check-sleep-resume check-power-off check-keys check-session check-installer check-ta check-kernel check-hostboot check-vm check-vm-cold check-vm-dmabuf check-vm-switch check-vm-switch-nics check-install check-boot check-stub check-backup-vm check-months check-all check-seat check-root all libcompat libswm libbus libsession libtt libkeys swm-x11 swm-web swm-wl swm-wl-testkeys scrotwmd scrotwmctl swmtool ttd tt swm-exchange clean test check-x11 check-wl check-e2e check-compositor-e2e check-x11-e2e check-container check-ns regress check-build media-files release-files swm-tt

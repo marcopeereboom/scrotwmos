@@ -50,6 +50,30 @@ Do not add to these scripts.
 box can run.  A test failure is a bug until you prove that it is not.
 Do not skip a test that fails.
 
+### A test box
+
+The suites that boot VMs or run as root need a test box.  Each such
+suite first runs its own check, `make check-env-<suite>`, and
+`check-all` first runs `make check-env`, the needs of all its suites.
+A check names each thing the box lacks in one list, and stops.  Each
+suite's needs are data in the Makefile (`<suite>.box`, `.pkgs`,
+`.build`, `.tmp`).  A suite may need:
+
+- the test root, `ROOTFS` (`~/scrotwmos-root`), the root of the guests
+  and the containers;
+- no directory from `/` to the tree or to `BUILDDIR`, its links
+  resolved, that a group or other may write, unless it is sticky.  The
+  session launcher trusts no such tree, and its tests skip.  A checkout
+  made under umask 002 makes one: use umask 022, or `chmod go-w`;
+- `/dev/kvm` to open, `sudo -n`, and OVMF's code and vars files;
+- its packages, from the one list in `mk/void-pkgs.mk`, which
+  `make -f Makefile.void deps` installs.  A package also counts as there
+  when a command it provides is on the box;
+- the room it writes: the install proof, `DISK_GB` for its base disk
+  and for each leg's copy, less what those disks hold now; a VM suite,
+  `VM_VOLUME_GB` for each of the `VM_VOLUMES` volumes it makes at once
+  in `/tmp` (`mk/testbox.mk`).
+
 ## Man pages
 
 Write man pages in mdoc.  `make lint-man` lints them with

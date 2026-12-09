@@ -18,6 +18,9 @@
 
 include ../mk/cc.mk
 include ../lib/libtpm/libtpm.mk
+# The VM tests' volume size, to their scripts (make_volume).
+include ../mk/testbox.mk
+export VM_VOLUME_GB
 CFLAGS += $(TREE_CFLAGS)
 LDFLAGS += -Wl,--gc-sections -Wl,-z,now
 

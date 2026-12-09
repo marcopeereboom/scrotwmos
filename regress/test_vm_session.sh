@@ -210,17 +210,17 @@ DISK="$VOLDIR/disk.img"
 DISK2="$VOLDIR/disk2.img"
 DISK3="$VOLDIR/disk3.img"
 SUDO_RAN=1
-make_volume "$ROOTFS" "$DISK3" 4G VOLUME_LANG="$VM_LANG" \
+make_volume "$ROOTFS" "$DISK3" "${VM_VOLUME_GB:?}G" VOLUME_LANG="$VM_LANG" \
     > "$WORKDIR/volume3.log" 2>&1 || {
 	sed 's/^/    /' "$WORKDIR/volume3.log"
 	exit 1
 }
-make_volume "$ROOTFS" "$DISK2" 4G VOLUME_LANG="$VM_LANG" \
+make_volume "$ROOTFS" "$DISK2" "${VM_VOLUME_GB:?}G" VOLUME_LANG="$VM_LANG" \
     > "$WORKDIR/volume2.log" 2>&1 || {
 	sed 's/^/    /' "$WORKDIR/volume2.log"
 	exit 1
 }
-make_volume "$ROOTFS" "$DISK" 4G VOLUME_LANG="$VM_LANG" \
+make_volume "$ROOTFS" "$DISK" "${VM_VOLUME_GB:?}G" VOLUME_LANG="$VM_LANG" \
     > "$WORKDIR/volume.log" 2>&1 || {
 	sed 's/^/    /' "$WORKDIR/volume.log"
 	exit 1

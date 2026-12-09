@@ -51,7 +51,7 @@ OUT="$ROOT/build/kernel"
 AOUT="$ROOT/build/agent"
 
 . "$ROOT/regress/tally.sh"
-PLAN=102
+PLAN=107
 # The kernel key the makes below sign with: the caller's RELEASE_KEY, the
 # TEST kernel key when none is given, as a check goal's (KERNEL_KEY_DEFAULT,
 # lib/libkeys/release.mk); the stub's and swmtool's keys stay the caller's.
@@ -2045,6 +2045,63 @@ if ! fwok link && grep -q './ucodes_tu10x\.bin' "$WORK/fw-link.log"; then
 else
 	tail -3 "$WORK/fw-link.log" | sed 's/^/    /'
 	fail "gpu-fw: a package with a link is taken, or not named"
+fi
+
+# check-env-<suite>: what a test box lacks for that suite, its needs
+# alone, each named in one list, and a stop.  env_check <suite> <log>
+# <args>: its exit status.  The make that runs this test marks its run
+# checked (CHECK_ENV_DONE); each check here is a run of its own.
+env_check() {
+	_s=$1 _l=$2
+	shift 2
+	env -u CHECK_ENV_DONE ${ENV_DONE:+CHECK_ENV_DONE=1} make -C "$ROOT" \
+	    --no-print-directory "check-env-$_s" "$@" > "$WORK/$_l.log" 2>&1
+}
+env_check check-ns ns ROOTFS="$WORK/no-root" OVMF="$WORK/no-ovmf"
+_rc=$?
+if [ $_rc -ne 0 ] && grep -q "the test root $WORK/no-root" "$WORK/ns.log" &&
+    ! grep -q no-ovmf "$WORK/ns.log"; then
+	pass "check-env: check-ns's test root named, no OVMF asked, a stop"
+else
+	sed 's/^/    /' "$WORK/ns.log"
+	fail "check-env: check-ns's needs wrong, rc $_rc"
+fi
+env_check check-boot boot ROOTFS="$WORK/no-root" OVMF="$WORK/no-ovmf"
+if grep -q "$WORK/no-ovmf (OVMF" "$WORK/boot.log" &&
+    ! grep -q no-root "$WORK/boot.log"; then
+	pass "check-env: check-boot's OVMF named, no test root asked"
+else
+	sed 's/^/    /' "$WORK/boot.log"
+	fail "check-env: check-boot's needs wrong"
+fi
+# BUILDDIR through a link into a directory a group may write: the real
+# directory named.
+mkdir -p "$WORK/gw/real" && chmod 0775 "$WORK/gw" &&
+    ln -s "$WORK/gw/real" "$WORK/link"
+env_check check-vm link BUILDDIR="$WORK/link/build"
+if grep -q "$WORK/gw: a group or other may write it" "$WORK/link.log"; then
+	pass "check-env: a group-writable directory under a link is named"
+else
+	sed 's/^/    /' "$WORK/link.log"
+	fail "check-env: a group-writable directory under a link not named"
+fi
+# The proof's disks, DISK_GB each, the base and one a leg: more than any
+# disk has.
+env_check install-proof proof DISK_GB=999999
+if grep -q "GiB free where $ROOT/build is" "$WORK/proof.log"; then
+	pass "check-env: the proof's disks past the free space are named"
+else
+	sed 's/^/    /' "$WORK/proof.log"
+	fail "check-env: the proof's disks past the free space not named"
+fi
+# Once a run: a make the top make started checks nothing again.
+ENV_DONE=1 env_check check-ns nested ROOTFS="$WORK/no-root"
+_rc=$?
+if [ $_rc -eq 0 ] && [ ! -s "$WORK/nested.log" ]; then
+	pass "check-env: a nested make checks nothing again"
+else
+	sed 's/^/    /' "$WORK/nested.log"
+	fail "check-env: a nested make checked again, rc $_rc"
 fi
 
 tally_done

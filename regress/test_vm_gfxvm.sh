@@ -572,7 +572,7 @@ else
 	# (bin/scrotwmd/main.c, spawn_build_envp).  On a volume of ROOTFS,
 	# a spawned env shows it.
 	VOL="$WORK/root.vol"
-	if [ ! -d "$ROOTFS" ] || ! make_volume "$ROOTFS" "$VOL" 4G \
+	if [ ! -d "$ROOTFS" ] || ! make_volume "$ROOTFS" "$VOL" "${VM_VOLUME_GB:?}G" \
 	    > "$WORK/vol.log" 2>&1; then
 		skip_note "the root's programs on Venus: no volume of $ROOTFS" 3
 	else

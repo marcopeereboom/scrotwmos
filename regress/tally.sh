@@ -464,7 +464,7 @@ guest_disk() {
 	mkdir -p "$ROOT/build/regress"
 	VOLDIR=$(run_dir "$ROOT/build/regress/$1")
 	DISK="$VOLDIR/disk.img"
-	make_volume "$ROOTFS" "$DISK" 4G > "$WORKDIR/volume.log" 2>&1 || {
+	make_volume "$ROOTFS" "$DISK" "${VM_VOLUME_GB:?}G" > "$WORKDIR/volume.log" 2>&1 || {
 		sed 's/^/    /' "$WORKDIR/volume.log"
 		skip "make volume failed"
 	}

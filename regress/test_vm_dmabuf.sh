@@ -130,7 +130,7 @@ trap 'exit 1' INT TERM HUP
 mkdir -p "$ROOT/build/regress"
 VOLDIR=$(mktemp -d "$ROOT/build/regress/swm-vmdb.XXXXXX")
 DISK="$VOLDIR/disk.img"
-make_volume "$ROOTFS" "$DISK" 4G > "$WORKDIR/volume.log" 2>&1 || {
+make_volume "$ROOTFS" "$DISK" "${VM_VOLUME_GB:?}G" > "$WORKDIR/volume.log" 2>&1 || {
 	sed 's/^/    /' "$WORKDIR/volume.log"
 	exit 1
 }

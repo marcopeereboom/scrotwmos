@@ -27,32 +27,16 @@
 
 XBPS_INSTALL = xbps-install
 
-# make, make test.
-VOID_TREE = git base-devel pkgconf clang mdocml libxkbcommon-devel \
-	libseat-devel libinput-devel pixman-devel wayland-devel libdrm-devel \
-	wlroots0.20-devel libwebsockets-devel libzstd-devel libyaml-devel \
-	Vulkan-Headers iproute2 curl tar bzip2 zstd cpio signify \
-	e2fsprogs qemu-img
-# swm-x11.
-VOID_X11 = libxcb-devel libX11-devel xcb-util-wm-devel \
-	xcb-util-keysyms-devel xcb-util-devel libXft-devel libXt-devel \
-	libXcursor-devel fontconfig-devel freetype-devel
-# make media: the kernels, the roots, the disks.
-VOID_MEDIA = sudo meson ninja bison flex bc perl openssl-devel \
-	elfutils-devel wayland-protocols python3 xz binutils glibc-devel \
-	libffi-devel expat-devel cryptsetup xfsprogs dosfstools util-linux \
-	bash
-# The proofs (qemu) and the test legs: cdrtools has the mkisofs that
-# makes the netplace seed.
-VOID_PROOFS = qemu edk2-ovmf ImageMagick cdrtools
-VOID_LEGS = wlrctl wtype grim xorg-server-xwayland xorg-server-xvfb \
-	xdotool xterm xdpyinfo strace foot gvim
+# The lists, one for each part (VOID_TREE, VOID_X11, VOID_MEDIA,
+# VOID_PROOFS, VOID_LEGS, VOID_ROOT): the Makefile's check-env reads them
+# too.
+include $(dir $(lastword $(MAKEFILE_LIST)))mk/void-pkgs.mk
 
 all: deps
 
 deps: .update
 	$(XBPS_INSTALL) -y $(VOID_TREE) $(VOID_X11) $(VOID_MEDIA) \
-	    $(VOID_PROOFS) $(VOID_LEGS)
+	    $(VOID_PROOFS) $(VOID_LEGS) $(VOID_ROOT)
 deps-test: .update
 	$(XBPS_INSTALL) -y $(VOID_TREE) $(VOID_X11)
 deps-media: .update
