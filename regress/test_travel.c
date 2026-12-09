@@ -541,8 +541,14 @@ disk_copy(const char *src, const char *dst)
  * (read-only), the disk key (and the home key) off it with the world's
  * password, swmdata mapped and mounted at w/sd, read-only unless rw.
  */
+/*
+ * A read-only open reads swmdata through ov, a copy-on-write snapshot of
+ * its map: the dom0 powers off after a sync, its swmdata never unmounted,
+ * so the log holds what the store's last moments changed.  The mount
+ * replays it into cow, a sparse file on cowloop, never into the disk.
+ */
 struct disk {
-	char	loop[64], esp[80], sd[80], map[64];
+	char	loop[64], esp[80], sd[80], map[64], ov[72], cowloop[64];
 	int	esp_on, map_on, sd_on;
 };
 
@@ -554,6 +560,13 @@ disk_close(struct disk *d)
 	(void)snprintf(p, sizeof(p), "%s/sd", w);
 	if (d->sd_on)
 		(void)umount(p);
+	if (d->ov[0] != '\0')
+		(void)cmd((const char *[]){ "dmsetup", "remove", d->ov, NULL },
+		    NULL, NULL, CMD_S);
+	if (d->cowloop[0] != '\0')
+		detach(d->cowloop);
+	(void)snprintf(p, sizeof(p), "%s/swmdata.cow", w);
+	(void)unlink(p);
 	if (d->map_on)
 		(void)cmd((const char *[]){ "cryptsetup", "close", d->map,
 		    NULL }, NULL, NULL, CMD_S);
@@ -567,6 +580,38 @@ disk_close(struct disk *d)
 	(void)snprintf(p, sizeof(p), "%s/home.key", w);
 	(void)unlink(p);
 	memset(d, 0, sizeof(*d));
+}
+
+static int	blank_disk(const char *, off_t);
+
+/*
+ * The copy-on-write snapshot over d's map, as struct disk says: its
+ * device in dm (len bytes).  0, or -1 with why printed.
+ */
+static int
+disk_overlay(struct disk *d, char *dm, size_t len, const char *out)
+{
+	char	cow[PATH_MAX + 32], sz[32], table[256];
+
+	(void)snprintf(cow, sizeof(cow), "%s/swmdata.cow", w);
+	if (blank_disk(cow, (off_t)1 << 30) != 0 ||
+	    attach(cow, 0, d->cowloop, sizeof(d->cowloop)) != 0 ||
+	    line_of((const char *[]){ "blockdev", "--getsz", dm, NULL }, sz,
+	    sizeof(sz)) != 0) {
+		printf("    swmdata's copy-on-write file: no loop, or no size\n");
+		return (-1);
+	}
+	(void)snprintf(d->ov, sizeof(d->ov), "%s-ov", d->map);
+	(void)snprintf(table, sizeof(table), "0 %s snapshot %s %s N 8", sz, dm,
+	    d->cowloop);
+	if (cmd((const char *[]){ "dmsetup", "create", d->ov, "--table", table,
+	    NULL }, NULL, out, CMD_S) != 0) {
+		printf("    swmdata's snapshot not made (see %s)\n", out);
+		d->ov[0] = '\0';
+		return (-1);
+	}
+	(void)snprintf(dm, len, "/dev/mapper/%s", d->ov);
+	return (0);
 }
 
 static int
@@ -616,8 +661,10 @@ disk_open(struct disk *d, int rw, int home, const char *out)
 	d->map_on = 1;
 	(void)unlink(key);
 	(void)snprintf(dm, sizeof(dm), "/dev/mapper/%s", d->map);
+	if (!rw && disk_overlay(d, dm, sizeof(dm), out) != 0)
+		goto fail;
 	if (mount(dm, sd, "xfs", (rw ? 0 : MS_RDONLY) | MS_NODEV | MS_NOSUID |
-	    MS_NOEXEC | MS_NOSYMFOLLOW, rw ? "nouuid" : "norecovery,nouuid") != 0) {
+	    MS_NOEXEC | MS_NOSYMFOLLOW, "nouuid") != 0) {
 		printf("    swmdata's mount: %s\n", strerror(errno));
 		goto fail;
 	}
