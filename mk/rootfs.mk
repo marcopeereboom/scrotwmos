@@ -308,7 +308,7 @@ $(FEDORA_DIR)/source: FORCE | $(FEDORA_DIR)
 $(FEDORA_DIR)/index.json: $(FEDORA_DIR)/source
 	@echo "rootfs: WARNING: fedora base '$(FEDORA_IMAGE):$(FEDORA_TAG)'" \
 	    "is NOT signature-verified (registry TLS + layer digest only)" >&2
-	$(FEDORA_CURL) -m 60 -H '$(strip $(FEDORA_ACCEPT))' \
+	$(FEDORA_CURL) -m 60 -H 'Accept: $(strip $(FEDORA_ACCEPT))' \
 	    '$(FEDORA_BASE)/manifests/$(FEDORA_TAG)' -o $@.tmp
 	mv $@.tmp $@
 # This arch's digest in the index.  It pairs a digest with its arch by
@@ -322,7 +322,7 @@ $(FEDORA_DIR)/arch: $(FEDORA_DIR)/index.json
 	    "manifest in the index" >&2; rm -f $@.tmp; exit 1; }
 	mv $@.tmp $@
 $(FEDORA_DIR)/manifest.json: $(FEDORA_DIR)/arch
-	$(FEDORA_CURL) -m 60 -H '$(strip $(FEDORA_ACCEPT))' \
+	$(FEDORA_CURL) -m 60 -H 'Accept: $(strip $(FEDORA_ACCEPT))' \
 	    "$(FEDORA_BASE)/manifests/$$(cat $<)" -o $@.tmp
 	mv $@.tmp $@
 # The layers: the digests in "layers":[...], which holds no "]" of its
