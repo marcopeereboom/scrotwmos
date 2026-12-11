@@ -554,8 +554,9 @@ int	privsep_nic_measure(uint32_t act, const char *addr, uint16_t vendor,
  * sysroot (/sys): the stamp of the device name names taken and kept,
  * dropped, or checked; USB authorization off and every USB device
  * stamped; the USB device at port accepted or removed (mode) -- each 0
- * for done, 1 for no.  And a uevent's payload in a window: 1 to re-send
- * it to libudev-zero, 0 not, a stamped USB device's add authorized.
+ * for done, 1 for no.  And a uevent's payload after the boot: 1 to
+ * re-send it to libudev-zero, 0 not, a kept USB device's add authorized
+ * -- one with a record, or, stamps set (a window's), one stamped.
  * device_gpu_hold: the GPUs at boot under sysroot and iomem
  * (/proc/iomem), the display GPU released to its driver, the rest held
  * by pci-stub for VMs, the gate's fixed facts read first (cmdline,
@@ -594,7 +595,15 @@ int	device_accept(const char *sysroot, const char *port, uint32_t id,
 int	device_vm_keep(const struct bus_dev_usb *u, uint32_t mode);
 /* And its ACCEPT or REMOVE, of that id, as device_accept's. */
 int	device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode);
-int	uevent_wake_pass(const char *sysroot, const char *buf, size_t len);
+int	uevent_wake_pass(const char *sysroot, const char *buf, size_t len,
+	    int stamps);
+/*
+ * The world's table of the devices F7 let in, in dirfd (/swmdata/usb,
+ * or -1: none), read and held for the run, ACCEPT and REMOVE writing it
+ * there whole (privsep.c), and its unit test's.  0, or -1 when it does
+ * not open: none held, said.
+ */
+int	device_recs_open(int dirfd);
 
 /*
  * CREATE's answer (privsep.c), the monitor's, and its unit test's: on

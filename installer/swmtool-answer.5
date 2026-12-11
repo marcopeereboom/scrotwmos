@@ -233,7 +233,8 @@ whose name moves between boots.
 The install makes it one XFS file system with a directory for each
 world, by the world's name.
 The first boot then copies the home there with no question.
-A disk plugged in after boot waits for F7's accept, as any USB device.
+A disk plugged in after boot waits for F7's accept, as any USB device,
+once: the accept is recorded, and the disk is let in each time after.
 Refused when it is the install disk or the install stick, when it is
 not on USB (the root monitor finds a place on USB alone), not a whole disk or
 in use, when no A/B world is a container, and for a byol, which has no

@@ -34,7 +34,7 @@
  * SEALED_PT_MAX): 0, 1 no file, -1 one that does not open.  Never
  * through a link, never stalled by a FIFO planted at the name.
  */
-#define SEALED_PT_MAX	256
+#define SEALED_PT_MAX	4096
 int	sealed_read(int dirfd, const uint8_t master[KEYS_MASTER_LEN],
 	    const char *name, uint8_t *pt, size_t len);
 

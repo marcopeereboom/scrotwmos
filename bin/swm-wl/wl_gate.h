@@ -25,8 +25,9 @@
 /*
  * A keyboard's trust, taken once when it is added (main.c,
  * new_input_handler): a program's (a virtual keyboard), a device's, or a
- * kept device's, one the monitor took in the boot's window or after an
- * F7 accept (HELPER_DEVICE_CHECK yes; only the appliance, PID 1).  A
+ * kept device's, one the monitor took in the boot's window or one with a
+ * record of an F7 accept (HELPER_DEVICE_CHECK yes; only the appliance,
+ * PID 1).  A
  * keyboard let in by allow_hotplug after boot is a device, not kept.
  */
 enum key_trust {

@@ -779,9 +779,14 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
  * it, name "": CHECK, ACCEPT, REMOVE and KEPT on its stamp alone
  * (device_vm_keep), under the same windows, ACCEPT of one not authorized,
  * REMOVE of one authorized, each of that id; the compositor sends its AUTH
- * on a yes.  The reply is a plain helper_resp, status 0 for done, 1 for no
- * (a full set, a bad body, another id, outside a window), no fd, no error.
+ * on a yes.  A device with a record (ACCEPT writes it in the world's
+ * table in swmdata, REMOVE drops it) is a CHECK's and a KEPT's yes at any
+ * time.  The reply is a plain helper_resp, status 0 for done, 1 for no (a
+ * full set, a bad body, another id, outside a window), or for an ACCEPT
+ * HELPER_DEVICE_UNRECORDED: let in, its record not written, so for this
+ * boot only; no fd, no error.
  */
+#define HELPER_DEVICE_UNRECORDED	2
 #define HELPER_DEVICE_TAKE	1
 #define HELPER_DEVICE_CHECK	2
 #define HELPER_DEVICE_SHUT	3

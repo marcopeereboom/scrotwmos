@@ -3292,11 +3292,11 @@ devvm_set(const struct bus_dev_usb *u, int on)
 
 /*
  * While devices wait (allow_hotplug=0), the monitor asked of each that
- * came, once and one at a time, whether its stamp is kept (DEVICE
- * CHECK): a yes, while it is still that device, its AUTH on.  The monitor
- * says yes only inside a scan's window, so a kept device waits for F7's
- * scan, as the dom0's do.  One CHECK out at most: dev.vm cannot fill the
- * helper's queue F7's acts share.
+ * came, once and one at a time, whether it is kept (DEVICE CHECK): a yes,
+ * while it is still that device, its AUTH on.  The monitor says yes for
+ * one with a record (an F7 accept's) at any time, for one stamped only
+ * inside a scan's window, as the dom0's.  One CHECK out at most: dev.vm
+ * cannot fill the helper's queue F7's acts share.
  */
 static struct bus_dev_usb	devvm_asked;	/* the CHECK out's record */
 static void	devvm_check_done(int, const char *, void *);
@@ -3325,7 +3325,7 @@ devvm_check_done(int rc, const char *err, void *arg)
 	(void)err;
 	(void)arg;
 	if (rc == 0 && devvm_set(&devvm_asked, 1) == 0)
-		warnx("dev.vm: usb %s %s:%s stamped: let in",
+		warnx("dev.vm: usb %s %s:%s kept: let in",
 		    devvm_asked.port, devvm_asked.attr[BUS_DEV_VENDOR],
 		    devvm_asked.attr[BUS_DEV_PRODUCT]);
 	devvm_check();

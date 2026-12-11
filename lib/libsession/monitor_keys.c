@@ -567,36 +567,87 @@ monitor_keys_nic_list(int dirfd, struct gpu_nic_rec *out, size_t max,
 }
 
 /*
- * The uplink's consent's plaintext: a magic, the adapter's identity, its
- * vendor and product ids as the record has them.
+ * A USB record: its identity, its vendor and product ids as the record
+ * has them.  The uplink's consent is one, after its magic; the table of
+ * the devices F7 let in, after its magic and its count, MONITOR_USB_RECS
+ * of them, the slots past the count zero.
  */
+#define USB_REC_ID		0
+#define USB_REC_VENDOR		(USB_REC_ID + MONITOR_USB_ID)
+#define USB_REC_PRODUCT		(USB_REC_VENDOR + MONITOR_USB_HEX)
+#define USB_REC_LEN		(USB_REC_PRODUCT + MONITOR_USB_HEX)
+#define USB_MAGIC_LEN		4
 #define UPLINK_REC_MAGIC	"SWUL"
-#define UPLINK_REC_MAGIC_LEN	4
-#define UPLINK_REC_ID		UPLINK_REC_MAGIC_LEN
-#define UPLINK_REC_VENDOR	(UPLINK_REC_ID + MONITOR_UPLINK_ID)
-#define UPLINK_REC_PRODUCT	(UPLINK_REC_VENDOR + MONITOR_UPLINK_HEX)
-#define UPLINK_REC_LEN		(UPLINK_REC_PRODUCT + MONITOR_UPLINK_HEX)
+#define UPLINK_PT_LEN		(USB_MAGIC_LEN + USB_REC_LEN)
+#define USB_TABLE_MAGIC		"SWUT"
+#define USB_TABLE_HEAD		(USB_MAGIC_LEN + 4)
+#define USB_TABLE_LEN		(USB_TABLE_HEAD + \
+				    MONITOR_USB_RECS * USB_REC_LEN)
+_Static_assert(USB_TABLE_LEN <= SEALED_PT_MAX, "the table is one sealed file");
+
+/* r into p, USB_REC_LEN bytes. */
+static void
+usb_rec_pack(const struct monitor_usb_rec *r, uint8_t *p)
+{
+	memcpy(p + USB_REC_ID, r->id, MONITOR_USB_ID);
+	memcpy(p + USB_REC_VENDOR, r->vendor, MONITOR_USB_HEX);
+	memcpy(p + USB_REC_PRODUCT, r->product, MONITOR_USB_HEX);
+}
+
+/* p, USB_REC_LEN bytes, into r: 0, or -1 (an id not NUL'd). */
+static int
+usb_rec_parse(const uint8_t *p, struct monitor_usb_rec *r)
+{
+	memcpy(r->id, p + USB_REC_ID, MONITOR_USB_ID);
+	memcpy(r->vendor, p + USB_REC_VENDOR, MONITOR_USB_HEX);
+	memcpy(r->product, p + USB_REC_PRODUCT, MONITOR_USB_HEX);
+	return (r->vendor[MONITOR_USB_HEX - 1] == '\0' &&
+	    r->product[MONITOR_USB_HEX - 1] == '\0' ? 0 : -1);
+}
+
+/* pt, len bytes, sealed as kind's file (one a world) into dirfd: 0, -1. */
+static int
+usb_put(int dirfd, int kind, const uint8_t *pt, size_t len)
+{
+	uint8_t	blob[KEYS_BLOB_OVERHEAD + USB_TABLE_LEN];
+	char	name[KEYS_BLOB_NAME_LEN + 1];
+	size_t	n;
+	int	rc;
+
+	if (!monitor_keys_have() || dirfd < 0 || len > USB_TABLE_LEN ||
+	    keys_blob_name(ms->master, kind, NULL, name) != 0 ||
+	    (n = keys_blob_seal(ms->master, name, pt, len, blob,
+	    sizeof(blob))) == 0)
+		return (-1);
+	rc = sealed_put(dirfd, name, blob, n);
+	explicit_bzero(blob, sizeof(blob));
+	return (rc);
+}
+
+/* kind's file in dirfd into pt, len bytes: as sealed_read; 1 no master. */
+static int
+usb_read(int dirfd, int kind, uint8_t *pt, size_t len)
+{
+	char	name[KEYS_BLOB_NAME_LEN + 1];
+
+	if (!monitor_keys_have() || dirfd < 0)
+		return (1);
+	if (keys_blob_name(ms->master, kind, NULL, name) != 0)
+		return (-1);
+	return (sealed_read(dirfd, ms->master, name, pt, len));
+}
 
 int
-monitor_keys_uplink(int dirfd, struct monitor_uplink_rec *r)
+monitor_keys_uplink(int dirfd, struct monitor_usb_rec *r)
 {
-	uint8_t	pt[UPLINK_REC_LEN];
-	char	name[KEYS_BLOB_NAME_LEN + 1];
+	uint8_t	pt[UPLINK_PT_LEN];
 	int	rc;
 
 	memset(r, 0, sizeof(*r));
-	if (!monitor_keys_have() || dirfd < 0)
-		return (1);
-	if (keys_blob_name(ms->master, KEYS_BLOB_UPLINK, NULL, name) != 0)
-		return (-1);
-	if ((rc = sealed_read(dirfd, ms->master, name, pt, sizeof(pt))) != 0)
+	if ((rc = usb_read(dirfd, KEYS_BLOB_UPLINK, pt, sizeof(pt))) != 0)
 		return (rc);
-	memcpy(r->id, pt + UPLINK_REC_ID, MONITOR_UPLINK_ID);
-	memcpy(r->vendor, pt + UPLINK_REC_VENDOR, MONITOR_UPLINK_HEX);
-	memcpy(r->product, pt + UPLINK_REC_PRODUCT, MONITOR_UPLINK_HEX);
-	if (memcmp(pt, UPLINK_REC_MAGIC, UPLINK_REC_MAGIC_LEN) != 0 ||
-	    r->vendor[MONITOR_UPLINK_HEX - 1] != '\0' ||
-	    r->product[MONITOR_UPLINK_HEX - 1] != '\0') {
+	if (memcmp(pt, UPLINK_REC_MAGIC, USB_MAGIC_LEN) != 0 ||
+	    usb_rec_parse(pt + USB_MAGIC_LEN, r) != 0) {
 		memset(r, 0, sizeof(*r));
 		return (-1);
 	}
@@ -604,23 +655,13 @@ monitor_keys_uplink(int dirfd, struct monitor_uplink_rec *r)
 }
 
 int
-monitor_keys_uplink_put(int dirfd, const struct monitor_uplink_rec *r)
+monitor_keys_uplink_put(int dirfd, const struct monitor_usb_rec *r)
 {
-	uint8_t	pt[UPLINK_REC_LEN], blob[KEYS_BLOB_OVERHEAD + UPLINK_REC_LEN];
-	char	name[KEYS_BLOB_NAME_LEN + 1];
-	size_t	n;
+	uint8_t	pt[UPLINK_PT_LEN];
 
-	if (!monitor_keys_have() || dirfd < 0 || keys_blob_name(ms->master,
-	    KEYS_BLOB_UPLINK, NULL, name) != 0)
-		return (-1);
-	memcpy(pt, UPLINK_REC_MAGIC, UPLINK_REC_MAGIC_LEN);
-	memcpy(pt + UPLINK_REC_ID, r->id, MONITOR_UPLINK_ID);
-	memcpy(pt + UPLINK_REC_VENDOR, r->vendor, MONITOR_UPLINK_HEX);
-	memcpy(pt + UPLINK_REC_PRODUCT, r->product, MONITOR_UPLINK_HEX);
-	if ((n = keys_blob_seal(ms->master, name, pt, sizeof(pt), blob,
-	    sizeof(blob))) == 0)
-		return (-1);
-	return (sealed_put(dirfd, name, blob, n));
+	memcpy(pt, UPLINK_REC_MAGIC, USB_MAGIC_LEN);
+	usb_rec_pack(r, pt + USB_MAGIC_LEN);
+	return (usb_put(dirfd, KEYS_BLOB_UPLINK, pt, sizeof(pt)));
 }
 
 int
@@ -634,6 +675,45 @@ monitor_keys_uplink_drop(int dirfd)
 	if (unlinkat(dirfd, name, 0) != 0)
 		return (errno == ENOENT ? 1 : -1);
 	return (fsync(dirfd) == 0 ? 0 : -1);
+}
+
+int
+monitor_keys_usb(int dirfd, struct monitor_usb_rec *out, size_t *n)
+{
+	uint8_t		pt[USB_TABLE_LEN];
+	uint32_t	count;
+	size_t		i;
+	int		rc;
+
+	*n = 0;
+	if ((rc = usb_read(dirfd, KEYS_BLOB_USB, pt, sizeof(pt))) != 0)
+		return (rc);
+	count = le_get32(pt + USB_MAGIC_LEN);
+	if (memcmp(pt, USB_TABLE_MAGIC, USB_MAGIC_LEN) != 0 ||
+	    count > MONITOR_USB_RECS)
+		return (-1);
+	for (i = 0; i < count; i++)
+		if (usb_rec_parse(pt + USB_TABLE_HEAD + i * USB_REC_LEN,
+		    &out[i]) != 0)
+			return (-1);
+	*n = count;
+	return (0);
+}
+
+int
+monitor_keys_usb_put(int dirfd, const struct monitor_usb_rec *recs, size_t n)
+{
+	uint8_t	pt[USB_TABLE_LEN];
+	size_t	i;
+
+	if (n > MONITOR_USB_RECS)
+		return (-1);
+	memset(pt, 0, sizeof(pt));
+	memcpy(pt, USB_TABLE_MAGIC, USB_MAGIC_LEN);
+	le_put32(pt + USB_MAGIC_LEN, (uint32_t)n);
+	for (i = 0; i < n; i++)
+		usb_rec_pack(&recs[i], pt + USB_TABLE_HEAD + i * USB_REC_LEN);
+	return (usb_put(dirfd, KEYS_BLOB_USB, pt, sizeof(pt)));
 }
 
 int

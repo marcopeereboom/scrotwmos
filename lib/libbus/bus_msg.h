@@ -1276,10 +1276,12 @@ _Static_assert(sizeof(struct bus_net_count) == 48 &&
 #define BUS_DEV_ATTRS		6
 #define BUS_DEV_VENDOR		0	/* attr's */
 #define BUS_DEV_PRODUCT		1
+#define BUS_DEV_BCD		2	/* the firmware's version */
 #define BUS_DEV_CLASS		3	/* then the subclass, the protocol */
 #define BUS_DEV_STR		256
 #define BUS_DEV_STRS		3
-#define BUS_DEV_MAKER		1	/* str's: the serial first */
+#define BUS_DEV_SERIAL		0	/* str's */
+#define BUS_DEV_MAKER		1
 #define BUS_DEV_NAME		2
 struct bus_dev_usb {
 	char		port[BUS_DEV_PORT];

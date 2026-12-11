@@ -344,6 +344,7 @@ session_name_valid(const char *name)
  */
 #define SESSION_GPU_DIR		"gpu"
 #define SESSION_HOTPLUG_DIR	"hotplug"	/* hot-plug disks' records */
+#define SESSION_USB_DIR		"usb"		/* the USB devices F7 let in */
 /*
  * A container's root: SESSION_ROOTS_ROOT "/" and a label, root's store.  The
  * compositor names a root and the launcher, root until its drop, pivots into

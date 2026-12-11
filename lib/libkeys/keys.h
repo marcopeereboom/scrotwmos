@@ -389,6 +389,8 @@ int	keys_deserialize(struct keys_wrap *kw, const uint8_t *buf,
  *   KEYS_BLOB_UPLINK the owner's consent to dev.vm's uplink, one per
  *                   master: the USB network adapter it names, in
  *                   /swmdata/gpu beside the approvals.
+ *   KEYS_BLOB_USB   the USB devices the owner let in with F7, one table
+ *                   per master, its size fixed, in /swmdata/usb.
  * Distinct labels make the names of one world unlinkable on the ESP.
  */
 #define KEYS_BLOB_NAME_LEN	16	/* hex chars (first 8 digest bytes) */
@@ -405,6 +407,7 @@ int	keys_deserialize(struct keys_wrap *kw, const uint8_t *buf,
 #define KEYS_BLOB_NIC		11
 #define KEYS_BLOB_HOTPLUG	12
 #define KEYS_BLOB_UPLINK	13
+#define KEYS_BLOB_USB		14
 #define KEYS_DISK_KEY_LEN	64	/* raw aes-256-xts volume key */
 #define KEYS_HOME_KEY_LEN	64	/* raw aes-256-xts volume key */
 #define KEYS_SHARE_KEY_LEN	64	/* raw aes-256-xts volume key */
@@ -423,8 +426,9 @@ _Static_assert(KEYS_HOME_KEY_LEN == KEYS_DISK_KEY_LEN,
  * disk's id in hex for KEYS_BLOB_HOTPLUG, no longer than
  * KEYS_WORLD_USER_MAX; it is framed by its length in the hash, as a
  * username is.  It must be NULL for KEYS_BLOB_DISK, KEYS_BLOB_HOME,
- * KEYS_BLOB_SHARE, KEYS_BLOB_KERNELS and KEYS_BLOB_FIRMWARE (whose
- * "master" is keys_firmware_master's).
+ * KEYS_BLOB_SHARE, KEYS_BLOB_KERNELS, KEYS_BLOB_PLACE, KEYS_BLOB_UPLINK,
+ * KEYS_BLOB_USB and KEYS_BLOB_FIRMWARE (whose "master" is
+ * keys_firmware_master's).
  * 0 on success; -1 on a bad kind or user, with out set to "".
  */
 int	keys_blob_name(const uint8_t master[KEYS_MASTER_LEN], int kind,

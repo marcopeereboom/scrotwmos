@@ -75,14 +75,15 @@
  *   f7        allow_hotplug dropped from the first world's sealed config
  *             (an install's default); boot 14 with the place out, plugged
  *             past the boot's window: no ttvm until F7's r (scan)
- *             and Enter (accept); then copied, read back, the press boot
- *             12 made in it
+ *             and Enter (accept), which writes its record; then copied,
+ *             read back, the press boot 12 made in it
  *   quiesce   boot 27 a minute before its hour, the place out: the hour
  *             passes with vm1's guest up, and vm1's point of it is taken
  *             with the guest's root frozen ("clean: the guest quiesced")
- *   root      boot 28 with the place in: ab's root copied after its home
- *             and the share's, beside ab's in its directory root, and
- *             place list --root lists it
+ *   root      boot 28, the place plugged past the boot's window: its
+ *             record (f7's) lets it in, no F7; ab's root copied after its
+ *             home and the share's, beside ab's in its directory root,
+ *             and place list --root lists it
  *   esp       a copy of the disk, its ESP's head zeroed, made again
  *             from its twin by swmtool esp restore (no password), and
  *             booted (30)
@@ -3700,8 +3701,8 @@ main(int argc, char *argv[])
 		    "--key", "esc", "--powerdown", NULL },
 		    (const char *[]){ "monitor: points: a point taken",
 		    "qemu_console: the place plugged", "panel 7: scanning",
-		    ": accept: yes", "monitor: place: copied",
-		    "monitor: share on", NULL },
+		    ": accept: yes", ": its record written",
+		    "monitor: place: copied", "monitor: share on", NULL },
 		    (const char *[]){ "runtime hotplug allowed",
 		    "the copy child died", "a scrub is due", "copied, whole",
 		    "its base read back whole first",
@@ -3733,28 +3734,33 @@ main(int argc, char *argv[])
 	    "up: its point taken frozen, clean, the guest thawed after%s%s",
 	    why[0] != '\0' ? ": " : "", why);
 	/*
-	 * root: a boot with the place in, the copies of ab's home and
+	 * root: a boot with the place plugged past the boot's window, let
+	 * in by its record, f7's, with no F7; the copies of ab's home and
 	 * the share first, then ab's root's, beside ab's in its
 	 * directory root; place list --root lists it.
 	 */
-	boot(ROOT_BOOT, WORLD, pass1, "session ab: launched", 0,
+	boot(ROOT_BOOT, WORLD, pass1, "session ab: launched", 1,
 	    /*
 	     * The root's job after the home's and the share's, each its
 	     * wait: the root's first copy is whole, a release's size,
 	     * minutes over the emulated USB.
 	     */
-	    (const char *[]){ "--until", "session vm3: launched", "--until",
+	    (const char *[]){ "--until", "session vm3: launched", "--wait",
+	    "10", "--plug", "--until",
 	    "monitor: place (root): the copy is being written", "--within",
 	    "600", "--until", "monitor: place (ab, root): copied",
 	    "--powerdown", NULL },
-	    (const char *[]){ "monitor: place (ab, root): copied", NULL },
-	    (const char *[]){ "launch failed", NULL });
+	    (const char *[]){ "qemu_console: the place plugged",
+	    ": recorded: authorized", "monitor: place (ab, root): copied",
+	    NULL },
+	    (const char *[]){ "launch failed", "panel 7: scanning", NULL });
 	(void)snprintf(why, sizeof(why), "%s", boot_why(ROOT_BOOT));
 	if (why[0] == '\0' && root_listed(hours[ROOT_BOOT]) != 0)
 		(void)snprintf(why, sizeof(why), "place list --root lists no "
 		    "copy of %s (see root-list.out)", hours[ROOT_BOOT]);
-	tally_check(why[0] == '\0', "root: ab's root copied to the place "
-	    "beside its home, after it, and listed there by rescue%s%s",
+	tally_check(why[0] == '\0', "root: the place plugged past the boot's "
+	    "window let in by its record, no F7; ab's root copied to the "
+	    "place beside its home, after it, and listed there by rescue%s%s",
 	    why[0] != '\0' ? ": " : "", why);
 
 	/*

@@ -6789,7 +6789,7 @@ static void
 f7_act_done(int rc, const char *err, void *arg)
 {
 	uint32_t	id = f7_act_ctx.id;
-	bool		told;
+	bool		in, told;
 
 	(void)err;
 	(void)arg;
@@ -6809,21 +6809,28 @@ f7_act_done(int rc, const char *err, void *arg)
 		break;
 	case HELPER_DEVICE_ACCEPT:
 		/*
-		 * dev.vm's: the monitor's yes is its stamp, kept; dev.vm
-		 * binds it on the AUTH, not sent if the device changed or
-		 * its bus is gone.
+		 * dev.vm's: the monitor's yes is its stamp and record, kept;
+		 * dev.vm binds it on the AUTH, not sent if the device changed
+		 * or its bus is gone.  HELPER_DEVICE_UNRECORDED is a yes whose
+		 * record was not written: in for this boot only.
 		 */
-		told = rc != 0 || !f7_act_ctx.u.vm ||
+		in = rc == 0 || rc == HELPER_DEVICE_UNRECORDED;
+		told = !in || !f7_act_ctx.u.vm ||
 		    devvm_set(&f7_act_ctx.u.rec, 1) == 0;
 		warnx("panel 7: usb %s%s %04x:%04x: %s", f7_act_ctx.u.vm ?
 		    "dev.vm " : "", f7_act_ctx.u.port, id >> 16, id & 0xffff,
-		    rc != 0 ? "the monitor refused it" : told ? "accepted" :
-		    "stamped, but dev.vm not told: changed, or its bus gone");
+		    !in ? "the monitor refused it" : !told ? "kept, but dev.vm "
+		    "not told: changed, or its bus gone" : rc == 0 ?
+		    "accepted" : "accepted for this boot only: not recorded");
+		if (in && rc != 0)
+			(void)snprintf(f7_err, sizeof(f7_err),
+			    "accept of %.16s: this boot only, not recorded",
+			    f7_act_ctx.u.port);
 		if (!told)
 			(void)snprintf(f7_err, sizeof(f7_err), "accept of %.16s:"
 			    " changed in dev.vm, or dev.vm gone",
 			    f7_act_ctx.u.port);
-		if (rc != 0)
+		if (!in)
 			(void)snprintf(f7_err, sizeof(f7_err), "accept of %.16s"
 			    " refused: device changed or scan over",
 			    f7_act_ctx.u.port);

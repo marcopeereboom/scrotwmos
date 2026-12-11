@@ -7254,8 +7254,9 @@ new_input_handler(struct wl_listener *listener, void *data)
 	/*
 	 * Appliance: the monitor says.  In the boot, its debounce, every
 	 * device is taken and stamped, for a wake; after it, a device that
-	 * appears is the BadUSB vector unless its stamp is kept: one taken at
-	 * boot, back after a wake, or accepted in F7.  Refused, it is not
+	 * appears is the BadUSB vector unless it is kept: one accepted in F7,
+	 * its record kept, at any time; one taken at boot, back after a wake
+	 * or a VT's return, by its stamp.  Refused, it is not
 	 * wired to the seat or cursor, so its events reach nothing -- unless
 	 * the operator opted back in with allow_hotplug, which lets it in but
 	 * does not keep it: a keyboard not kept cannot do F11's acts that
