@@ -14,10 +14,8 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-#include <sys/stat.h>
-
-#include <dirent.h>
 #include <limits.h>			/* PATH_MAX */
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,42 +32,15 @@ _Static_assert(BUS_DEV_PORT == SYS_USB_PORT, "a USB port's name");
 #define DEV_EVENT_LEN		(sizeof(DEV_EVENT) - 1)
 #define DEV_EVENT_DIGITS	4
 
-/* An interface's bInterfaceClass: HID's, the class usbhid binds. */
-#define DEV_CLASS_HID		"03"
-
-/* The stamp's attributes, then its strings, in their order. */
-static const char *const	dev_attr[BUS_DEV_ATTRS] = { "idVendor",
-	"idProduct", "bcdDevice", "bDeviceClass", "bDeviceSubClass",
-	"bDeviceProtocol" };
-static const char *const	dev_str[BUS_DEV_STRS] = { "serial",
-	"manufacturer", "product" };
-
 int
 dev_agent_usb(const char *sysroot, const char *port, struct bus_msg *out)
 {
-	struct bus_dev_usb	*u = &out->u.dev_usb;
-	char			 dir[PATH_MAX], v[4];
-	size_t			 i;
-
 	memset(out, 0, sizeof(*out));
-	if (!sys_usb_port_ok(port) || snprintf(dir, sizeof(dir),
-	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dir))
-		return (-1);
-	(void)strlcpy(u->port, port, sizeof(u->port));
-	for (i = 0; i < BUS_DEV_ATTRS; i++)
-		if (sys_line(dir, dev_attr[i], u->attr[i],
-		    sizeof(u->attr[i])) != 0)
-			return (-1);
-	for (i = 0; i < BUS_DEV_STRS; i++)
-		(void)sys_line(dir, dev_str[i], u->str[i], sizeof(u->str[i]));
-	if (sys_line(dir, "authorized", v, sizeof(v)) != 0 ||
-	    (strcmp(v, "0") != 0 && strcmp(v, "1") != 0))
-		return (-1);
-	u->authorized = v[0] == '1';
-	if (bus_msg_validate_dev_usb(u) != 0)
+	if (sys_usb_dev(sysroot, port, &out->u.dev_usb) != 0 ||
+	    bus_msg_validate_dev_usb(&out->u.dev_usb) != 0)
 		return (-1);
 	out->hdr.type = BUS_MSG_DEV_USB;
-	out->hdr.len = sizeof(*u);
+	out->hdr.len = sizeof(out->u.dev_usb);
 	return (0);
 }
 
@@ -96,81 +67,18 @@ dev_agent_uevent(const char *sysroot, const char *buf, size_t n,
 	return (1);
 }
 
-/*
- * name in dir, when it is an interface of port: its path into p, and 1
- * for one of HID's class, 0 for one of any other; -1 for no interface,
- * or one whose class does not read.
- */
-static int
-dev_iface(const char *dir, const char *port, const char *name, char *p,
-    size_t len)
-{
-	size_t	n = strlen(port);
-	char	c[4];
-
-	if (strncmp(name, port, n) != 0 || name[n] != ':' ||
-	    snprintf(p, len, "%s/%s", dir, name) >= (int)len ||
-	    sys_line(p, "bInterfaceClass", c, sizeof(c)) != 0)
-		return (-1);
-	return (strcmp(c, DEV_CLASS_HID) == 0);
-}
-
-/*
- * The interfaces of the device at dir, at port, none authorized at its
- * coming (each root hub's interface_authorized_default is 0).  Those of
- * any class but HID's first: each authorized, then each probed (a CDC
- * driver claims the data interface beside its own, so none is probed
- * before all are authorized), then each looked at for a network link.
- * A network adapter (*net 1) keeps its HID interfaces out: one that
- * also types.  Any other device has them let in the same way.  One
- * whose class does not read stays out.  0, or -1 when a write failed.
- */
-static int
-dev_ifaces_let(const char *sysroot, const char *dir, const char *port,
-    int *net)
-{
-	struct stat	 st;
-	struct dirent	*e;
-	DIR		*d;
-	char		 p[PATH_MAX], f[PATH_MAX], probe[PATH_MAX];
-	int		 hid, step, rv = 0;
-
-	if (snprintf(probe, sizeof(probe), "%s/bus/usb/drivers_probe",
-	    sysroot) >= (int)sizeof(probe) || (d = opendir(dir)) == NULL)
-		return (-1);
-	for (hid = 0; hid <= 1 && !*net && rv == 0; hid++)
-		for (step = 0; step < 3 && rv == 0; step++) {
-			rewinddir(d);
-			while (rv == 0 && (e = readdir(d)) != NULL) {
-				if (dev_iface(dir, port, e->d_name, p,
-				    sizeof(p)) != hid)
-					continue;
-				if (step == 0)
-					rv = snprintf(f, sizeof(f),
-					    "%s/authorized", p) >=
-					    (int)sizeof(f) ? -1 :
-					    sys_put(f, "1");
-				else if (step == 1)
-					rv = sys_put(probe, e->d_name);
-				else if (snprintf(f, sizeof(f), "%s/net", p) <
-				    (int)sizeof(f) && stat(f, &st) == 0)
-					*net = 1;
-			}
-		}
-	(void)closedir(d);
-	return (rv);
-}
-
 int
 dev_agent_msg(const char *sysroot, const struct bus_msg *in,
     struct bus_msg *out, void (*say)(const char *))
 {
 	const struct bus_dev_auth	*a = &in->u.dev_auth;
+	uint8_t				 all[SYS_USB_SET];
 	char				 dir[PATH_MAX], path[PATH_MAX];
 	char				 line[128];
 	unsigned long			 vid, pid;
 	int				 net = 0, rv = 0;
 
+	memset(all, 0xff, sizeof(all));		/* every class: dev.vm's */
 	if (in->hdr.type != BUS_MSG_DEV_AUTH ||
 	    bus_msg_validate_dev_auth(a) != 0 || !sys_usb_port_ok(a->port))
 		return (-1);
@@ -193,7 +101,7 @@ dev_agent_msg(const char *sysroot, const struct bus_msg *in,
 	    "%s/authorized", dir) >= (int)sizeof(path) ||
 	    sys_put(path, a->on ? "1" : "0") != 0)
 		rv = -1;
-	else if (a->on && (rv = dev_ifaces_let(sysroot, dir, a->port,
+	else if (a->on && (rv = sys_usb_ifaces_let(sysroot, a->port, all,
 	    &net)) != 0 && sys_put(path, "0") != 0)
 		return (-1);		/* in part, and not out again */
 	if (rv != 0 || dev_agent_usb(sysroot, a->port, out) != 0) {

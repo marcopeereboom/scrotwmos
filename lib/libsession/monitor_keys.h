@@ -20,6 +20,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "lib/libsession/usb_floor.h"	/* struct usb_ident */
+
 /*
  * Monitor-held world master.  The world master is the one long-lived secret,
  * and it lives ONLY in the root privsep MONITOR -- the TCB that opens the
@@ -166,26 +168,14 @@ int	monitor_keys_nic_list(int dirfd, struct gpu_nic_rec *out, size_t max,
 	    size_t *n, size_t *more);
 
 /*
- * A USB device's record: its identity (the monitor's hash of what it
- * says it is) and its ids, four hex digits each, NUL'd.
- */
-#define MONITOR_USB_ID	32
-#define MONITOR_USB_HEX	8
-struct monitor_usb_rec {
-	uint8_t	id[MONITOR_USB_ID];
-	char	vendor[MONITOR_USB_HEX];
-	char	product[MONITOR_USB_HEX];
-};
-
-/*
  * The owner's consent to dev.vm's uplink (KEYS_BLOB_UPLINK), one a world
  * in dirfd: the adapter it names, its identity with no port in it.
  * monitor_keys_uplink: read into *r, 0, 1 none (no master: none), -1 one
  * that does not open, *r zeroed.  _put: written, 0 or -1.  _drop:
  * removed, 0, 1 there was none, -1 it stays.
  */
-int	monitor_keys_uplink(int dirfd, struct monitor_usb_rec *r);
-int	monitor_keys_uplink_put(int dirfd, const struct monitor_usb_rec *r);
+int	monitor_keys_uplink(int dirfd, struct usb_ident *r);
+int	monitor_keys_uplink_put(int dirfd, const struct usb_ident *r);
 int	monitor_keys_uplink_drop(int dirfd);
 
 /*
@@ -197,8 +187,8 @@ int	monitor_keys_uplink_drop(int dirfd);
  * (sealed_put): 0, or -1.
  */
 #define MONITOR_USB_RECS	64
-int	monitor_keys_usb(int dirfd, struct monitor_usb_rec *out, size_t *n);
-int	monitor_keys_usb_put(int dirfd, const struct monitor_usb_rec *recs,
+int	monitor_keys_usb(int dirfd, struct usb_ident *out, size_t *n);
+int	monitor_keys_usb_put(int dirfd, const struct usb_ident *recs,
 	    size_t n);
 
 /*

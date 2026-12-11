@@ -75,7 +75,11 @@ CONFIG_CMDLINE_BOOL=y
 # the rest for VMs (device_gpu_hold).
 # A kernel with no pci-stub (aarch64's) ignores the word.  One word for
 # every box: no per-box choice reaches this line.
-CONFIG_CMDLINE="console=tty0 console=ttyS0,115200 panic=10 initramfs_options=mode=0755 sysctl.fs.protected_hardlinks=1 sysctl.net.ipv4.ping_group_range=\"500000 4294967294\" pci-stub.ids=ffffffff:ffffffff:ffffffff:ffffffff:00030000:00ff0000,ffffffff:ffffffff:ffffffff:ffffffff:00120000:00ff0000"
+# usbcore.authorized_default=2: the kernel authorizes a USB device on a
+# port inside the machine (its firmware says hard-wired), and holds every
+# other one from its coming; the monitor lets in the boot's floor, the
+# hubs and the recorded devices (device_admit), F7 the rest.
+CONFIG_CMDLINE="console=tty0 console=ttyS0,115200 panic=10 usbcore.authorized_default=2 initramfs_options=mode=0755 sysctl.fs.protected_hardlinks=1 sysctl.net.ipv4.ping_group_range=\"500000 4294967294\" pci-stub.ids=ffffffff:ffffffff:ffffffff:ffffffff:00030000:00ff0000,ffffffff:ffffffff:ffffffff:ffffffff:00120000:00ff0000"
 CONFIG_CMDLINE_OVERRIDE=y
 # And no second channel for boot parameters.  Bootconfig reads kernel
 # parameters from the initrd (init/main.c), with BOOT_CONFIG_FORCE even

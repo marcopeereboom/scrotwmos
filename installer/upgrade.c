@@ -7223,7 +7223,7 @@ add_unlock(struct add_in *in, const char *esp, const char *efi)
 		warnx("unlock: %s: not GPT partition", esp);
 		rc = 1;
 	} else if (rc == 0 && dom0_fstab_resolve(&e, part, src,
-	    sizeof(src)) != 0)
+	    sizeof(src), NULL) != 0)
 		src[0] = '\0';
 	/* Its disks past the partition, each by its tag, as the monitor. */
 	why[0] = '\0';

@@ -251,7 +251,7 @@ resolve_said(const char *lab, int crypt, const char *boot, const char *mnt,
 	fflush(stderr);
 	if (dup2(fd, 2) < 0)
 		err(1, "dup2");
-	rc = dom0_fstab_resolve(&e, boot, out, outlen);
+	rc = dom0_fstab_resolve(&e, boot, out, outlen, NULL);
 	fflush(stderr);
 	if (dup2(keep, 2) < 0)
 		err(1, "dup2");

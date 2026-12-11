@@ -1412,7 +1412,7 @@ f6_keys_now(int *state)
  * device's lock, a blocked one's too: what an accept binds.  A class not
  * known, or none read: "unknown".  Then dev.vm's devices, as its bus said
  * them, "in dev.vm" in their class: its port names, its record's lines
- * (wl_devvm.h); accepted, the monitor keeps its stamp and dev.vm
+ * (wl_devvm.h); accepted, the monitor records it and dev.vm
  * authorizes it; removed, dev.vm puts it out.  Then the outputs, each
  * its name, make and model, mode and scale, and the one with the focus.
  * Nothing from inside a world.  Sampled on open.  The rows' words are
@@ -6716,7 +6716,7 @@ f7_takes(struct f7_take take[INPUT_RECS])
 
 /*
  * The device f7d opened, read once: the inputs the compositor was handed,
- * whether F7 removed it, and the monitor's stamp -- asked only while its
+ * whether F7 removed it, and whether the monitor keeps it -- asked while its
  * strings read without a probe's lock (f7_detail_safe), as the monitor
  * reads them to match.
  */
@@ -6810,7 +6810,7 @@ f7_act_done(int rc, const char *err, void *arg)
 		break;
 	case HELPER_DEVICE_ACCEPT:
 		/*
-		 * dev.vm's: the monitor's yes is its stamp and record, kept;
+		 * dev.vm's: the monitor's yes is its record, kept;
 		 * dev.vm binds it on the AUTH, not sent if the device changed
 		 * or its bus is gone.  HELPER_DEVICE_UNRECORDED is a yes whose
 		 * record was not written: in for this boot only.

@@ -420,7 +420,7 @@ f7_detail_id(struct f7_detail *d, const char *where, const char *const *at,
 	    f7_class((unsigned int)cls));
 }
 
-/* The state lines: blocked, removed or accepted, and its stamp. */
+/* The state lines: blocked, removed or accepted, and whether it is kept. */
 static void
 f7_detail_state(struct f7_detail *d, bool waiting, bool removed, int kept)
 {

@@ -1,0 +1,148 @@
+/*
+ * Copyright (c) 2026 Marco Peereboom <marco@peereboom.us>
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+
+#ifndef _SESSION_USB_FLOOR_H_
+#define _SESSION_USB_FLOOR_H_
+
+/*
+ * usb_floor -- which USB devices a box lets in, and which inputs it
+ * keeps, the one rule of the installed box's monitor and of the install
+ * stick's (swmtool floor).  The kernel holds every USB device not on a
+ * port inside the machine (usbcore.authorized_default=2 on the signed
+ * command line); this lets one in, interface by interface, under
+ * sysroot (/sys), so a fake tree in a test reads the same.
+ */
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "lib/libbus/bus_msg.h"		/* struct bus_dev_usb */
+#include "lib/libsession/sysfs.h"	/* SYS_USB_SET */
+
+/*
+ * A USB device's identity: what it is (tag), where (a port, or ""), its
+ * ids, its class and its strings, SHA-256, each with its NUL; no
+ * firmware version, which an update moves.  Its two ids beside it, as
+ * the record has them (four hex digits, NUL'd).
+ */
+#define USB_ID_LEN	32
+#define USB_ID_HEX	8
+struct usb_ident {
+	uint8_t	id[USB_ID_LEN];
+	char	vendor[USB_ID_HEX];
+	char	product[USB_ID_HEX];
+};
+void	usb_ident(const struct bus_dev_usb *u, const char *tag,
+	    const char *where, struct usb_ident *r);
+
+/*
+ * The floor: the keyboards and pointers the box let in by the floor's
+ * rule, by their identity with no port in it, so each is let in again
+ * when it comes again in any port -- a replug, a wake that lost its
+ * power, a VT's return.  RAM alone: each boot's floor is its own.
+ * settle: the boot's settle is on.  recorded: whether the device at port
+ * has an owner's record (the monitor's, 0 for yes), or NULL for none (the
+ * stick).  allow_all: every device let in whole (allow_hotplug).  held:
+ * each root hub holds its devices' interfaces at their coming, as the
+ * last scan found it.
+ */
+#define USB_FLOOR_MAX	64
+struct usb_floor {
+	int			 settle;
+	int			 allow_all;
+	int			 held;
+	int			(*recorded)(const char *, const char *);
+	size_t			 n;
+	struct usb_ident	 kb[USB_FLOOR_MAX];
+};
+
+/*
+ * Why a device was let in, or USB_HELD.  usb_why_words: a word or two
+ * for the log.
+ */
+enum usb_why {
+	USB_HELD,
+	USB_ALLOW_ALL,		/* allow_hotplug: whole */
+	USB_INSIDE,		/* on a port inside the machine: whole */
+	USB_RECORDED,		/* the owner's record: whole */
+	USB_HUB,		/* its hub interfaces, at any time */
+	USB_FLOOR,		/* the floor's keyboard come again: HID */
+	USB_SETTLE,		/* in the boot's settle: HID and disk */
+	USB_FIRST		/* no keyboard kept: HID, the first one */
+};
+const char	*usb_why_words(enum usb_why);
+
+/*
+ * The USB device at port judged and let in or held, interface by
+ * interface:
+ *   allow_all            whole
+ *   on a port inside     whole
+ *   recorded             whole
+ *   a hub                its hub interfaces, at any time
+ *   on the floor         its HID interfaces
+ *   in the settle        its HID and disk interfaces, onto the floor
+ *   no keyboard kept     its HID interfaces, onto the floor: the first
+ *                        keyboard that comes to a box with none
+ *   any other            held, unauthorized, for an approval
+ * A HID device the settle let in, or the first, goes onto the floor (an
+ * allow_all one in the settle too).  When the hold fails, a
+ * device is let in only if every class it has is one it may have.
+ * Before a device is let in, each root hub is held.  Why it was let in,
+ * or USB_HELD.
+ */
+enum usb_why	usb_floor_admit(struct usb_floor *, const char *sysroot,
+		    const char *port);
+
+/*
+ * Each root hub's devices held at their coming, then each USB device
+ * there judged (usb_floor_admit): one not authorized, and one the kernel
+ * let in from a port inside the machine, whose interfaces the hold may
+ * keep out.  Each let in said with who ("monitor", "swmtool").  The
+ * number let in, or -1 when the hold failed or usbcore's default is not
+ * the inside devices alone (2): devices bind with no approval.
+ */
+int	usb_floor_scan(struct usb_floor *, const char *sysroot,
+	    const char *who);
+
+/*
+ * The device at port let in whole, each root hub held first: an owner's
+ * ACCEPT.  0, or -1 (said).
+ */
+int	usb_floor_let(struct usb_floor *, const char *sysroot,
+	    const char *port);
+
+/* port's device taken off the floor (an owner's REMOVE). */
+void	usb_floor_drop(struct usb_floor *, const char *sysroot,
+	    const char *port);
+
+/*
+ * The device name names under sysroot, an input node's sysname ("event"
+ * and digits) or a USB device's port, judged kept -- its input the
+ * box's own: an input on no USB device that is no program's (i8042,
+ * i2c-hid, the lid: not under devices/virtual); one on USB whose bustype
+ * is USB's (a keyboard behind a Bluetooth adapter is not that adapter)
+ * and whose device is inside, recorded or on the floor.  Why, or NULL.
+ */
+const char	*usb_floor_kept(struct usb_floor *, const char *sysroot,
+		    const char *name);
+
+/*
+ * Whether a kept keyboard is there (an input that types letters, kept):
+ * 1 or 0.
+ */
+int	usb_floor_keyboard(struct usb_floor *, const char *sysroot);
+
+#endif /* _SESSION_USB_FLOOR_H_ */

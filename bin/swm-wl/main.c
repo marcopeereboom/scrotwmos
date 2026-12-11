@@ -7252,11 +7252,10 @@ new_input_handler(struct wl_listener *listener, void *data)
 		    wlr_libinput_get_device_handle(device));
 
 	/*
-	 * Appliance: the monitor says.  In the boot, its debounce, every
-	 * device is taken and stamped, for a wake; after it, a device that
-	 * appears is the BadUSB vector unless it is kept: one accepted in F7,
-	 * its record kept, at any time; one taken at boot, back after a wake
-	 * or a VT's return, by its stamp.  Refused, it is not
+	 * Appliance: the monitor says.  A device is the BadUSB vector unless
+	 * it is kept (device_kept): on no USB, on a port inside the machine,
+	 * recorded by an F7 accept, or a keyboard the boot's settle let in --
+	 * at any time, a wake's or a VT's return's too.  Refused, it is not
 	 * wired to the seat or cursor, so its events reach nothing -- unless
 	 * the operator opted back in with allow_hotplug, which lets it in but
 	 * does not keep it: a keyboard not kept cannot do F11's acts that
@@ -10466,7 +10465,8 @@ dom0_pid1_bringup(void)
 		warn("dom0 init: mount /sys/fs/cgroup");
 
 	dom0_set_hostname();
-	dom0_fstab_mount_plain();	/* crypt lines: the monitor, with the key */
+	/* crypt lines: the monitor, with the key */
+	dom0_fstab_mount_plain(device_floor_step);
 
 	/* The user the compositor child drops to; privsep refuses without it. */
 	pw = getpwnam("_swm");

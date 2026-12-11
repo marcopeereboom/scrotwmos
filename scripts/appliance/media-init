@@ -948,6 +948,15 @@ if [ "$KEY" = test ] && { [ -r "$FW/swmplan/raw" ] ||
 	    _r=$(sed -n 's/^repo //p' "$FW/swmupdate/raw" 2>/dev/null)
 	[ -z "$_r" ] || MIRROR=$_r
 fi
+# The floor: usbcore.authorized_default=2 holds every USB device not on
+# a port inside the machine, as on the installed box; swmtool floor lets
+# in what the stick may use, by the installed box's rule, for as long as
+# the stick runs (man swmtool).  It makes FLOORIN when the boot's
+# devices are in: the stick's own disk among them.
+FLOORIN=/run/floor.in
+"$SWMTOOL" floor "$FLOORIN" >> "$LOG" 2>&1 &
+FLOORPID=$!
+
 chvt 1 2>/dev/null
 # Said before the page is drawn: a screen shot taken while the serial
 # has no word of media-init yet is swminstall's splash, not this page.
@@ -988,14 +997,15 @@ stick_label() {
 		esac
 	done
 }
-# A USB stick comes after udev settles: up to 15 s for it.
-_t=0
+# A USB stick comes when the floor lets it in: looked for until the
+# floor says the boot's devices are in (or is gone), then once more.
 stick_label
-while [ "$_n" -eq 0 ] && [ "$_t" -lt 15 ]; do
+while [ "$_n" -eq 0 ] && [ ! -e "$FLOORIN" ] &&
+    kill -0 "$FLOORPID" 2>/dev/null; do
 	sleep 1
-	_t=$((_t + 1))
 	stick_label
 done
+[ "$_n" -gt 0 ] || stick_label
 mkdir -p /run/stick
 [ "$_n" -gt 0 ] && mount -t vfat -o ro,nosuid,nodev,noexec,umask=077 \
     "$_dev" /run/stick >> "$LOG" 2>&1 ||

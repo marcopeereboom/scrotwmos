@@ -70,7 +70,7 @@
  *                      --sleep-wake N | --powerdown |
  *                      --powershot F | --plug | --unplug | --cut |
  *                      --cable-out | --cable-in | --usb-plug | --usb-move |
- *                      --usb-net | --usb-net-out]...
+ *                      --usb-net | --usb-net-out | --kbd-out | --kbd-in]...
  *
  * --rtc BASE: the guest's clock starts at BASE (qemu's -rtc base=, UTC,
  * "2026-10-24T20:00:00"): the CMOS clock set there, and no kvmclock, whose
@@ -115,7 +115,9 @@
  * activates a USB pointer at its first poll).  --usb-net: a USB network
  * adapter (qemu's usb-net, CDC) put there, on a user network of its own
  * with its own DHCP, apart from --net's; --usb-net-out: that adapter
- * pulled (QMP device_del).
+ * pulled (QMP device_del).  --kbd-out, --kbd-in: --usb-kbd's keyboard
+ * pulled from its hub and put back in the same port, a step each; the
+ * next --key reaches it, the keyboard added last.
  *
  * --cable-out, --cable-in: the --net NIC's link down or up (QMP set_link
  * on its netdev), as a cable pulled from it or put back.
@@ -308,7 +310,7 @@ send_reply(int fd, const char *reply)
 enum step_kind { STEP_KEY, STEP_SHOT, STEP_TYPE, STEP_TYPE_FILE, STEP_MOVE,
     STEP_DUMP, STEP_POWER, STEP_WAIT, STEP_UNTIL, STEP_SLEEP, STEP_PLUG,
     STEP_UNPLUG, STEP_CUT, STEP_LINK, STEP_SLOW, STEP_USB, STEP_USB_MOVE,
-    STEP_USB_NET, STEP_USB_NET_OUT };
+    STEP_USB_NET, STEP_USB_NET_OUT, STEP_KBD_OUT, STEP_KBD_IN };
 struct step {
 	enum step_kind	 kind;
 	const char	*arg;
@@ -1076,6 +1078,24 @@ run_step(const char *qmpsock, const struct step *s, int serial_fd,
 		log_append("\nqemu_console: the place pulled\n",
 		    sizeof("\nqemu_console: the place pulled\n") - 1);
 		break;
+	case STEP_KBD_OUT:
+		if (qmp_command(qmpsock, "{\"execute\":\"device_del\","
+		    "\"arguments\":{\"id\":\"kbd\"}}\n", "device_del",
+		    NULL, 0) != 0)
+			fprintf(stderr, "qemu_console: --kbd-out failed\n");
+		log_append("\nqemu_console: the keyboard pulled\n",
+		    sizeof("\nqemu_console: the keyboard pulled\n") - 1);
+		break;
+	case STEP_KBD_IN:
+		if (qmp_command(qmpsock, "{\"execute\":\"device_add\","
+		    "\"arguments\":{\"driver\":\"usb-kbd\",\"id\":\"kbd\","
+		    "\"bus\":\"xhcikbd.0\",\"port\":\"1.1\"}}\n",
+		    "device_add", NULL, 0) != 0)
+			fprintf(stderr, "qemu_console: --kbd-in failed\n");
+		log_append("\nqemu_console: the keyboard plugged in again\n",
+		    sizeof("\nqemu_console: the keyboard plugged in again\n") -
+		    1);
+		break;
 	case STEP_LINK:
 		(void)snprintf(cmd, sizeof(cmd), "{\"execute\":\"set_link\","
 		    "\"arguments\":{\"name\":\"n0\",\"up\":%s}}\n", s->arg);
@@ -1119,7 +1139,8 @@ run_step(const char *qmpsock, const struct step *s, int serial_fd,
 	if (s->kind == STEP_SLOW || s->kind == STEP_PLUG ||
 	    s->kind == STEP_UNPLUG || s->kind == STEP_USB ||
 	    s->kind == STEP_USB_MOVE || s->kind == STEP_USB_NET ||
-	    s->kind == STEP_USB_NET_OUT || s->kind == STEP_LINK)
+	    s->kind == STEP_USB_NET_OUT || s->kind == STEP_KBD_OUT ||
+	    s->kind == STEP_KBD_IN || s->kind == STEP_LINK)
 		return (0);
 	if (s->kind == STEP_UNTIL) {
 		from = s->next ? loglen : 0;
@@ -1372,6 +1393,8 @@ main(int argc, char **argv)
 		    strcmp(argv[i], "--usb-move") == 0 ||
 		    strcmp(argv[i], "--usb-net") == 0 ||
 		    strcmp(argv[i], "--usb-net-out") == 0 ||
+		    strcmp(argv[i], "--kbd-out") == 0 ||
+		    strcmp(argv[i], "--kbd-in") == 0 ||
 		    strcmp(argv[i], "--place-slow") == 0) {
 			if (nsteps >= MAX_STEPS)
 				errx(2, "too many steps (max %d)", MAX_STEPS);
@@ -1382,7 +1405,9 @@ main(int argc, char **argv)
 			    STEP_USB : strcmp(argv[i], "--usb-move") == 0 ?
 			    STEP_USB_MOVE : strcmp(argv[i], "--usb-net") == 0 ?
 			    STEP_USB_NET : strcmp(argv[i], "--usb-net-out") ==
-			    0 ? STEP_USB_NET_OUT : STEP_SLOW;
+			    0 ? STEP_USB_NET_OUT : strcmp(argv[i],
+			    "--kbd-out") == 0 ? STEP_KBD_OUT : strcmp(argv[i],
+			    "--kbd-in") == 0 ? STEP_KBD_IN : STEP_SLOW;
 			steps[nsteps++].arg = NULL;
 		}
 		else if (strcmp(argv[i], "--cable-out") == 0 ||
@@ -1523,6 +1548,9 @@ main(int argc, char **argv)
 		    steps[i].kind == STEP_USB_NET_OUT) && !usb_hcd)
 			errx(2, "--usb-plug, --usb-move, --usb-net and "
 			    "--usb-net-out need --usb-hcd");
+		else if ((steps[i].kind == STEP_KBD_OUT ||
+		    steps[i].kind == STEP_KBD_IN) && !usb_kbd)
+			errx(2, "--kbd-out and --kbd-in need --usb-kbd");
 	if (awbits != NULL && !viommu)
 		errx(2, "--aw-bits needs --viommu");
 	if (place_out && place == NULL)
@@ -1793,13 +1821,17 @@ main(int argc, char **argv)
 	qadd(qargv, &qn, (char *)"-monitor");
 	qadd(qargv, &qn, (char *)"none");
 	if (usb_kbd) {
-		/* A USB HID keyboard on an xHCI controller, instead of the
-		 * q35 default PS/2 keyboard -- exercises the USB_HID ->
-		 * libudev-zero -> libinput path that real hardware uses. */
+		/* A USB HID keyboard behind a hub on an xHCI controller,
+		 * after the q35 default PS/2 keyboard -- exercises the hub,
+		 * the USB_HID -> libudev-zero -> libinput path that real
+		 * hardware uses, and --kbd-out/--kbd-in's replug. */
 		qadd(qargv, &qn, (char *)"-device");
-		qadd(qargv, &qn, (char *)"qemu-xhci");
+		qadd(qargv, &qn, (char *)"qemu-xhci,id=xhcikbd");
 		qadd(qargv, &qn, (char *)"-device");
-		qadd(qargv, &qn, (char *)"usb-kbd");
+		qadd(qargv, &qn, (char *)"usb-hub,bus=xhcikbd.0,port=1");
+		qadd(qargv, &qn, (char *)"-device");
+		qadd(qargv, &qn,
+		    (char *)"usb-kbd,bus=xhcikbd.0,port=1.1,id=kbd");
 	}
 	if (usb_hcd) {
 		/* An xHCI controller present at boot but NO device: the security

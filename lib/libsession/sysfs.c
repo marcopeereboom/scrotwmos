@@ -18,6 +18,7 @@
 
 #include "lib/libsession/sysfs.h"
 #include "lib/libsession/beneath.h"
+#include "lib/libbus/bus_msg.h"
 #include "lib/libcompat/strl.h"
 
 #include <sys/ioctl.h>
@@ -608,4 +609,183 @@ sys_whole_disk(const char *sysroot, const char *name)
 	return (name[0] != '.' && (strncmp(name, "loop", 4) == 0 ||
 	    !sys_not_disk(name)) && snprintf(p, sizeof(p), "%s/%s/partition",
 	    sysroot, name) < (int)sizeof(p) && access(p, F_OK) != 0);
+}
+
+/*
+ * A device's descriptors as the kernel keeps them: its device descriptor,
+ * then each configuration's, each descriptor its length and its type
+ * first (USB 2.0, 9.6).  The most read: a bound of ours.
+ */
+#define SYS_USB_DESC		4096
+#define USB_DEV_DESC_LEN	18	/* the device descriptor */
+#define USB_DEV_CLASS		4	/* its bDeviceClass */
+#define USB_DT_INTERFACE	0x04
+#define USB_IF_DESC_LEN		9	/* an interface descriptor */
+#define USB_IF_CLASS		5	/* its bInterfaceClass */
+
+int
+sys_usb_classes(const char *sysroot, const char *port,
+    uint8_t set[SYS_USB_SET])
+{
+	unsigned char	db[SYS_USB_DESC];
+	char		path[PATH_MAX];
+	ssize_t		n;
+	size_t		o;
+	int		fd;
+
+	memset(set, 0, SYS_USB_SET);
+	if (!sys_usb_port_ok(port) || snprintf(path, sizeof(path),
+	    "%s/bus/usb/devices/%s/descriptors", sysroot, port) >=
+	    (int)sizeof(path) || (fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
+		return (-1);
+	n = read(fd, db, sizeof(db));
+	(void)close(fd);
+	if (n < USB_DEV_DESC_LEN)
+		return (-1);
+	/* 00 and ef (miscellaneous) say: see each interface. */
+	if (db[USB_DEV_CLASS] != 0x00 && db[USB_DEV_CLASS] != 0xef)
+		SYS_USB_ADD(set, db[USB_DEV_CLASS]);
+	for (o = USB_DEV_DESC_LEN; o + 2 <= (size_t)n && db[o] >= 2;
+	    o += db[o])
+		if (db[o + 1] == USB_DT_INTERFACE && db[o] >= USB_IF_DESC_LEN &&
+		    o + USB_IF_DESC_LEN <= (size_t)n)
+			SYS_USB_ADD(set, db[o + USB_IF_CLASS]);
+	return (0);
+}
+
+int
+sys_usb_hold(const char *sysroot)
+{
+	struct dirent	*de;
+	DIR		*d;
+	char		 p[PATH_MAX];
+	int		 rv = 0;
+
+	if (snprintf(p, sizeof(p), "%s/bus/usb/devices", sysroot) >=
+	    (int)sizeof(p) || (d = opendir(p)) == NULL)
+		return (-1);
+	while ((de = readdir(d)) != NULL) {
+		if (strncmp(de->d_name, "usb", 3) != 0 ||
+		    de->d_name[3] == '\0' || strspn(de->d_name + 3,
+		    "0123456789") != strlen(de->d_name + 3))
+			continue;
+		if (snprintf(p, sizeof(p), "%s/bus/usb/devices/%s/"
+		    "interface_authorized_default", sysroot, de->d_name) >=
+		    (int)sizeof(p) || sys_put(p, "0") != 0)
+			rv = -1;
+	}
+	(void)closedir(d);
+	return (rv);
+}
+
+/*
+ * name in dir, when it is an interface of port: its path into p, and its
+ * class; -1 for no interface, or one whose class does not read.
+ */
+static int
+usb_iface(const char *dir, const char *port, const char *name, char *p,
+    size_t len)
+{
+	size_t	n = strlen(port);
+	char	c[4];
+
+	if (strncmp(name, port, n) != 0 || name[n] != ':' ||
+	    snprintf(p, len, "%s/%s", dir, name) >= (int)len ||
+	    sys_line(p, "bInterfaceClass", c, sizeof(c)) != 0 ||
+	    strspn(c, "0123456789abcdef") != 2 || c[2] != '\0')
+		return (-1);
+	return ((int)strtoul(c, NULL, 16));
+}
+
+int
+sys_usb_ifaces_let(const char *sysroot, const char *port,
+    const uint8_t want[SYS_USB_SET], int *net)
+{
+	struct stat	 st;
+	struct dirent	*e;
+	DIR		*d;
+	char		 dir[PATH_MAX], p[PATH_MAX], f[PATH_MAX];
+	char		 probe[PATH_MAX];
+	int		 hid, step, cls, rv = 0;
+
+	if (!sys_usb_port_ok(port) || snprintf(dir, sizeof(dir),
+	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dir) ||
+	    snprintf(probe, sizeof(probe), "%s/bus/usb/drivers_probe",
+	    sysroot) >= (int)sizeof(probe) || (d = opendir(dir)) == NULL)
+		return (-1);
+	for (hid = 0; hid <= 1 && !*net && rv == 0; hid++)
+		for (step = 0; step < 3 && rv == 0; step++) {
+			rewinddir(d);
+			while (rv == 0 && (e = readdir(d)) != NULL) {
+				cls = usb_iface(dir, port, e->d_name, p,
+				    sizeof(p));
+				if (cls < 0 || (cls == SYS_USB_HID) != hid ||
+				    !SYS_USB_HAS(want, cls))
+					continue;
+				if (step == 0)
+					rv = snprintf(f, sizeof(f),
+					    "%s/authorized", p) >=
+					    (int)sizeof(f) ? -1 :
+					    sys_put(f, "1");
+				else if (step == 1)
+					rv = sys_put(probe, e->d_name);
+				else if (snprintf(f, sizeof(f), "%s/net", p) <
+				    (int)sizeof(f) && stat(f, &st) == 0)
+					*net = 1;
+			}
+		}
+	(void)closedir(d);
+	return (rv);
+}
+
+/* A USB device record's attributes, then its strings, in their order. */
+static const char *const	usb_attr[BUS_DEV_ATTRS] = { "idVendor",
+	"idProduct", "bcdDevice", "bDeviceClass", "bDeviceSubClass",
+	"bDeviceProtocol" };
+static const char *const	usb_str[BUS_DEV_STRS] = { "serial",
+	"manufacturer", "product" };
+
+int
+sys_usb_dev(const char *sysroot, const char *port, struct bus_dev_usb *u)
+{
+	char	dir[PATH_MAX], v[4];
+	size_t	i;
+
+	memset(u, 0, sizeof(*u));
+	if (!sys_usb_port_ok(port) || snprintf(dir, sizeof(dir),
+	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dir))
+		return (-1);
+	(void)strlcpy(u->port, port, sizeof(u->port));
+	for (i = 0; i < BUS_DEV_ATTRS; i++)
+		if (sys_line(dir, usb_attr[i], u->attr[i],
+		    sizeof(u->attr[i])) != 0)
+			return (-1);
+	for (i = 0; i < BUS_DEV_STRS; i++)
+		(void)sys_line(dir, usb_str[i], u->str[i], sizeof(u->str[i]));
+	if (sys_line(dir, "authorized", v, sizeof(v)) != 0 ||
+	    (strcmp(v, "0") != 0 && strcmp(v, "1") != 0))
+		return (-1);
+	u->authorized = v[0] == '1';
+	return (0);
+}
+
+int
+sys_usb_ifaces_held(const char *sysroot, const char *port)
+{
+	struct dirent	*e;
+	DIR		*d;
+	char		 dir[PATH_MAX], p[PATH_MAX], v[4];
+	int		 n = 0;
+
+	if (!sys_usb_port_ok(port) || snprintf(dir, sizeof(dir),
+	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dir) ||
+	    (d = opendir(dir)) == NULL)
+		return (-1);
+	while ((e = readdir(d)) != NULL)
+		if (usb_iface(dir, port, e->d_name, p, sizeof(p)) >= 0 &&
+		    sys_line(p, "authorized", v, sizeof(v)) == 0 &&
+		    strcmp(v, "0") == 0)
+			n++;
+	(void)closedir(d);
+	return (n);
 }

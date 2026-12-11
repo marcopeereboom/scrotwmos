@@ -63,6 +63,7 @@
 #include "lib/libsession/mon_sync.h"
 #include "lib/libsession/monitor_keys.h"
 #include "lib/libsession/dev_agent.h"
+#include "lib/libsession/usb_floor.h"
 #include "lib/libsession/net_dhcp.h"
 #include "lib/libsession/net_dns.h"
 #include "lib/libsession/net_switch.h"
@@ -295,10 +296,10 @@ static struct monitor_port	monitor_backup = { .fd = -1 };
 #define DEVVM_UPLINK_MBPS	10000
 static int			monitor_uplink_end = -1;
 static struct monitor_port	monitor_uplink = { .fd = -1 };
-static struct monitor_usb_rec	monitor_uplink_rec;
+static struct usb_ident	monitor_uplink_rec;
 static int			monitor_uplink_consent;
 static int			monitor_uplink_let;
-static uint8_t			monitor_uplink_let_id[MONITOR_USB_ID];
+static uint8_t			monitor_uplink_let_id[USB_ID_LEN];
 static uint32_t			monitor_uplink_mbps;	/* 0 unknown */
 static void	monitor_uplink_gate(void);
 /*
@@ -2417,263 +2418,52 @@ handle_net_status(int ctl_fd)
 /*
  * The kernel's uevents, heard by uevent_relay_pump on the loop's socket,
  * -1 when none: the box's init's for the run (a power_supply event polls
- * the battery), allow_hotplug's too.  Re-sent to libudev-zero's group for the
- * run with allow_hotplug; otherwise only the kept devices', a USB one
- * authorized: one with a record at any time, a stamped one only until
- * uevent_relay_until -- MONITOR_WAKE_MS after a sleep's wake, or
- * MONITOR_SCAN_MS from F7's scan; an ACCEPT inside it alone.
- * uevent_wake_until is a stamp's CHECK's window: those, and a VT's
- * return's, which relays and authorizes nothing.
+ * the battery), allow_hotplug's too.  A USB device's add is judged
+ * (usb_floor_admit), and only a kept device's input is re-sent to
+ * libudev-zero's group (device_uevent); every one with allow_hotplug.
  *
- * The boot: the box's init takes every device until monitor_boot_until,
- * MONITOR_BOOT_MS after the last USB device's add or input's CHECK; every
- * uevent is relayed, every CHECK taken.  With allow_hotplug=0 it waits for
- * the compositor's first CHECK (MONITOR_BOOT_WAIT), so a slow start refuses
- * no boot input.  Then, with allow_hotplug=0, device_shut; and 0.
+ * The boot, its settle: until monitor_boot_until, MONITOR_BOOT_MS after
+ * the last USB device's add or input's CHECK, a device there is the
+ * box's at power-on: the floor lets in its HID and disk interfaces.  With
+ * allow_hotplug=0 it waits for the compositor's first CHECK
+ * (MONITOR_BOOT_WAIT), so a slow start refuses no boot keyboard; and 0
+ * after.  monitor_scan_until is F7's scan's: an ACCEPT inside it alone.
  */
-#define MONITOR_WAKE_MS	10000
 #define MONITOR_SCAN_MS	30000
 #define MONITOR_BOOT_MS	11000
 #define MONITOR_BOOT_WAIT	LLONG_MAX	/* no input's CHECK yet */
 static int		uevent_fd = -1;
-static long long	uevent_wake_until;	/* ms; 0 for no window */
-static long long	uevent_relay_until;	/* ms: a wake's or a scan's */
-static long long	monitor_boot_until;	/* ms; 0 once the boot is in */
-static struct monitor_shut	monitor_shut;	/* the boot's SHUT, owed */
+static long long	monitor_scan_until;	/* ms: F7's scan's */
+static long long	monitor_boot_until = MONITOR_BOOT_WAIT;	/* 0: in */
 static int		uevent_relay_open(void);
 static int		monitor_node_dir(char *, size_t);
 static int		monitor_subdir_open(const char *);
 
-/*
- * The stamps of the dom0's devices: every USB device present when the
- * boot window closed, hubs too, each input the compositor took at boot,
- * each device F7's scan accepted; each a hash of the cheap attributes,
- * and of those and the strings.
- */
-#define DEVICE_STAMPS	64
-static struct {
-	uint8_t	cheap[SHA256_LEN];
-	uint8_t	full[SHA256_LEN];
-} device_stamps[DEVICE_STAMPS];
-static int	device_nstamps;
-
 /* A port's name fits DEVICE's name (sys_usb_port_ok). */
 _Static_assert(SYS_USB_PORT == HELPER_DEVICE_NAME, "a USB port's name");
 
-static void	device_hash(const char *, const char *, const char *const [],
-		    size_t, size_t, uint8_t [SHA256_LEN], uint8_t [SHA256_LEN]);
-static int	device_stamps_do(const char *, uint32_t, const uint8_t [SHA256_LEN],
-		    const uint8_t [SHA256_LEN]);
-
-/*
- * The device name names under sysroot (/sys): an input node's sysname
- * ("event" and digits) or a USB device's port.  Its directory into ev
- * (evlen bytes), the USB device's that holds it into dev (devlen; "" for
- * an input of no USB device: i8042, i2c-hid, the lid), and the length of
- * devices' path into *toplen.  0, 1 when name is neither or lies outside
- * devices, -1 when unreadable or a path does not fit.
- */
+/* val into the sysfs file sysroot/rel; 0, or -1 unsaid. */
 static int
-device_dir(const char *sysroot, const char *name, char *ev, size_t evlen,
-    char *dev, size_t devlen, size_t *toplen)
+device_put(const char *sysroot, const char *rel, const char *val)
 {
-	char	path[PATH_MAX], top[PATH_MAX], real[PATH_MAX], *p;
-	int	r, port;
+	char	path[PATH_MAX];
+	int	r;
 
-	port = sys_usb_port_ok(name);
-	if (!port && (strncmp(name, "event", 5) != 0 || name[5] == '\0' ||
-	    strspn(name + 5, "0123456789") != strlen(name + 5) ||
-	    strlen(name + 5) > 9))
-		return (1);
-	r = snprintf(path, sizeof(path), "%s/devices", sysroot);
-	if (r < 0 || (size_t)r >= sizeof(path) || realpath(path, top) == NULL)
+	r = snprintf(path, sizeof(path), "%s/%s", sysroot, rel);
+	if (r < 0 || (size_t)r >= sizeof(path) || sys_put(path, val) != 0)
 		return (-1);
-	*toplen = strlen(top);
-	r = snprintf(path, sizeof(path), port ? "%s/bus/usb/devices/%s" :
-	    "%s/class/input/%s", sysroot, name);
-	if (r < 0 || (size_t)r >= sizeof(path) || realpath(path, real) ==
-	    NULL || strlcpy(ev, real, evlen) >= evlen ||
-	    strlcpy(dev, real, devlen) >= devlen)
-		return (-1);
-	if (strncmp(ev, top, *toplen) != 0 || ev[*toplen] != '/')
-		return (1);
-	while (dev[0] != '\0') {
-		r = snprintf(path, sizeof(path), "%s/idVendor", dev);
-		if (r >= 0 && (size_t)r < sizeof(path) &&
-		    access(path, F_OK) == 0)
-			break;
-		if (port)
-			return (1);	/* a port is the device itself */
-		p = strrchr(dev, '/');
-		*p = '\0';
-		if (strlen(dev) <= *toplen)
-			dev[0] = '\0';		/* devices reached: not USB */
-	}
 	return (0);
 }
 
-/*
- * The stamp of the device name names, under sysroot (/sys), SHA-256: an
- * input node's sysname ("event" and digits), the device behind it, or a
- * USB device's port.  A USB device's: its port path (the device's
- * directory's name), idVendor, idProduct, bcdDevice and the class triple
- * into cheap, then on with serial, manufacturer and product into full
- * when strings (read under the device's lock: only when the cheap one
- * matched; cached at enumeration, an unauthorized device's too).  Any
- * other input's (i8042, i2c-hid, the lid): the path of its inputN's parent
- * under devices (inputN is renumbered on a probe, its parent is not), the
- * inputN's name and id, into both.  An attribute absent counts as empty.
- * 0, or device_dir's 1 or -1.
- */
+/* device_put, a failure said: 0, or -1. */
 static int
-device_stamp(const char *sysroot, const char *name, int strings,
-    uint8_t cheap[SHA256_LEN], uint8_t full[SHA256_LEN])
+device_write(const char *sysroot, const char *rel, const char *val)
 {
-	static const char *const	 usb[] = { "idVendor", "idProduct",
-		"bcdDevice", "bDeviceClass", "bDeviceSubClass",
-		"bDeviceProtocol", "serial", "manufacturer", "product" };
-	static const char *const	 inp[] = { "name", "id/bustype",
-		"id/vendor", "id/product", "id/version" };
-	const char *const		*attr;
-	const char			*v[BUS_DEV_ATTRS + BUS_DEV_STRS];
-	char				 path[PATH_MAX], ev[PATH_MAX], where[PATH_MAX];
-	char				 dev[PATH_MAX];
-	char				 buf[BUS_DEV_ATTRS + BUS_DEV_STRS][256];
-	char				*p;
-	size_t				 i, toplen, nattr, ncheap;
-	ssize_t				 n;
-	int				 fd, r;
-
-	_Static_assert(sizeof(usb) / sizeof(usb[0]) == BUS_DEV_ATTRS +
-	    BUS_DEV_STRS && sizeof(inp) / sizeof(inp[0]) <= sizeof(usb) /
-	    sizeof(usb[0]), "a stamp's values, a record's fields");
-	if ((r = device_dir(sysroot, name, ev, sizeof(ev), dev, sizeof(dev),
-	    &toplen)) != 0)
-		return (r);
-	if (dev[0] != '\0') {
-		attr = usb;
-		nattr = sizeof(usb) / sizeof(usb[0]);
-		ncheap = 6;			/* the strings after */
-		(void)strlcpy(where, strrchr(dev, '/') + 1, sizeof(where));
-	} else {
-		attr = inp;
-		nattr = ncheap = sizeof(inp) / sizeof(inp[0]);
-		(void)strlcpy(dev, ev, sizeof(dev));
-		*strrchr(dev, '/') = '\0';	/* inputN */
-		p = strrchr(dev, '/');
-		if ((size_t)(p - dev) <= toplen)
-			return (1);
-		*p = '\0';			/* its parent */
-		(void)strlcpy(where, dev + toplen, sizeof(where));
-		*p = '/';
+	if (device_put(sysroot, rel, val) != 0) {
+		warn("monitor: %s", rel);
+		return (-1);
 	}
-	if (!strings)
-		nattr = ncheap;
-	for (i = 0; i < nattr; i++) {
-		buf[i][0] = '\0';
-		v[i] = buf[i];
-		r = snprintf(path, sizeof(path), "%s/%s", dev, attr[i]);
-		if (r >= 0 && (size_t)r < sizeof(path) &&
-		    (fd = open(path, O_RDONLY | O_CLOEXEC)) >= 0) {
-			n = read(fd, buf[i], sizeof(buf[i]) - 1);
-			(void)close(fd);
-			buf[i][n > 0 ? n : 0] = '\0';
-			buf[i][strcspn(buf[i], "\n")] = '\0';
-		}
-	}
-	device_hash(attr == usb ? "usb" : "input", where, v, nattr, ncheap,
-	    cheap, full);
 	return (0);
-}
-
-/*
- * The stamp of what a device is (tag), where (its port, or its input's
- * parent) and its values, SHA-256, each with its NUL: tag, where and the
- * first ncheap of the n values into cheap, then on with the rest into
- * full; with no more than ncheap, cheap is full.
- */
-static void
-device_hash(const char *tag, const char *where, const char *const v[],
-    size_t n, size_t ncheap, uint8_t cheap[SHA256_LEN],
-    uint8_t full[SHA256_LEN])
-{
-	struct sha256_ctx	c, s;
-	size_t			i;
-
-	sha256_init(&c);
-	sha256_update(&c, tag, strlen(tag) + 1);
-	sha256_update(&c, where, strlen(where) + 1);
-	for (i = 0; i < n; i++) {
-		if (i == ncheap) {
-			s = c;
-			sha256_final(&s, cheap);
-		}
-		sha256_update(&c, v[i], strlen(v[i]) + 1);
-	}
-	sha256_final(&c, full);
-	if (n <= ncheap)
-		memcpy(cheap, full, SHA256_LEN);
-}
-
-/*
- * TAKE stamps the device name names and keeps it, REMOVE drops its
- * stamp if kept; CHECK says whether its stamp is kept, a USB device's
- * strings read only when a kept cheap one matched, so a stranger costs
- * no device lock (privsep.h).  0 for taken, dropped or kept, 1 for no.
- */
-int
-device_stamp_keep(const char *sysroot, const char *name, uint32_t mode)
-{
-	uint8_t	cheap[SHA256_LEN], full[SHA256_LEN];
-	int	i;
-
-	if (mode == HELPER_DEVICE_CHECK) {
-		if (device_stamp(sysroot, name, 0, cheap, full) != 0)
-			return (1);
-		for (i = 0; i < device_nstamps; i++)
-			if (memcmp(cheap, device_stamps[i].cheap,
-			    SHA256_LEN) == 0)
-				break;
-		if (i == device_nstamps)
-			return (1);
-	}
-	if (device_stamp(sysroot, name, 1, cheap, full) != 0)
-		return (1);
-	return (device_stamps_do(name, mode, cheap, full));
-}
-
-/* A dev.vm device's record hashed (device_hash), its fields in order. */
-static void
-device_vm_hash(const struct bus_dev_usb *u, const char *tag,
-    const char *where, uint8_t cheap[SHA256_LEN], uint8_t full[SHA256_LEN])
-{
-	const char	*v[BUS_DEV_ATTRS + BUS_DEV_STRS];
-	size_t		 i;
-
-	for (i = 0; i < BUS_DEV_ATTRS; i++)
-		v[i] = u->attr[i];
-	for (i = 0; i < BUS_DEV_STRS; i++)
-		v[BUS_DEV_ATTRS + i] = u->str[i];
-	device_hash(tag, where, v, BUS_DEV_ATTRS + BUS_DEV_STRS,
-	    BUS_DEV_ATTRS, cheap, full);
-}
-
-/*
- * A dev.vm device's stamp, of its record as the compositor holds it
- * (bus_dev_usb's fields, in device_stamp's order, "devvm" for "usb": no
- * port of dev.vm's is the dom0's), kept, dropped or checked as
- * device_stamp_keep's.  0 for taken, dropped or kept, 1 for no or a
- * record not valid.
- */
-int
-device_vm_keep(const struct bus_dev_usb *u, uint32_t mode)
-{
-	uint8_t	cheap[SHA256_LEN], full[SHA256_LEN];
-
-	if (bus_msg_validate_dev_usb(u) != 0 || !sys_usb_port_ok(u->port))
-		return (1);
-	device_vm_hash(u, "devvm", u->port, cheap, full);
-	return (device_stamps_do(u->port, mode, cheap, full));
 }
 
 /*
@@ -2681,61 +2471,33 @@ device_vm_keep(const struct bus_dev_usb *u, uint32_t mode)
  * world's one table in /swmdata/usb as it was read when that opened
  * (device_recs_open), then as each ACCEPT and REMOVE wrote it whole.  A
  * device with a record is let in whenever it comes -- after a reboot,
- * an update, a replug -- not only in a window, as a stamp is.  None
- * without swmdata or a master.
+ * an update, a replug.  None without swmdata or a master.
  */
 static int			monitor_usb_dir = -1;
-static struct monitor_usb_rec	device_recs[MONITOR_USB_RECS];
+static struct usb_ident		device_recs[MONITOR_USB_RECS];
 static size_t			device_nrecs;
 
 /*
- * A USB device's identity, of its record u as dev_agent_usb reads it
- * (the dom0's) or dev.vm's bus says it: what it is (tag: "usb" the
- * dom0's, "devvm", "uplink"), where (a port, or ""), its ids, its class
- * and its strings, hashed as a stamp is (device_hash), with no firmware
- * version, which an update moves.  Its two ids beside it.
- */
-_Static_assert(SHA256_LEN == MONITOR_USB_ID, "an identity is a SHA-256");
-static void
-device_usb_id(const struct bus_dev_usb *u, const char *tag, const char *where,
-    struct monitor_usb_rec *r)
-{
-	const char	*v[BUS_DEV_ATTRS - 1 + BUS_DEV_STRS];
-	uint8_t		 cheap[SHA256_LEN];
-	size_t		 i, k = 0;
-
-	memset(r, 0, sizeof(*r));
-	for (i = 0; i < BUS_DEV_ATTRS; i++)
-		if (i != BUS_DEV_BCD)
-			v[k++] = u->attr[i];
-	for (i = 0; i < BUS_DEV_STRS; i++)
-		v[k++] = u->str[i];
-	device_hash(tag, where, v, k, k, cheap, r->id);
-	(void)strlcpy(r->vendor, u->attr[BUS_DEV_VENDOR], sizeof(r->vendor));
-	(void)strlcpy(r->product, u->attr[BUS_DEV_PRODUCT],
-	    sizeof(r->product));
-}
-
-/*
- * A record's identity of u (tag "usb" or "devvm"): its port in it only
- * when it has no serial, so one with a serial is itself in any port.
+ * A record's identity of u (tag "usb", the dom0's, or "devvm"): its port
+ * in it only when it has no serial, so one with a serial is itself in
+ * any port.
  */
 static void
 device_rec_id(const struct bus_dev_usb *u, const char *tag,
-    struct monitor_usb_rec *r)
+    struct usb_ident *r)
 {
-	device_usb_id(u, tag, u->str[BUS_DEV_SERIAL][0] == '\0' ? u->port :
-	    "", r);
+	usb_ident(u, tag, u->str[BUS_DEV_SERIAL][0] == '\0' ? u->port : "",
+	    r);
 }
 
 /* r's record's index in device_recs, or -1 for none. */
 static int
-device_rec_find(const struct monitor_usb_rec *r)
+device_rec_find(const struct usb_ident *r)
 {
 	size_t	i;
 
 	for (i = 0; i < device_nrecs; i++)
-		if (memcmp(device_recs[i].id, r->id, MONITOR_USB_ID) == 0)
+		if (memcmp(device_recs[i].id, r->id, USB_ID_LEN) == 0)
 			return ((int)i);
 	return (-1);
 }
@@ -2762,7 +2524,7 @@ device_recs_open(int dirfd)
 static int
 device_rec_put(const struct bus_dev_usb *u, const char *tag, int on)
 {
-	struct monitor_usb_rec	 r, t[MONITOR_USB_RECS];
+	struct usb_ident	 r, t[MONITOR_USB_RECS];
 	const char		*why = NULL;
 	size_t			 n = device_nrecs;
 	int			 i;
@@ -2798,88 +2560,87 @@ device_rec_put(const struct bus_dev_usb *u, const char *tag, int on)
 }
 
 /*
- * Whether the dom0's device name names (as device_stamp's) has a record:
- * 0, or 1 for no.  An input node counts only when it is on USB itself
- * (its bustype USB's): a keyboard behind a recorded Bluetooth adapter is
- * not that adapter.  Its strings are read only when a record has its
- * ids, so a stranger costs no device lock.
+ * Whether the dom0's device at port has a record (the floor's recorded):
+ * 0, or 1 for no.  Its strings are read only when a record has its ids,
+ * so a stranger costs no device lock.
  */
-#define DEVICE_BUS_USB	"0003"
 static int
-device_rec_has(const char *sysroot, const char *name)
+device_rec_has(const char *sysroot, const char *port)
 {
-	struct monitor_usb_rec	 r;
-	struct bus_msg		 m;
-	char			 ev[PATH_MAX], dev[PATH_MAX], bus[8];
-	char			 v[2][MONITOR_USB_HEX];
-	size_t			 i, toplen;
+	struct usb_ident	r;
+	struct bus_dev_usb	u;
+	char			dir[PATH_MAX], v[2][USB_ID_HEX];
+	size_t			i;
 
-	if (device_nrecs == 0 || device_dir(sysroot, name, ev, sizeof(ev),
-	    dev, sizeof(dev), &toplen) != 0 || dev[0] == '\0' ||
-	    (!sys_usb_port_ok(name) && (sys_line(ev, "device/id/bustype", bus,
-	    sizeof(bus)) != 0 || strcmp(bus, DEVICE_BUS_USB) != 0)) ||
-	    sys_line(dev, "idVendor", v[0], sizeof(v[0])) != 0 ||
-	    sys_line(dev, "idProduct", v[1], sizeof(v[1])) != 0)
+	if (device_nrecs == 0 || snprintf(dir, sizeof(dir),
+	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dir) ||
+	    sys_line(dir, "idVendor", v[0], sizeof(v[0])) != 0 ||
+	    sys_line(dir, "idProduct", v[1], sizeof(v[1])) != 0)
 		return (1);
 	for (i = 0; i < device_nrecs; i++)
 		if (strcmp(device_recs[i].vendor, v[0]) == 0 &&
 		    strcmp(device_recs[i].product, v[1]) == 0)
 			break;
-	if (i == device_nrecs || dev_agent_usb(sysroot, strrchr(dev, '/') + 1,
-	    &m) != 0)
+	if (i == device_nrecs || sys_usb_dev(sysroot, port, &u) != 0)
 		return (1);
-	device_rec_id(&m.u.dev_usb, "usb", &r);
+	device_rec_id(&u, "usb", &r);
 	return (device_rec_find(&r) >= 0 ? 0 : 1);
 }
 
 /*
- * Whether the device name names is kept: its record, or, stamps set (a
- * window's), its stamp.  What kept it ("recorded", "stamped"), or NULL.
+ * The dom0's floor (usb_floor.h): its settle the boot's, its records
+ * the world's, allow_hotplug's every device.
  */
-static const char *
-device_kept(const char *sysroot, const char *name, int stamps)
+static struct usb_floor	monitor_floor = { .settle = 1,
+				    .recorded = device_rec_has };
+
+void
+device_floor_step(void)
 {
-	if (device_rec_has(sysroot, name) == 0)
-		return ("recorded");
-	if (stamps && device_stamp_keep(sysroot, name,
-	    HELPER_DEVICE_CHECK) == 0)
-		return ("stamped");
-	return (NULL);
+	if (privsep_box_init())
+		(void)device_floor_scan("/sys");
 }
 
-/* device_kept of dev.vm's device u: 0, or 1 for no. */
-static int
-device_vm_kept(const struct bus_dev_usb *u, int stamps)
+int
+device_floor_scan(const char *sysroot)
 {
-	struct monitor_usb_rec	r;
+	monitor_floor.allow_all = privsep_allow_hotplug;
+	monitor_floor.settle = monitor_boot_until != 0;
+	return (usb_floor_scan(&monitor_floor, sysroot, "monitor") < 0 ? -1 :
+	    0);
+}
+
+/* Whether dev.vm's device u has a record: 0, or 1 for no. */
+static int
+device_vm_kept(const struct bus_dev_usb *u)
+{
+	struct usb_ident	r;
 
 	if (bus_msg_validate_dev_usb(u) != 0 || !sys_usb_port_ok(u->port))
 		return (1);
 	device_rec_id(u, "devvm", &r);
-	if (device_rec_find(&r) >= 0)
-		return (0);
-	return (stamps ? device_vm_keep(u, HELPER_DEVICE_CHECK) : 1);
+	return (device_rec_find(&r) >= 0 ? 0 : 1);
 }
 
 /*
  * The adapter's identity, which the uplink's consent names: no port in
  * it, so it is the adapter in any of dev.vm's ports.
  */
+_Static_assert(SHA256_LEN == USB_ID_LEN, "an identity is a SHA-256");
 static void
 monitor_uplink_id(const struct bus_dev_usb *u, uint8_t id[SHA256_LEN])
 {
-	struct monitor_usb_rec	r;
+	struct usb_ident	r;
 
-	device_usb_id(u, "uplink", "", &r);
+	usb_ident(u, "uplink", "", &r);
 	memcpy(id, r.id, SHA256_LEN);
 }
 
 /*
  * ACCEPT, REMOVE of dev.vm's device u, as device_accept of the dom0's:
  * one not authorized (ACCEPT) or authorized (REMOVE), still the id F7
- * drew, stamped then recorded, or its record then its stamp dropped;
- * dev.vm is told by the compositor on a yes.  0, 1 for no, or
- * HELPER_DEVICE_UNRECORDED.
+ * drew, recorded, or its record dropped; dev.vm is told by the compositor
+ * on a yes.  0, 1 for no, or HELPER_DEVICE_UNRECORDED.
  */
 int
 device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode)
@@ -2895,235 +2656,86 @@ device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode)
 	if (id == 0 || id != have)
 		return (1);
 	if (!on)
-		return (device_rec_put(u, "devvm", 0) != 0 ||
-		    device_vm_keep(u, HELPER_DEVICE_REMOVE) != 0 ? 1 : 0);
-	if (device_vm_keep(u, HELPER_DEVICE_TAKE) != 0)
-		return (1);
+		return (device_rec_put(u, "devvm", 0) != 0 ? 1 : 0);
 	return (device_rec_put(u, "devvm", 1) != 0 ? HELPER_DEVICE_UNRECORDED :
 	    0);
 }
 
 /*
- * The kept stamps: TAKE keeps (cheap, full), REMOVE drops it, CHECK
- * finds it, by full; name the device's, for a full set's words.  0 for
- * taken, dropped or found, 1 for no.
- */
-static int
-device_stamps_do(const char *name, uint32_t mode,
-    const uint8_t cheap[SHA256_LEN], const uint8_t full[SHA256_LEN])
-{
-	int	i;
-
-	if (mode != HELPER_DEVICE_CHECK && mode != HELPER_DEVICE_TAKE &&
-	    mode != HELPER_DEVICE_REMOVE)
-		return (1);
-	for (i = 0; i < device_nstamps; i++)
-		if (memcmp(full, device_stamps[i].full, SHA256_LEN) == 0) {
-			if (mode == HELPER_DEVICE_REMOVE)
-				device_stamps[i] =
-				    device_stamps[--device_nstamps];
-			return (0);
-		}
-	if (mode == HELPER_DEVICE_CHECK)
-		return (1);
-	if (mode == HELPER_DEVICE_REMOVE)
-		return (0);		/* none kept: none to drop */
-	if (device_nstamps == DEVICE_STAMPS) {
-		warnx("monitor: device %s: %d stamps kept, no room", name,
-		    DEVICE_STAMPS);
-		return (1);
-	}
-	memcpy(device_stamps[device_nstamps].cheap, cheap, SHA256_LEN);
-	memcpy(device_stamps[device_nstamps].full, full, SHA256_LEN);
-	device_nstamps++;
-	return (0);
-}
-
-/* val into the sysfs file sysroot/rel; 0, or -1 unsaid. */
-static int
-device_put(const char *sysroot, const char *rel, const char *val)
-{
-	char	path[PATH_MAX];
-	int	r;
-
-	r = snprintf(path, sizeof(path), "%s/%s", sysroot, rel);
-	if (r < 0 || (size_t)r >= sizeof(path) || sys_put(path, val) != 0)
-		return (-1);
-	return (0);
-}
-
-/* device_put, a failure said: 0, or -1. */
-static int
-device_write(const char *sysroot, const char *rel, const char *val)
-{
-	if (device_put(sysroot, rel, val) != 0) {
-		warn("monitor: %s", rel);
-		return (-1);
-	}
-	return (0);
-}
-
-/* "0" into sysroot/rel, a failure said unless quiet: 0, or -1. */
-static int
-device_off(const char *sysroot, const char *rel, int quiet)
-{
-	if (quiet)
-		return (device_put(sysroot, rel, "0"));
-	return (device_write(sysroot, rel, "0"));
-}
-
-/*
- * SHUT: the boot window closed.  USB authorization off -- usbcore's default,
- * for a root hub that comes later, and each root hub's -- so a device plugged
- * from now on enumerates but binds no driver until accepted; and every USB
- * device present, hubs too, stamped ("Every USB device present").  0, 1 when
- * a write failed (said).  again: a failed SHUT's retry (monitor_shut_tick),
- * the writes alone, unsaid; nothing stamped, as a device plugged since is no
- * boot device.
- */
-int
-device_shut(const char *sysroot, int again)
-{
-	struct dirent	*de;
-	DIR		*d;
-	char		 path[PATH_MAX], rel[PATH_MAX];
-	int		 no = 0;
-
-	if (device_off(sysroot, "module/usbcore/parameters/"
-	    "authorized_default", again) != 0)
-		no = 1;
-	(void)snprintf(path, sizeof(path), "%s/bus/usb/devices", sysroot);
-	if ((d = opendir(path)) == NULL)
-		return (1);
-	while ((de = readdir(d)) != NULL) {
-		if (strncmp(de->d_name, "usb", 3) == 0 &&
-		    strspn(de->d_name + 3, "0123456789") ==
-		    strlen(de->d_name + 3) && de->d_name[3] != '\0') {
-			(void)snprintf(rel, sizeof(rel),
-			    "bus/usb/devices/%s/authorized_default",
-			    de->d_name);
-			if (device_off(sysroot, rel, again) != 0)
-				no = 1;
-		} else if (!again && sys_usb_port_ok(de->d_name))
-			(void)device_stamp_keep(sysroot, de->d_name,
-			    HELPER_DEVICE_TAKE);
-	}
-	(void)closedir(d);
-	return (no);
-}
-
-/*
- * The boot's SHUT, while owed: again each pass, its writes alone after the
- * first; a failed spell said once and ALERT_USB_SHUT raised once, a SHUT
- * that holds after one said too.
- */
-void
-monitor_shut_tick(struct monitor_shut *s, struct mon_async *m,
-    const char *sysroot, uint64_t now)
-{
-	if (!s->owed)
-		return;
-	if (device_shut(sysroot, s->said) == 0) {
-		if (s->said)
-			warnx("monitor: USB authorization off");
-		s->owed = s->said = 0;
-		return;
-	}
-	if (s->said)
-		return;
-	s->said = 1;
-	warnx("monitor: USB authorization not all off; again each pass");
-	mon_async_raise(m, ALERT_USB_SHUT, ALERT_OBJ_NONE, NULL, now);
-}
-
-/*
- * ACCEPT: the USB device at port, unauthorized and still the id F7 drew
- * (vendor << 16 | product), stamped, authorized, then recorded: its
- * drivers bind, and it is let in whenever it comes again.  REMOVE: one
- * authorized, its record dropped first, then its stamp and its
- * authorization: its drivers unbind, and neither a wake nor a reboot
- * takes it back.  0; HELPER_DEVICE_UNRECORDED, accepted but its record
- * not written: in for this boot; 1 when port is not a USB device, is
- * another id or already so, or a step fails (an ACCEPT's stamp dropped
- * again when its write fails; a REMOVE's record kept when its drop does).
+ * ACCEPT: the USB device at port, not let in or let in in part (an
+ * interface held), still the id F7 drew (vendor << 16 | product), let in
+ * whole (usb_floor_let), then recorded: its drivers bind, and it is let
+ * in whenever it comes again.  REMOVE: one authorized, its record
+ * dropped first, then off the floor and its authorization off: its
+ * drivers unbind, and neither a replug nor a reboot takes it back.  0;
+ * HELPER_DEVICE_UNRECORDED, accepted but its record not written: in for
+ * this boot; 1 when port is not a USB device, is another id or already
+ * so, or a step fails (a REMOVE's record kept when its drop does).
  */
 int
 device_accept(const char *sysroot, const char *port, uint32_t id,
     uint32_t mode)
 {
-	static const char *const	 at[] = { "authorized", "idVendor",
-		"idProduct" };
-	struct bus_msg			 m;
-	char				 rel[64], path[PATH_MAX], v[3][8];
-	unsigned long			 vid, pid;
-	size_t				 i;
-	ssize_t				 n;
-	int				 fd, on;
+	struct bus_dev_usb	u;
+	char			path[PATH_MAX];
+	unsigned long		vid, pid;
+	int			on = mode == HELPER_DEVICE_ACCEPT, part;
 
-	if (!sys_usb_port_ok(port))
-		return (1);
-	for (i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
-		if (snprintf(path, sizeof(path), "%s/bus/usb/devices/%s/%s",
-		    sysroot, port, at[i]) >= (int)sizeof(path) ||
-		    (fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
-			return (1);
-		n = read(fd, v[i], sizeof(v[i]) - 1);
-		(void)close(fd);
-		v[i][n > 0 ? n : 0] = '\0';
-	}
-	vid = strtoul(v[1], NULL, 16);
-	pid = strtoul(v[2], NULL, 16);
-	on = mode == HELPER_DEVICE_ACCEPT;
 	if ((mode != HELPER_DEVICE_ACCEPT && mode != HELPER_DEVICE_REMOVE) ||
-	    v[0][0] != (on ? '0' : '1') || id == 0 || vid != id >> 16 ||
-	    pid != (id & 0xffff))
+	    sys_usb_dev(sysroot, port, &u) != 0 ||
+	    bus_msg_validate_dev_usb(&u) != 0)
 		return (1);
-	(void)snprintf(rel, sizeof(rel), "bus/usb/devices/%s/authorized", port);
-	if (dev_agent_usb(sysroot, port, &m) != 0)
+	vid = strtoul(u.attr[BUS_DEV_VENDOR], NULL, 16);
+	pid = strtoul(u.attr[BUS_DEV_PRODUCT], NULL, 16);
+	part = u.authorized && sys_usb_ifaces_held(sysroot, port) > 0;
+	if (id == 0 || vid != id >> 16 || pid != (id & 0xffff) ||
+	    (on && u.authorized && !part) || (!on && !u.authorized))
 		return (1);
-	if (!on)
-		return (device_rec_put(&m.u.dev_usb, "usb", 0) != 0 ||
-		    device_stamp_keep(sysroot, port, HELPER_DEVICE_REMOVE) !=
-		    0 || device_write(sysroot, rel, "0") != 0 ? 1 : 0);
-	if (device_stamp_keep(sysroot, port, HELPER_DEVICE_TAKE) != 0)
-		return (1);
-	if (device_write(sysroot, rel, "1") != 0) {
-		(void)device_stamp_keep(sysroot, port, HELPER_DEVICE_REMOVE);
-		return (1);
+	if (!on) {
+		if (device_rec_put(&u, "usb", 0) != 0)
+			return (1);
+		usb_floor_drop(&monitor_floor, sysroot, port);
+		return (snprintf(path, sizeof(path),
+		    "%s/bus/usb/devices/%s/authorized", sysroot, port) >=
+		    (int)sizeof(path) || sys_put(path, "0") != 0 ? 1 : 0);
 	}
-	return (device_rec_put(&m.u.dev_usb, "usb", 1) != 0 ?
+	if (usb_floor_let(&monitor_floor, sysroot, port) != 0)
+		return (1);
+	return (device_rec_put(&u, "usb", 1) != 0 ?
 	    HELPER_DEVICE_UNRECORDED : 0);
 }
 
 /*
- * A kernel uevent's payload after the boot (privsep.h): 1 to re-send it,
- * 0 not.  A USB device's add that is kept (device_kept: its record, or in
- * a window, stamps set, its stamp) is authorized here, its drivers then
- * binding; the usb subsystem's are never re-sent.  The input subsystem's:
- * every remove (libinput keeps a dead device's syspath otherwise, and
- * takes no new one on it), and an event node's add that is kept.
+ * A kernel uevent's payload after the boot's start (privsep.h): 1 to
+ * re-send it, 0 not.  A root hub's add held at once; a USB device's add
+ * judged (usb_floor_admit, boot: in the settle); the usb subsystem's are
+ * never re-sent.  The input subsystem's: every remove (libinput keeps a
+ * dead device's syspath otherwise, and takes no new one on it), and an
+ * event node's add that is kept (usb_floor_kept).
  */
 int
-uevent_wake_pass(const char *sysroot, const char *buf, size_t len, int stamps)
+device_uevent(const char *sysroot, const char *buf, size_t len, int boot)
 {
-	const char	*p, *action, *subsys, *name, *why;
-	char		 rel[PATH_MAX];
+	const char	*p, *action, *subsys, *name;
+	enum usb_why	 why;
 
 	action = sys_uevent_field(buf, len, "ACTION");
 	subsys = sys_uevent_field(buf, len, "SUBSYSTEM");
 	if (strcmp(subsys, "usb") == 0) {
-		if (strcmp(action, "add") == 0 &&
+		if (strcmp(action, "add") != 0 ||
 		    strcmp(sys_uevent_field(buf, len, "DEVTYPE"),
-		    "usb_device") == 0 &&
+		    "usb_device") != 0 ||
 		    (p = strrchr(sys_uevent_field(buf, len, "DEVPATH"),
-		    '/')) != NULL &&
-		    (why = device_kept(sysroot, p + 1, stamps)) != NULL) {
-			(void)snprintf(rel, sizeof(rel),
-			    "bus/usb/devices/%s/authorized", p + 1);
-			if (device_write(sysroot, rel, "1") == 0)
-				warnx("monitor: usb %s: %s: authorized",
-				    p + 1, why);
-		}
+		    '/')) == NULL)
+			return (0);
+		if (strncmp(p + 1, "usb", 3) == 0 && sys_usb_hold(sysroot) != 0)
+			warnx("monitor: %s: its devices not held", p + 1);
+		monitor_floor.allow_all = privsep_allow_hotplug;
+		monitor_floor.settle = boot;
+		if ((why = usb_floor_admit(&monitor_floor, sysroot,
+		    p + 1)) != USB_HELD)
+			warnx("monitor: usb %s: %s: let in", p + 1,
+			    usb_why_words(why));
 		return (0);
 	}
 	if (strcmp(subsys, "input") != 0)
@@ -3133,22 +2745,9 @@ uevent_wake_pass(const char *sysroot, const char *buf, size_t len, int stamps)
 	name = sys_uevent_field(buf, len, "DEVNAME");
 	if (strcmp(action, "add") != 0 || strncmp(name, "input/", 6) != 0)
 		return (0);
-	return (device_kept(sysroot, name + 6, stamps) != NULL);
+	return (usb_floor_kept(&monitor_floor, sysroot, name + 6) != NULL);
 }
 
-/*
- * DEVICE: the body, the mode done, the status said.  A CHECK is taken in the
- * boot; after it, a device with a record is a yes at any time, a stamped one
- * only inside a window, a wake's, a VT's return's or a scan's: outside one,
- * a device copying a kept stamp is not taken.  An ACCEPT only in a wake's
- * or a scan's, its password checked there (device_pass) before its
- * device is read.  SCAN is the box's init's alone,
- * and only with allow_hotplug=0 ("No, as today"): authorization stays on
- * otherwise.  REMOVE is the box's init's, either way ("just mark it
- * removed").  KEPT, a port's, at any time: F7's detail asks, nothing
- * taken.  TAKE and SHUT are the monitor's own now, refused.  A bad body
- * is a no; the stream stays in step.
- */
 int
 device_pass(uint32_t mode, char *pass, size_t len,
     int (*check)(const char *, int *))
@@ -3204,11 +2803,23 @@ out:
 	return (rv);
 }
 
+/*
+ * DEVICE: the body, the mode done, the status said.  A CHECK is a yes for
+ * a kept device (usb_floor_kept: on no USB, inside, recorded or on the
+ * floor), dev.vm's for a recorded one, at any time; in the boot's settle
+ * it holds the settle open.  An ACCEPT only in F7's scan, its password
+ * checked there (device_pass) before its device is read.  SCAN and END
+ * are the box's init's alone, and only with allow_hotplug=0.  REMOVE is
+ * the box's init's, either way.  KEPT, a port's, at any time: F7's
+ * detail asks, nothing taken.  A bad body is a no; the stream stays in
+ * step.
+ */
 static int
 handle_device(int ctl_fd)
 {
-	static const char	*what[] = { "a bad mode", "take", "check",
-				    "shut", "scan", "accept", "end", "remove", "kept" };
+	static const char	*what[] = { "a bad mode", "a bad mode",
+				    "check", "a bad mode", "scan", "accept", "end",
+				    "remove", "kept" };
 	struct helper_device	body;
 	long long		now;
 	int			no = 1, gated, plain, vm, bad, accept, pw;
@@ -3224,49 +2835,34 @@ handle_device(int ctl_fd)
 	plain = body.id == 0;		/* every mode's but ACCEPT's, REMOVE's */
 	/*
 	 * dev.vm's device (vm, its port not ""): name "", its record valid
-	 * before a field is read, under the same windows; never the boot's
-	 * (dev.vm starts after its window), never a scan's start or end.
+	 * before a field is read; never a scan's start or end.
 	 */
 	body.vm.port[sizeof(body.vm.port) - 1] = '\0';
 	vm = body.vm.port[0] != '\0';
 	bad = vm && (body.name[0] != '\0' ||
 	    bus_msg_validate_dev_usb(&body.vm) != 0 ||
 	    !sys_usb_port_ok(body.vm.port));
-	/* An ACCEPT is taken in a scan's or a wake's window alone. */
+	/* An ACCEPT is taken in a scan's window alone. */
 	accept = body.mode == HELPER_DEVICE_ACCEPT && gated &&
-	    now < uevent_relay_until;
+	    now < monitor_scan_until;
 	pw = device_pass(body.mode, body.pass, sizeof(body.pass),
 	    accept && !bad ? monitor_pass_check : NULL);
 	if (bad || pw == 1)
 		no = 1;
 	else if (pw != 0)
 		no = pw;
-	else if (plain && body.mode == HELPER_DEVICE_CHECK &&
-	    monitor_boot_until != 0) {
-		if (!vm) {
-			no = device_stamp_keep("/sys", body.name,
-			    HELPER_DEVICE_TAKE);
+	else if (plain && body.mode == HELPER_DEVICE_CHECK) {
+		no = vm ? device_vm_kept(&body.vm) :
+		    usb_floor_kept(&monitor_floor, "/sys", body.name) == NULL;
+		/* An input's CHECK in the settle holds it open. */
+		if (!vm && monitor_boot_until != 0)
 			monitor_boot_until = now + MONITOR_BOOT_MS;
-		}
-	} else if (plain && body.mode == HELPER_DEVICE_CHECK)
-		no = vm ? device_vm_kept(&body.vm, now < uevent_wake_until) :
-		    device_kept("/sys", body.name, now < uevent_wake_until) ==
-		    NULL;
-	else if (!vm && plain && body.mode == HELPER_DEVICE_SCAN && gated) {
-		if (uevent_fd < 0)
-			uevent_fd = uevent_relay_open();
-		if (uevent_fd >= 0) {
-			if (uevent_wake_until < now + MONITOR_SCAN_MS)
-				uevent_wake_until = now + MONITOR_SCAN_MS;
-			if (uevent_relay_until < now + MONITOR_SCAN_MS)
-				uevent_relay_until = now + MONITOR_SCAN_MS;
-			no = 0;
-		}
+	} else if (!vm && plain && body.mode == HELPER_DEVICE_SCAN && gated) {
+		monitor_scan_until = now + MONITOR_SCAN_MS;
+		no = 0;
 	} else if (!vm && plain && body.mode == HELPER_DEVICE_END && gated) {
-		if (uevent_wake_until > now)
-			uevent_wake_until = now;
-		if (uevent_relay_until > now)
-			uevent_relay_until = now;	/* nothing relayed */
+		if (monitor_scan_until > now)
+			monitor_scan_until = now;
 		no = 0;
 	} else if (accept || (body.mode == HELPER_DEVICE_REMOVE &&
 	    monitor_time_init))
@@ -3274,8 +2870,8 @@ handle_device(int ctl_fd)
 		    device_accept("/sys", body.name, body.id, body.mode);
 	else if (plain && body.mode == HELPER_DEVICE_KEPT &&
 	    (vm || sys_usb_port_ok(body.name)))
-		no = vm ? device_vm_kept(&body.vm, 1) :
-		    device_kept("/sys", body.name, 1) == NULL;
+		no = vm ? device_vm_kept(&body.vm) :
+		    usb_floor_kept(&monitor_floor, "/sys", body.name) == NULL;
 	warnx("monitor: device %s%s: %s: %s", body.vm.port[0] != '\0' ?
 	    "dev.vm " : "", body.vm.port[0] == '\0' ? body.name :
 	    sys_usb_port_ok(body.vm.port) ? body.vm.port : "?",
@@ -3358,9 +2954,10 @@ monitor_sleep_gap(void)
  * byol's or a test's init's never sleeps the host it runs on.  No body;
  * the reply is a status, or the error.  The relay is bound before the
  * write, so what the kernel says of a resume's devices while userspace
- * is frozen waits in its socket, and runs MONITOR_WAKE_MS after the
- * wake.  A GPU in a guest refuses a sleep that cuts its power; the
- * trunk's NICs end with the trunk first (monitor_trunk_sleep_end).
+ * is frozen waits in its socket, and each is judged as it comes
+ * (device_uevent): a kept one is let in again.  A GPU in a guest
+ * refuses a sleep that cuts its power; the trunk's NICs end with the
+ * trunk first (monitor_trunk_sleep_end).
  * After the write, the kernel's reason, a line
  * each (mon_sleep_why).  Wake off across the write for each PCI function and
  * USB device with no keyboard below it, back after it (mon_sleep_wake_off),
@@ -3465,12 +3062,6 @@ handle_sleep(int ctl_fd)
 	}
 	warnx("monitor: awake");
 	monitor_wifi_slept = 1;
-	if (!privsep_allow_hotplug && uevent_fd >= 0) {
-		uevent_wake_until = uevent_relay_until = monitor_now_ms() +
-		    MONITOR_WAKE_MS;
-		warnx("monitor: the stamped devices back for %d s",
-		    MONITOR_WAKE_MS / 1000);
-	}
 	memset(err, 0, sizeof(err));
 	(void)strlcpy(err, why.line[0], HELPER_SLEEP_WHY);
 	return (send_record(ctl_fd, err, HELPER_SLEEP_WHY));
@@ -3832,7 +3423,7 @@ devvm_usb_under(const char *sysroot, const struct dev_box *box, size_t g)
 }
 
 /*
- * dev.vm's units of the box at the boot window's close (dev_vm=1 in
+ * dev.vm's units of the box at the boot's settle's close (dev_vm=1 in
  * dom0.conf): each xHCI's, not on Thunderbolt, its group what dev.vm may
  * take (dev_usb_alone), with no USB device on it, and the gate refusing it
  * nothing a hold answers, held whole as a NIC's is, then gated; the cycle
@@ -6730,7 +6321,7 @@ monitor_disks_open(int sync_fd)
 			continue;	/* each line after is raised too */
 		}
 		if ((rc = dom0_fstab_resolve(&e, booted ? boot : NULL, src,
-		    sizeof(src))) != 0) {
+		    sizeof(src), device_floor_step)) != 0) {
 			warnx("monitor: %s stays shut", e.mnt);
 			monitor_disk_alert(sync_fd, !swm ? ALERT_DISK_LINE :
 			    rc == -2 ? ALERT_SWMDATA_TWO : ALERT_SWMDATA_NONE);
@@ -7987,7 +7578,7 @@ monitor_uplink_rate(void)
 static const char *
 monitor_uplink_give(const struct bus_dev_usb *u, const char *pass)
 {
-	struct monitor_usb_rec	r;
+	struct usb_ident	r;
 	int			throttled = 0;
 
 	memset(&r, 0, sizeof(r));
@@ -9671,8 +9262,9 @@ monitor_stdout_null(void)
 #define MONITOR_QUIT_DEADLINE_MS	30000
 
 /*
- * Kernel uevent relay -- for the run when privsep_allow_hotplug
- * (allow_hotplug=1), and a sleep's window otherwise (handle_sleep).  The
+ * Kernel uevent relay -- every uevent for the run when
+ * privsep_allow_hotplug (allow_hotplug=1), a kept device's otherwise
+ * (device_uevent).  The
  * compositor's libinput links libudev-zero, whose hotplug monitor listens
  * on netlink group 0x4, a group only a device manager rebroadcasts kernel
  * uevents onto.  The daemonless appliance has none, so without this relay a
@@ -9710,9 +9302,10 @@ uevent_relay_open(void)
 
 /*
  * Hear what the kernel said: a power_supply event brings the battery's
- * poll forward; re-send it with allow_hotplug or in the boot, after it
- * only what uevent_wake_pass passes (a stamped device's only before
- * uevent_relay_until); else drop it.
+ * poll forward; the box's init judges each USB device's add and each
+ * input's (device_uevent).  Re-sent with allow_hotplug; otherwise an
+ * input's or a USB device's only as device_uevent says, and in the
+ * boot's settle every other subsystem's; else dropped.
  */
 static void
 uevent_relay_pump(void)
@@ -9720,7 +9313,9 @@ uevent_relay_pump(void)
 	struct sockaddr_nl	dst;
 	char			buf[8192];
 	char			pname[HELPER_DEV_NAME], pwho[SESSION_NAME_MAX];
+	const char		*subsys;
 	ssize_t			n;
+	int			pass;
 
 	memset(&dst, 0, sizeof(dst));
 	dst.nl_family = AF_NETLINK;
@@ -9755,9 +9350,12 @@ uevent_relay_pump(void)
 		    strcmp(sys_uevent_field(buf, (size_t)n, "DEVTYPE"),
 		    "usb_device") == 0)
 			monitor_boot_until = monitor_now_ms() + MONITOR_BOOT_MS;
-		if (!privsep_allow_hotplug && monitor_boot_until == 0 &&
-		    !uevent_wake_pass("/sys", buf, (size_t)n,
-		    monitor_now_ms() < uevent_relay_until))
+		subsys = sys_uevent_field(buf, (size_t)n, "SUBSYSTEM");
+		pass = monitor_time_init ? device_uevent("/sys", buf,
+		    (size_t)n, monitor_boot_until != 0) : 0;
+		if (!privsep_allow_hotplug && !pass && (monitor_boot_until ==
+		    0 || strcmp(subsys, "input") == 0 ||
+		    strcmp(subsys, "usb") == 0))
 			continue;	/* not kept: dropped */
 		memset(&iov, 0, sizeof(iov));
 		iov.iov_base = buf;
@@ -11656,17 +11254,27 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 	 * Kernel uevents: relayed for the run with allow_hotplug=1, and for
 	 * the box's init heard always -- a battery's or AC's change polls the
 	 * battery at once -- relayed then only for a kept device
-	 * (uevent_wake_pass).  A failure loses hotplug and the event, not
-	 * the monitor: the poll's timer stays.
+	 * (device_uevent).  A failure loses hotplug and the event, not the
+	 * monitor: the poll's timer stays.
 	 */
 	if ((privsep_allow_hotplug || monitor_time_init) &&
 	    (uevent_fd = uevent_relay_open()) >= 0)
 		warnx("monitor: kernel uevents heard%s", privsep_allow_hotplug ?
 		    " and relayed (allow_hotplug=1)" : "");
-	/* The boot's devices, every one, until it is in. */
-	if (monitor_time_init)
+	/*
+	 * The boot's settle, from the box's start: the devices the scans
+	 * found while the disks opened, and any come since, before the
+	 * uevents were heard, judged again.  Devices not held at their
+	 * coming bind with no approval: raised.
+	 */
+	if (monitor_time_init) {
 		monitor_boot_until = privsep_allow_hotplug ?
 		    monitor_now_ms() + MONITOR_BOOT_MS : MONITOR_BOOT_WAIT;
+		if (device_floor_scan("/sys") != 0)
+			mon_async_raise(&monitor_alerts, ALERT_USB_HOLD,
+			    ALERT_OBJ_NONE, NULL, (uint64_t)monitor_now_ms());
+	} else
+		monitor_boot_until = 0;
 
 	/*
 	 * The wired address: only when dom0.conf asks (dom0_net = dhcp), and
@@ -11898,11 +11506,7 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 		monitor_time_floor(0);
 		/* The sensors' and batteries' readers, their ends polled. */
 		monitor_sense_tick();
-		/*
-		 * The boot is in: said either way; with allow_hotplug=0 USB
-		 * authorization off, every USB device stamped, owed till
-		 * it holds.
-		 */
+		/* The boot's settle over: the floor is closed, said. */
 		if (monitor_boot_until != 0 &&
 		    monitor_now_ms() >= monitor_boot_until) {
 			monitor_boot_until = 0;
@@ -11910,12 +11514,9 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 			    "hotplug %s (allow_hotplug=%d)",
 			    privsep_allow_hotplug ? "allowed" : "refused",
 			    privsep_allow_hotplug ? 1 : 0);
-			monitor_shut.owed = !privsep_allow_hotplug;
 			if (!devs.nohold)
 				device_devvm_hold("/sys", privsep_dev_vm);
 		}
-		monitor_shut_tick(&monitor_shut, &monitor_alerts, "/sys",
-		    (uint64_t)monitor_now_ms());
 		monitor_devvm_tick();
 		pfd[5].fd = net_trunk_wants_write(&monitor_trunk) ?
 		    monitor_trunk.ctl : -1;
@@ -12102,17 +11703,15 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 		}
 		/*
 		 * A VT's return: the seat enabled, libinput adds every device
-		 * again, and each taken at boot comes back, its stamp checked
-		 * inside the window opened here first.
+		 * again, and each kept one comes back (usb_floor_kept).
 		 */
 		if (monitor_vt_acquire) {
 			monitor_vt_acquire = 0;
-			uevent_wake_until = monitor_now_ms() + MONITOR_WAKE_MS;
 			seat_vt_acquire(seat_client);
 		}
 
 		/* Re-broadcast kernel uevents to the compositor's hotplug
-		 * monitor (allow_hotplug=1, or a wake's window). */
+		 * monitor (device_uevent). */
 		if (uevent_fd >= 0 && (pfd[3].revents & POLLIN))
 			uevent_relay_pump();
 

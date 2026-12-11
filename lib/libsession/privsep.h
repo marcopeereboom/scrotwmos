@@ -511,13 +511,12 @@ int	privsep_wifi(struct helper_wifi *b, char *err, size_t errlen);
  */
 int	privsep_sleep(char *msg, size_t len);
 /*
- * DEVICE, mode a HELPER_DEVICE_*: CHECK asks whether the stamp of the device
- * name names (an input node's sysname, or a USB port) is kept, taken in the
- * boot; SCAN opens F7's window and END ends it; ACCEPT takes the USB device
- * at port name if it is id (vendor << 16 | product; 0 for the other modes),
- * REMOVE puts it out; KEPT asks whether a USB port's stamp is kept, at
- * any time, taking nothing.  0 for done; -1 for no, no monitor, or a wire
- * error.
+ * DEVICE, mode a HELPER_DEVICE_*: CHECK asks whether the device name
+ * names (an input node's sysname, or a USB port) is kept; ACCEPT lets in
+ * the USB device at port name if it is id (vendor << 16 | product; 0 for
+ * the other modes), REMOVE puts it out; KEPT asks whether a USB port's
+ * device is kept, taking nothing.  0 for done; -1 for no, no monitor, or
+ * a wire error.
  */
 int	privsep_device(const char *name, uint32_t mode, uint32_t id);
 
@@ -555,32 +554,26 @@ int	privsep_nic_measure(uint32_t act, const char *addr, uint16_t vendor,
 
 /*
  * The monitor's side of DEVICE (privsep.c), and its unit test's, under
- * sysroot (/sys): the stamp of the device name names taken and kept,
- * dropped, or checked; USB authorization off and every USB device
- * stamped; the USB device at port accepted or removed (mode) -- each 0
- * for done, 1 for no.  And a uevent's payload after the boot: 1 to
- * re-send it to libudev-zero, 0 not, a kept USB device's add authorized
- * -- one with a record, or, stamps set (a window's), one stamped.
+ * sysroot (/sys).  device_floor_scan: each root hub's devices held at
+ * their coming and usbcore's default the inside devices alone, then each
+ * USB device there judged as one of the boot's while its settle lasts
+ * (a hub, the floor's HID and disk interfaces), or as any after: let in
+ * or held for F7; 0, or -1 when the hold's writes failed.  The PID 1
+ * scans while it waits for its disks, and once more as the uevents are
+ * heard.  device_uevent: a uevent's payload, 1 to re-send it to
+ * libudev-zero, 0 not; a USB device's add judged so (boot: in the
+ * settle), a kept device's input passed.  device_accept: the USB device
+ * at port accepted or removed (mode).
  * device_gpu_hold: the GPUs at boot under sysroot and iomem
  * (/proc/iomem), the display GPU released to its driver, the rest held
  * by pci-stub for VMs, the gate's fixed facts read first (cmdline,
  * /proc/cmdline); the functions held, or -1.
  */
-int	device_stamp_keep(const char *sysroot, const char *name,
-	    uint32_t mode);
-int	device_shut(const char *sysroot, int again);
-/*
- * The boot's SHUT, owed from the boot window's close with allow_hotplug=0
- * till it holds: tried each pass of the monitor's loop, never waited on;
- * a failed spell said once, and ALERT_USB_SHUT on m once.
- */
-struct mon_async;
-struct monitor_shut {
-	int	owed;		/* SHUT not yet held */
-	int	said;		/* failed: said, ALERT_USB_SHUT raised */
-};
-void	monitor_shut_tick(struct monitor_shut *s, struct mon_async *m,
-	    const char *sysroot, uint64_t now);
+int	device_floor_scan(const char *sysroot);
+/* The box's init's scan of /sys, a disk wait's step (dom0_fstab_resolve). */
+void	device_floor_step(void);
+int	device_uevent(const char *sysroot, const char *buf, size_t len,
+	    int boot);
 int	device_gpu_hold(const char *sysroot, const char *iomem,
 	    const char *cmdline);
 /* The box device_gpu_hold kept: GPU_BOX_NOT_PID1 until it runs. */
@@ -595,12 +588,8 @@ void	device_gpu_gate(const char *sysroot);
 void	device_devvm_hold(const char *sysroot, int on);
 int	device_accept(const char *sysroot, const char *port, uint32_t id,
 	    uint32_t mode);
-/* A dev.vm device's stamp, of its record (privsep.c), as device_stamp_keep. */
-int	device_vm_keep(const struct bus_dev_usb *u, uint32_t mode);
-/* And its ACCEPT or REMOVE, of that id, as device_accept's. */
+/* dev.vm's device's ACCEPT or REMOVE, of that id, as device_accept's. */
 int	device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode);
-int	uevent_wake_pass(const char *sysroot, const char *buf, size_t len,
-	    int stamps);
 /*
  * The world's table of the devices F7 let in, in dirfd (/swmdata/usb,
  * or -1: none), read and held for the run, ACCEPT and REMOVE writing it

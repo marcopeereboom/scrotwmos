@@ -53,6 +53,7 @@
 #include "lib/libsession/helper.h"
 #include "lib/libsession/net_dhcp.h"
 #include "lib/libsession/sysfs.h"
+#include "lib/libsession/usb_floor.h"
 #include "installer/install.h"
 #include "installer/provision.h"	/* provision_store_make */
 #include "bin/ttd/ttd.h"		/* TTD_SOCKET */
@@ -680,6 +681,44 @@ survey_sys_ok(void)
 }
 
 /*
+ * swmtool floor: the install stick's USB floor, the installed box's rule
+ * (usb_floor.h) with no record: a scan each second, the boot's settle on
+ * until none has been let in for FLOOR_SETTLE_S, as the monitor's; then a
+ * hub, a floor keyboard come again, and the first keyboard of a box with
+ * none.  The stick's init runs it at its start, in the background, and
+ * looks for the stick's disk until done, a file made when the settle
+ * ends, is there: the floor, not the kernel, lets that disk in.  It does
+ * not return.
+ */
+#define FLOOR_SETTLE_S	11
+static __attribute__((noreturn)) void
+cmd_floor(const char *done)
+{
+	struct usb_floor	f;
+	int			n, fd, quiet = 0, said = 0;
+
+	memset(&f, 0, sizeof(f));
+	f.settle = 1;
+	for (;;) {
+		if ((n = usb_floor_scan(&f, "/sys", "swmtool floor")) < 0 &&
+		    !said) {
+			warnx("floor: USB devices not held: new devices bind "
+			    "without approval");
+			said = 1;
+		}
+		if (f.settle && (quiet = n > 0 ? 0 : quiet + 1) >=
+		    FLOOR_SETTLE_S) {
+			f.settle = 0;
+			warnx("floor: the boot's devices are in");
+			if ((fd = open(done, O_WRONLY | O_CREAT | O_CLOEXEC,
+			    0644)) < 0 || close(fd) != 0)
+				warn("floor: %s", done);
+		}
+		(void)sleep(1);
+	}
+}
+
+/*
  * swmtool keyboard LAYOUT | -p PLAN: the console's keys in a layout the
  * boot reads, by kbd's map for it (answer_console): LAYOUT, or PLAN's
  * keyboard (the answer parse's, as install reads it).  The stick asks it
@@ -1185,6 +1224,8 @@ main(int argc, char **argv)
 		return (cmd_plan(argc - 1, argv + 1));
 	if (strcmp(argv[1], "keyboard") == 0)
 		return (cmd_keyboard(argc - 1, argv + 1));
+	if (strcmp(argv[1], "floor") == 0 && argc == 3)
+		cmd_floor(argv[2]);
 	if (strcmp(argv[1], "fill") == 0)
 		return (cmd_fill(argc - 1, argv + 1));
 	if (strcmp(argv[1], "store") == 0)

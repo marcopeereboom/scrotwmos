@@ -418,9 +418,9 @@ dom0_label_dev(const char *who, const char *label, int kind,
 
 int
 dom0_fstab_resolve(const struct dom0_fstab_ent *e, const char *boot,
-    char *out, size_t outlen)
+    char *out, size_t outlen, void (*step)(void))
 {
-	const struct timespec	 step = { 0, DOM0_DISK_STEP_MS * 1000000L };
+	const struct timespec	 nap = { 0, DOM0_DISK_STEP_MS * 1000000L };
 	const char		*ask = NULL;
 	char			 bdisk[PATH_MAX];
 	int			 waited = 0, rc;
@@ -446,6 +446,8 @@ dom0_fstab_resolve(const struct dom0_fstab_ent *e, const char *boot,
 		boot = NULL;
 	}
 	for (;;) {
+		if (step != NULL)
+			step();
 		if (ask != NULL)
 			(void)boot_disk("dom0 init", ask, bdisk);
 		if ((rc = dom0_label_dev("dom0 init", e->dev + 6, e->crypt ?
@@ -462,7 +464,7 @@ dom0_fstab_resolve(const struct dom0_fstab_ent *e, const char *boot,
 			    "", waited);
 			return (-1);
 		}
-		(void)nanosleep(&step, NULL);
+		(void)nanosleep(&nap, NULL);
 		waited += DOM0_DISK_STEP_MS;
 	}
 	if (waited > 0)
@@ -524,7 +526,7 @@ dom0_mounted(const char *path)
 }
 
 void
-dom0_fstab_mount_plain(void)
+dom0_fstab_mount_plain(void (*step)(void))
 {
 	struct dom0_fstab_ent	 e;
 	FILE			*ff = fopen(DOM0_FSTAB_PATH, "r");
@@ -539,7 +541,7 @@ dom0_fstab_mount_plain(void)
 	while ((rc = dom0_fstab_next(ff, &e)) != 0) {
 		if (rc < 0 || e.crypt)
 			continue;	/* the monitor opens it with the key */
-		if (dom0_fstab_resolve(&e, bp, src, sizeof(src)) == 0 &&
+		if (dom0_fstab_resolve(&e, bp, src, sizeof(src), step) == 0 &&
 		    dom0_fstab_mount_one(&e, src, NULL, "dom0 init") == 0)
 			dom0_fstab_mounted(&e, src);
 	}

@@ -186,12 +186,12 @@
 #define ALERT_DOM0_MONITOR	ALERT_CODE(0, ALERT_S_DOM0, 3, 1)
 
 /*
- * The monitor: USB authorization not all off at the boot window's close
- * with allow_hotplug=0 (device_shut), so a device plugged binds its
- * drivers unasked.  Tried again each pass of its loop; raised once till it
- * holds.  No object.
+ * The monitor: USB devices not held at their coming (usb_floor_scan): a
+ * root hub's interfaces not held, or usbcore's default not the inside
+ * devices alone, so a device plugged can bind its drivers unasked.
+ * Raised once, at the monitor's start.  No object.
  */
-#define ALERT_USB_SHUT		ALERT_CODE(0, ALERT_S_DOM0, 4, 1)
+#define ALERT_USB_HOLD		ALERT_CODE(0, ALERT_S_DOM0, 4, 1)
 
 /*
  * A held GPU that an allowed row would give a VM failed the gate's check

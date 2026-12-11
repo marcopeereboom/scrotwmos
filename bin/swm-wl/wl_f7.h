@@ -20,7 +20,7 @@
  * device detail: Enter on a USB row opens it, Esc goes back.  The detail's
  * lines, a label each, are read from a sysfs root once on open.  No
  * compositor in any of it (regress/test_f7_detail.c, test_fscreen.c).
- * wl_panel.c asks the monitor for a device's stamp and draws.
+ * wl_panel.c asks the monitor whether a device is kept and draws.
  */
 
 #ifndef SWM_WL_F7_H
@@ -41,7 +41,7 @@
 #define F7_DIFS		8	/* interfaces a line each; more counted */
 #define F7_DSTR		48	/* a string descriptor's bytes shown */
 
-/* The monitor's stamp of a device (HELPER_DEVICE_KEPT). */
+/* Whether the monitor keeps a device (HELPER_DEVICE_KEPT). */
 #define F7_KEPT_UNREAD	(-1)	/* not asked: strings wait on a probe */
 #define F7_KEPT_NONE	0
 #define F7_KEPT		1
@@ -73,14 +73,14 @@ bool	f7_detail_safe(const char *, const char *);
  * (each "-" if none; not read unless f7_detail_safe), speed and USB
  * version, class, each interface (class, driver, nodes), power, who uses
  * it (take, ntake: the compositor's inputs), state (removed: F7 put it
- * out), its stamp (kept: F7_KEPT*), time plugged in.
+ * out), whether it is kept (F7_KEPT*), time plugged in.
  */
 void	f7_detail_fill(struct f7_detail *, const char *,
 	    const struct f7_take *, int, bool, int);
 /*
  * d's lines of dev.vm's device u, as its bus said it: the lines its
  * record has (port, id, firmware, maker, product, serial, class), where it
- * is, its state and its stamp; none of sysfs's, which is dev.vm's.  u
+ * is, its state and whether it is kept; none of sysfs's, dev.vm's.  u
  * NULL: gone.
  */
 void	f7_detail_fill_vm(struct f7_detail *, const struct bus_dev_usb *, bool,

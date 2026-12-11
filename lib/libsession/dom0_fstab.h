@@ -73,10 +73,12 @@ int	dom0_boot_part(char *out, size_t outlen);
  * out is written only on 0.  boot (dom0_boot_part, or NULL) is the boot
  * partition: the /swmdata line's disk is then the one on the boot disk,
  * waited for as a missing label is; every other line's, or with boot
- * NULL, the one disk with its label anywhere.
+ * NULL, the one disk with its label anywhere.  step (or NULL) runs before
+ * each look: PID 1 lets in the boot's USB devices with it while it waits
+ * for the disk they carry (device_floor_step).
  */
 int	dom0_fstab_resolve(const struct dom0_fstab_ent *e, const char *boot,
-	    char *out, size_t outlen);
+	    char *out, size_t outlen, void (*step)(void));
 
 /*
  * The one block device whose superblock carries label, of kind: an XFS
@@ -154,7 +156,10 @@ int	dom0_mounted(const char *path);
  */
 int	dom0_mount_of(dev_t dev, char *out, size_t cap);
 
-/* PID 1: mount every plain line; crypt lines are the monitor's. */
-void	dom0_fstab_mount_plain(void);
+/*
+ * PID 1: mount every plain line, step each look's (dom0_fstab_resolve);
+ * crypt lines are the monitor's.
+ */
+void	dom0_fstab_mount_plain(void (*step)(void));
 
 #endif /* _LIBSESSION_DOM0_FSTAB_H_ */

@@ -53,7 +53,8 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		73	/* v73: DEVICE's pass, ACCEPT's;
+#define HELPER_VERSION		74	/* v74: DEVICE's TAKE and SHUT gone;
+					 * v73: DEVICE's pass, ACCEPT's;
 					 * v72: DEVVM_UPLINK, SETTINGS' devvm;
 					 * v71: NET_STATUS's port_name
 					 * a port more, dev.vm's;
@@ -767,36 +768,32 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
 /*
  * DEVICE (the dom0's devices): this body, a mode and a name, an input node's
  * sysname ("event" and digits) or a USB device's port ("1-2.3"), the monitor
- * refusing any other.  CHECK asks whether its stamp is kept, a yes only
- * inside a window; in the boot, the monitor's own debounce, it is taken and
- * stamped.  SCAN, no name: F7's 30 s window; END ends it (Esc, F7 closing).
+ * refusing any other.  CHECK asks whether the device is kept: on no USB,
+ * on a port inside the machine, recorded, or on the boot's floor; at any
+ * time.  SCAN, no name: F7's 30 s window; END ends it (Esc, F7 closing).
  * ACCEPT, a port and the id F7 drew there, vendor << 16 | product: that
- * unauthorized USB device, if it still is that id, stamped and authorized,
- * inside a window.  REMOVE, the same: that authorized one, its stamp dropped
- * and its authorization off.  KEPT, a port: whether its stamp is kept, at
- * any time, nothing taken (F7's detail).  id is 0 for every other mode.
- * TAKE and SHUT are the monitor's alone, refused on the wire.  With vm (its
- * port not "") the device is dev.vm's, its record as the compositor holds
- * it, name "": CHECK, ACCEPT, REMOVE and KEPT on its stamp alone
- * (device_vm_keep), under the same windows, ACCEPT of one not authorized,
- * REMOVE of one authorized, each of that id; the compositor sends its AUTH
- * on a yes.  A device with a record (ACCEPT writes it in the world's
- * table in swmdata, REMOVE drops it) is a CHECK's and a KEPT's yes at any
- * time.  The reply is a plain helper_resp, status 0 for done, 1 for no (a
- * full set, a bad body, another id, outside a window), or for an ACCEPT
- * HELPER_DEVICE_UNRECORDED: let in, its record not written, so for this
- * boot only; no fd, no error.  An ACCEPT carries the world's password,
- * pass, checked under the screen's backoff before anything is done:
- * HELPER_DEVICE_PASS_WRONG, or HELPER_DEVICE_PASS_WAIT when the backoff
- * holds.  Every other mode's pass is empty, or the request is refused;
- * the monitor wipes it at once.
+ * unauthorized USB device, if it still is that id, let in whole and
+ * recorded in the world's table in swmdata, inside the scan's window.
+ * REMOVE, the same: that authorized one, its record dropped and its
+ * authorization off.  KEPT, a port: whether it is kept, at any time,
+ * nothing taken (F7's detail).  id is 0 for every other mode.  With vm
+ * (its port not "") the device is dev.vm's, its record as the compositor
+ * holds it, name "": CHECK and KEPT on its record, ACCEPT of one not
+ * authorized, REMOVE of one authorized, each of that id; the compositor
+ * sends its AUTH on a yes.  The reply is a plain helper_resp, status 0
+ * for done, 1 for no (a bad body, another id, outside the window), or
+ * for an ACCEPT HELPER_DEVICE_UNRECORDED: let in, its record not
+ * written, so for this boot only; no fd, no error.  An ACCEPT carries
+ * the world's password, pass, checked under the screen's backoff before
+ * anything is done: HELPER_DEVICE_PASS_WRONG, or HELPER_DEVICE_PASS_WAIT
+ * when the backoff holds.  Every other mode's pass is empty, or the
+ * request is refused; the monitor wipes it at once.  Modes 1 and 3 are
+ * none.
  */
 #define HELPER_DEVICE_UNRECORDED	2
 #define HELPER_DEVICE_PASS_WRONG	3
 #define HELPER_DEVICE_PASS_WAIT		4
-#define HELPER_DEVICE_TAKE	1
 #define HELPER_DEVICE_CHECK	2
-#define HELPER_DEVICE_SHUT	3
 #define HELPER_DEVICE_SCAN	4
 #define HELPER_DEVICE_ACCEPT	5
 #define HELPER_DEVICE_END	6

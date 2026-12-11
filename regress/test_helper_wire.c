@@ -2539,13 +2539,13 @@ test_device_wire(void)
 		ASSERT(0, "socketpair");
 	if ((pid = fork()) == 0) {
 		(void)close(sv[0]);
-		/* A take said yes, a check said no, then a bad magic. */
+		/* A check said yes, a check said no, then a bad magic. */
 		if (fake_readn(sv[1], &cmd, sizeof(cmd)) != 0 ||
 		    cmd.magic != HELPER_MAGIC_REQ ||
 		    cmd.version != HELPER_VERSION ||
 		    cmd.op != HELPER_OP_DEVICE ||
 		    fake_readn(sv[1], &body, sizeof(body)) != 0 ||
-		    body.mode != HELPER_DEVICE_TAKE || body.id != 0 ||
+		    body.mode != HELPER_DEVICE_CHECK || body.id != 0 ||
 		    strcmp(body.name, "event3") != 0)
 			_exit(1);
 		memset(&resp, 0, sizeof(resp));
@@ -2575,9 +2575,9 @@ test_device_wire(void)
 	privsep_async_test_revive();	/* a case before may kill it */
 	memset(big, 'e', sizeof(big) - 1);
 	big[sizeof(big) - 1] = '\0';
-	ASSERT(privsep_device(big, HELPER_DEVICE_TAKE, 0) == -1,
+	ASSERT(privsep_device(big, HELPER_DEVICE_CHECK, 0) == -1,
 	    "a sysname past the body is refused, unsent");
-	rv[0] = privsep_device("event3", HELPER_DEVICE_TAKE, 0);
+	rv[0] = privsep_device("event3", HELPER_DEVICE_CHECK, 0);
 	rv[1] = privsep_device("event3", HELPER_DEVICE_CHECK, 0);
 	rv[2] = privsep_device("event3", HELPER_DEVICE_CHECK, 0);
 	privsep_monitor_fd = -1;
@@ -2733,9 +2733,51 @@ fake_get(const char *root, const char *rel, char *buf, size_t len)
 }
 
 /*
- * A USB device at port with these ids and serial (NULL: none), its event
- * node evN, linked from class/input and bus/usb/devices as the kernel
- * links it, its authorized auth.
+ * port's descriptors and its one interface, port:1.0, of class cls (in
+ * hex), held: as the kernel leaves a device at its coming.
+ */
+static int
+fake_class(const char *root, const char *port, unsigned int cls)
+{
+	unsigned char	d[18 + 9 + 9];
+	char		rel[PATH_MAX], path[PATH_MAX], v[8];
+	FILE		*f;
+
+	memset(d, 0, sizeof(d));
+	d[0] = 18;
+	d[1] = 0x01;
+	d[4] = cls == 0x09 ? 0x09 : 0x00;	/* a hub's is its own */
+	d[18] = 9;
+	d[19] = 0x02;
+	d[22] = 1;
+	d[27] = 9;
+	d[28] = 0x04;
+	d[32] = (unsigned char)cls;
+	(void)snprintf(path, sizeof(path),
+	    "%s/devices/pci0/usb1/%s/descriptors", root, port);
+	if ((f = fopen(path, "w")) == NULL)
+		return (-1);
+	if (fwrite(d, 1, sizeof(d), f) != sizeof(d)) {
+		(void)fclose(f);
+		return (-1);
+	}
+	if (fclose(f) != 0)
+		return (-1);
+	(void)snprintf(v, sizeof(v), "%02x", cls);
+	(void)snprintf(rel, sizeof(rel), "devices/pci0/usb1/%s/%s:1.0/"
+	    "bInterfaceClass", port, port);
+	if (fake_sys(root, rel, v) != 0)
+		return (-1);
+	(void)snprintf(rel, sizeof(rel), "devices/pci0/usb1/%s/%s:1.0/"
+	    "authorized", port, port);
+	return (fake_sys(root, rel, "0"));
+}
+
+/*
+ * A USB device at port with these ids and serial (NULL: none), a HID
+ * interface on USB (fake_class), its event node evN, linked from
+ * class/input and bus/usb/devices as the kernel links it, its authorized
+ * auth; the root hub and the probe's file there.
  */
 static int
 fake_usb(const char *root, const char *port, const char *pid,
@@ -2763,10 +2805,12 @@ fake_usb(const char *root, const char *port, const char *pid,
 	(void)snprintf(rel, sizeof(rel), "%s/serial", dev);
 	if (serial != NULL && fake_sys(root, rel, serial) != 0)
 		return (-1);
-	(void)snprintf(rel, sizeof(rel), "%s/%s:1.0/input/input%d/event%d",
-	    dev, port, ev, ev);
-	if (fake_sys(root, rel, NULL) != 0 ||
-	    fake_sys(root, "bus/usb/devices/.keep", "") != 0)
+	(void)snprintf(rel, sizeof(rel), "%s/%s:1.0/input/input%d/event%d/"
+	    "device/id/bustype", dev, port, ev, ev);
+	if (fake_sys(root, rel, "0003") != 0 ||
+	    fake_sys(root, "bus/usb/devices/.keep", "") != 0 ||
+	    fake_sys(root, "bus/usb/drivers_probe", "") != 0 ||
+	    fake_class(root, port, 0x03) != 0)
 		return (-1);
 	(void)snprintf(dev, sizeof(dev), "%s/bus/usb/devices/%s", root, port);
 	(void)snprintf(rel, sizeof(rel), "../../../devices/pci0/usb1/%s",
@@ -2825,230 +2869,6 @@ fake_sys_rm(const char *path, const struct stat *sb, int flag,
 	return (remove(path));
 }
 
-/*
- * The boot's SHUT that fails (usbcore's default a directory, so even root's
- * write fails): ALERT_USB_SHUT once, on the monitor's async end; tried again
- * each pass, the root hub's default written again, a device plugged since
- * not stamped; once it holds, no retry and nothing raised.
- */
-static void
-shut_retry_cases(const char *r)
-{
-	struct monitor_shut	s = { 1, 0 };
-	struct mon_async	m, c;
-	struct mon_async_rec	rec[4];
-	char			v[8];
-	int			sv[2], ended;
-
-	ASSERT(mon_async_pair(sv) == 0, "the async pair");
-	mon_async_init(&m, sv[0]);
-	mon_async_init(&c, sv[1]);
-	ASSERT(unlink("module/usbcore/parameters/authorized_default") == 0 &&
-	    mkdir("module/usbcore/parameters/authorized_default", 0755) == 0 &&
-	    fake_sys(r, "devices/pci0/usb1/authorized_default", "1") == 0,
-	    "usbcore's default a directory, the root hub's 1");
-	monitor_shut_tick(&s, &m, r, 1000);
-	ASSERT(s.owed && s.said, "a failed SHUT: owed, said");
-	ASSERT(mon_async_read(&c, rec, 4, 1000, &ended) == 1 && !ended &&
-	    rec[0].code == ALERT_USB_SHUT && rec[0].object == ALERT_OBJ_NONE,
-	    "ALERT_USB_SHUT raised");
-	ASSERT(fake_usb(r, "1-9", "c07a", "M9", 98, "1") == 0 &&
-	    fake_sys(r, "devices/pci0/usb1/authorized_default", "1") == 0,
-	    "a device plugged since; the root hub's default 1 again");
-	monitor_shut_tick(&s, &m, r, 2000);
-	ASSERT(s.owed && s.said, "still failing: owed");
-	ASSERT(mon_async_read(&c, rec, 4, 2000, &ended) == 0 && !ended,
-	    "and raised once a spell, not each pass");
-	ASSERT(fake_get(r, "devices/pci0/usb1/authorized_default", v,
-	    sizeof(v)) == 0 && strcmp(v, "0") == 0,
-	    "the retry wrote the root hub's default 0");
-	ASSERT(device_stamp_keep(r, "1-9", HELPER_DEVICE_CHECK) == 1,
-	    "the retry stamped no device plugged since");
-	ASSERT(rmdir("module/usbcore/parameters/authorized_default") == 0 &&
-	    fake_sys(r, "module/usbcore/parameters/authorized_default", "1") ==
-	    0, "usbcore's default a file again");
-	monitor_shut_tick(&s, &m, r, 3000);
-	ASSERT(!s.owed && !s.said, "SHUT holds: owed no more");
-	ASSERT(fake_get(r, "module/usbcore/parameters/authorized_default", v,
-	    sizeof(v)) == 0 && strcmp(v, "0") == 0, "usbcore's default 0");
-	ASSERT(mon_async_read(&c, rec, 4, 3000, &ended) == 0 && !ended,
-	    "nothing raised once it holds");
-	monitor_shut_tick(&s, &m, r, 4000);
-	ASSERT(!s.owed && mon_async_read(&c, rec, 4, 4000, &ended) == 0,
-	    "nothing owed: nothing tried, nothing raised");
-	(void)close(sv[0]);
-	(void)close(sv[1]);
-}
-
-static void
-device_cases(const char *r)
-{
-	static const char	 add5[] = "add@/devices/x\0ACTION=add\0"
-	    "SUBSYSTEM=input\0DEVNAME=input/event5\0SEQNUM=7";
-	static const char	 add6[] = "add@/devices/x\0ACTION=add\0"
-	    "SUBSYSTEM=input\0DEVNAME=input/event6\0";
-	static const char	 rm9[] = "remove@/devices/x\0ACTION=remove\0"
-	    "SUBSYSTEM=input\0DEVNAME=input/event9\0";
-	static const char	 usb5[] = "add@/devices/x\0ACTION=add\0"
-	    "SUBSYSTEM=usb\0DEVNAME=input/event5\0";
-	static const char	 inp5[] = "add@/devices/x\0ACTION=add\0"
-	    "SUBSYSTEM=input\0";
-	static const char	 usb6[] = "add@/devices/pci0/usb1/1-6\0"
-	    "ACTION=add\0"
-	    "DEVPATH=/devices/pci0/usb1/1-6\0SUBSYSTEM=usb\0"
-	    "DEVTYPE=usb_device\0";
-	static const char	 usb7[] = "add@/devices/pci0/usb1/1-7\0"
-	    "ACTION=add\0"
-	    "DEVPATH=/devices/pci0/usb1/1-7\0SUBSYSTEM=usb\0"
-	    "DEVTYPE=usb_device\0";
-	char			 rel[PATH_MAX], name[32], v[8];
-	const uint32_t		 acc = HELPER_DEVICE_ACCEPT;
-	const uint32_t		 rem = HELPER_DEVICE_REMOVE;
-	int			 i, n;
-
-	ASSERT(fake_usb(r, "1-2", "c52b", "ABC123", 5, "1") == 0 &&
-	    fake_usb(r, "1-3", "c52b", "ABC123", 6, "1") == 0 &&
-	    fake_usb(r, "1-4", "c534", NULL, 7, "1") == 0 &&
-	    fake_serio(r, "serio0", 1, 1, "AT Translated Set 2 keyboard") ==
-	    0 && fake_serio(r, "serio0", 2, 2, "AT Translated Set 2 keyboard")
-	    == 0 && fake_serio(r, "serio1", 3, 3,
-	    "AT Translated Set 2 keyboard") == 0 && fake_serio(r, "serio0", 4,
-	    4, "Evil keyboard") == 0,
-	    "the fake sysfs");
-	ASSERT(device_stamp_keep(r, "event5", HELPER_DEVICE_CHECK) == 1,
-	    "nothing kept: no");
-	ASSERT(device_stamp_keep(r, "event5", HELPER_DEVICE_TAKE) == 0,
-	    "a USB keyboard's take");
-	ASSERT(device_stamp_keep(r, "event5", HELPER_DEVICE_CHECK) == 0,
-	    "and its check");
-	ASSERT(device_stamp_keep(r, "event6", HELPER_DEVICE_CHECK) == 1,
-	    "the same device on another port: no");
-	ASSERT(fake_sys(r, "devices/pci0/usb1/1-2/serial", "ABC124") == 0 &&
-	    device_stamp_keep(r, "event5", HELPER_DEVICE_CHECK) == 1,
-	    "its serial changed: no");
-	ASSERT(fake_sys(r, "devices/pci0/usb1/1-2/serial", "ABC123") == 0 &&
-	    fake_sys(r, "devices/pci0/usb1/1-2/product", "Keyboard") == 0 &&
-	    device_stamp_keep(r, "event5", HELPER_DEVICE_CHECK) == 1,
-	    "its product string changed: no");
-	ASSERT(fake_sys(r, "devices/pci0/usb1/1-2/product", "USB Receiver")
-	    == 0 && device_stamp_keep(r, "event5", HELPER_DEVICE_CHECK) == 0,
-	    "back as it was: kept");
-	ASSERT(device_stamp_keep(r, "event7", HELPER_DEVICE_TAKE) == 0 &&
-	    device_stamp_keep(r, "event7", HELPER_DEVICE_CHECK) == 0,
-	    "a device with no serial: taken and kept");
-	ASSERT(device_stamp_keep(r, "event1", HELPER_DEVICE_CHECK) == 1,
-	    "an i8042 keyboard not taken: no");
-	ASSERT(device_stamp_keep(r, "event1", HELPER_DEVICE_TAKE) == 0 &&
-	    device_stamp_keep(r, "event1", HELPER_DEVICE_CHECK) == 0,
-	    "an i8042 keyboard: taken and kept (a VT's return)");
-	ASSERT(device_stamp_keep(r, "event2", HELPER_DEVICE_CHECK) == 0,
-	    "and kept as another inputN on its parent (a probe again)");
-	ASSERT(device_stamp_keep(r, "event3", HELPER_DEVICE_CHECK) == 1,
-	    "the same keyboard on another parent: no");
-	ASSERT(device_stamp_keep(r, "event4", HELPER_DEVICE_CHECK) == 1,
-	    "another name on its parent: no");
-	ASSERT(device_stamp_keep(r, "../event5", HELPER_DEVICE_CHECK) == 1 &&
-	    device_stamp_keep(r, "event", HELPER_DEVICE_CHECK) == 1 &&
-	    device_stamp_keep(r, "mouse0", HELPER_DEVICE_CHECK) == 1 &&
-	    device_stamp_keep(r, "event5x", HELPER_DEVICE_CHECK) == 1 &&
-	    device_stamp_keep(r, "event5", 0) == 1 &&
-	    device_stamp_keep(r, "event5", 99) == 1,
-	    "a bad sysname or mode: no");
-	ASSERT(uevent_wake_pass(r, add5, sizeof(add5) - 1, 1) == 1,
-	    "the wake: a kept device's add goes through");
-	ASSERT(uevent_wake_pass(r, add6, sizeof(add6), 1) == 0,
-	    "an unkept one's does not");
-	ASSERT(uevent_wake_pass(r, rm9, sizeof(rm9), 1) == 1,
-	    "every input remove does");
-	ASSERT(uevent_wake_pass(r, usb5, sizeof(usb5), 1) == 0 &&
-	    uevent_wake_pass(r, inp5, sizeof(inp5), 1) == 0,
-	    "another subsystem, or an input with no node, does not");
-	/* SHUT: authorization off, every USB device stamped. */
-	ASSERT(fake_sys(r, "module/usbcore/parameters/authorized_default",
-	    "1") == 0 && fake_sys(r, "devices/pci0/usb1/authorized_default",
-	    "1") == 0 && symlink("../../../devices/pci0/usb1",
-	    "bus/usb/devices/usb1") == 0, "the fake root hub");
-	ASSERT(device_stamp_keep(r, "1-3", HELPER_DEVICE_CHECK) == 1,
-	    "a USB device by its port, not stamped: no");
-	ASSERT(device_shut(r, 0) == 0, "SHUT writes");
-	ASSERT(fake_get(r, "module/usbcore/parameters/authorized_default",
-	    v, sizeof(v)) == 0 && strcmp(v, "0") == 0,
-	    "SHUT: usbcore's default 0, for a root hub to come");
-	ASSERT(fake_get(r, "devices/pci0/usb1/authorized_default", v,
-	    sizeof(v)) == 0 && strcmp(v, "0") == 0,
-	    "SHUT: the root hub's default 0");
-	ASSERT(device_stamp_keep(r, "1-3", HELPER_DEVICE_CHECK) == 0,
-	    "SHUT stamped every USB device present, by its port");
-	shut_retry_cases(r);
-	/* ACCEPT: an unauthorized device, stamped and authorized. */
-	ASSERT(fake_usb(r, "1-5", "c077", "M5", 8, "0") == 0 &&
-	    fake_usb(r, "1-6", "c078", "M6", 9, "0") == 0 &&
-	    fake_usb(r, "1-7", "c079", "M7", 99, "0") == 0, "the waiting");
-	ASSERT(device_accept(r, "1-5", 0x046dc078, acc) == 1 &&
-	    device_accept(r, "1-5", 0, acc) == 1,
-	    "ACCEPT refuses a waiting one that is not the id F7 drew");
-	ASSERT(device_accept(r, "1-5", 0x046dc077, acc) ==
-	    HELPER_DEVICE_UNRECORDED,
-	    "ACCEPT takes a waiting one, its id as drawn: no swmdata, so "
-	    "for this boot only");
-	ASSERT(fake_get(r, "devices/pci0/usb1/1-5/authorized", v,
-	    sizeof(v)) == 0 && strcmp(v, "1") == 0, "and authorizes it");
-	ASSERT(device_stamp_keep(r, "event8", HELPER_DEVICE_CHECK) == 0,
-	    "its input node is kept: the compositor takes it");
-	ASSERT(device_accept(r, "1-5", 0x046dc077, acc) == 1 &&
-	    device_accept(r, "1-2", 0x046dc52b, acc) == 1,
-	    "ACCEPT refuses a device authorized already");
-	ASSERT(device_accept(r, "1-9", 1, acc) == 1 &&
-	    device_accept(r, "../1-5", 0x046dc077, acc) == 1 &&
-	    device_accept(r, "event9", 1, acc) == 1 &&
-	    device_accept(r, "1-5.", 0x046dc077, acc) == 1 &&
-	    device_accept(r, "usb1", 1, acc) == 1, "and a bad or absent port");
-	/* REMOVE: authorization off, the stamp dropped. */
-	ASSERT(device_accept(r, "1-5", 0x046dc078, rem) == 1 &&
-	    device_accept(r, "1-5", 0, rem) == 1 &&
-	    device_accept(r, "1-5", 0x046dc077, 99) == 1 &&
-	    device_accept(r, "1-5", 0x046dc077, HELPER_DEVICE_TAKE) == 1,
-	    "REMOVE refuses another id, and a bad mode");
-	ASSERT(device_accept(r, "1-5", 0x046dc077, rem) == 0,
-	    "REMOVE puts out an authorized one, its id as drawn");
-	ASSERT(fake_get(r, "devices/pci0/usb1/1-5/authorized", v,
-	    sizeof(v)) == 0 && strcmp(v, "0") == 0, "its authorization off");
-	ASSERT(device_stamp_keep(r, "1-5", HELPER_DEVICE_CHECK) == 1 &&
-	    device_stamp_keep(r, "event8", HELPER_DEVICE_CHECK) == 1,
-	    "its stamp dropped: a wake does not take it back");
-	ASSERT(device_accept(r, "1-5", 0x046dc077, rem) == 1,
-	    "REMOVE refuses one put out already");
-	ASSERT(device_accept(r, "1-5", 0x046dc077, acc) ==
-	    HELPER_DEVICE_UNRECORDED &&
-	    device_stamp_keep(r, "event8", HELPER_DEVICE_CHECK) == 0,
-	    "a scan's ACCEPT brings it back");
-	/* The wake: a stamped device's add authorized, a stranger's not. */
-	ASSERT(device_stamp_keep(r, "1-6", HELPER_DEVICE_TAKE) == 0,
-	    "1-6 stamped");
-	ASSERT(uevent_wake_pass(r, usb6, sizeof(usb6), 1) == 0 &&
-	    fake_get(r, "devices/pci0/usb1/1-6/authorized", v,
-	    sizeof(v)) == 0 && strcmp(v, "1") == 0,
-	    "a wake's add of a stamped USB device authorizes it, unsent");
-	ASSERT(uevent_wake_pass(r, usb7, sizeof(usb7), 1) == 0 &&
-	    fake_get(r, "devices/pci0/usb1/1-7/authorized", v,
-	    sizeof(v)) == 0 && strcmp(v, "0") == 0,
-	    "a stranger's stays unauthorized: no driver");
-	/* Six kept; 58 more fill the set, the 65th has no room. */
-	for (i = 0, n = 0; i < 60; i++) {
-		(void)snprintf(rel, sizeof(rel), "2-%d", i + 1);
-		(void)snprintf(name, sizeof(name), "S%d", i);
-		ASSERT(fake_usb(r, rel, "c52b", name, 10 + i, "1") == 0,
-		    "the fake sysfs, filled");
-		(void)snprintf(name, sizeof(name), "event%d", 10 + i);
-		if (device_stamp_keep(r, name, HELPER_DEVICE_TAKE) == 0)
-			n++;
-	}
-	ASSERT(n == 58, "64 stamps kept, the 65th refused");
-	ASSERT(device_stamp_keep(r, "event5", HELPER_DEVICE_TAKE) == 0,
-	    "a full set takes back one it keeps");
-	PASS("test_device");
-}
-
 /* A USB add's uevent of port (under devices/pci0/usb1) into buf. */
 static size_t
 usb_add(char *buf, size_t len, const char *port)
@@ -3101,7 +2921,7 @@ fake_bus(const char *r, const char *port, int ev, const char *bus)
 static int
 recs_count(int dfd)
 {
-	struct monitor_usb_rec	recs[MONITOR_USB_RECS];
+	struct usb_ident	recs[MONITOR_USB_RECS];
 	size_t			n;
 
 	return (monitor_keys_usb(dfd, recs, &n) == 0 ? (int)n : -1);
@@ -3110,10 +2930,11 @@ recs_count(int dfd)
 /*
  * The records of the devices F7 let in, the world's table in a directory
  * (device_recs_open): an ACCEPT writes one, and the device is then let in
- * at any time, outside every window (uevent_wake_pass, stamps 0), in any
+ * at any time, after the boot's settle (device_uevent, boot 0), in any
  * port with a serial, in its own port alone without one; a Bluetooth
  * keyboard behind it is not; a REMOVE drops it, and the device stays
- * out.  dev.vm's the same.  No table: an ACCEPT is for this boot only.
+ * out (an i8042 keyboard kept: it is no first keyboard).  dev.vm's the
+ * same.  No table: an ACCEPT is for this boot only.
  */
 static void
 record_cases(const char *r)
@@ -3137,7 +2958,10 @@ record_cases(const char *r)
 	    screen) == 0 && keys_handoff_build(master, screen, disk, NULL,
 	    blob) == 0 && monitor_keys_ingest(blob, sizeof(blob)) == 0 &&
 	    device_recs_open(dfd) == 0, "a world, its table's directory");
-	ASSERT(fake_usb(r, "3-1", "c31b", "K1", 200, "0") == 0 &&
+	ASSERT(fake_serio(r, "serio0", 1, 1, "AT Translated Set 2 keyboard") ==
+	    0 && fake_sys(r, "devices/platform/i8042/serio0/input/input1/"
+	    "event1/device/capabilities/key", "0 50000000") == 0 &&
+	    fake_usb(r, "3-1", "c31b", "K1", 200, "0") == 0 &&
 	    fake_bus(r, "3-1", 200, "0003") == 0 &&
 	    fake_usb(r, "3-2", "c32b", NULL, 202, "0") == 0 &&
 	    fake_usb(r, "3-3", "c32b", NULL, 203, "0") == 0 &&
@@ -3149,32 +2973,32 @@ record_cases(const char *r)
 	    "ACCEPT: authorized, its record in the table");
 	ASSERT(fake_sys(r, "devices/pci0/usb1/3-1/authorized", "0") == 0 &&
 	    (n = usb_add(ev, sizeof(ev), "3-1")) > 0 &&
-	    uevent_wake_pass(r, ev, n, 0) == 0 && fake_auth(r, "3-1") == '1',
+	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-1") == '1',
 	    "plugged again outside a window: its record authorizes it");
 	ASSERT((n = input_add(ev, sizeof(ev), 200)) > 0 &&
-	    uevent_wake_pass(r, ev, n, 0) == 1,
+	    device_uevent(r, ev, n, 0) == 1,
 	    "and its input node goes through");
 	ASSERT(fake_sys(r, "devices/pci0/usb1/3-1/3-1:1.0/input/input201/"
 	    "event201/device/id/bustype", "0005") == 0 &&
 	    symlink("../../devices/pci0/usb1/3-1/3-1:1.0/input/input201/"
 	    "event201", "class/input/event201") == 0 &&
 	    (n = input_add(ev, sizeof(ev), 201)) > 0 &&
-	    uevent_wake_pass(r, ev, n, 0) == 0,
+	    device_uevent(r, ev, n, 0) == 0,
 	    "a Bluetooth keyboard behind it is not let in");
 	ASSERT(device_accept(r, "3-1", 0x046dc31b, rem) == 0 &&
 	    fake_auth(r, "3-1") == '0' && recs_count(dfd) == 0,
 	    "REMOVE: its authorization off, its record out of the table");
 	ASSERT((n = usb_add(ev, sizeof(ev), "3-1")) > 0 &&
-	    uevent_wake_pass(r, ev, n, 0) == 0 && fake_auth(r, "3-1") == '0',
+	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-1") == '0',
 	    "plugged again: it stays out");
 	ASSERT(device_accept(r, "3-2", 0x046dc32b, acc) == 0 &&
 	    (n = usb_add(ev, sizeof(ev), "3-3")) > 0 &&
-	    uevent_wake_pass(r, ev, n, 0) == 0 && fake_auth(r, "3-3") == '0',
+	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-3") == '0',
 	    "no serial: its record is its port's, the same ids elsewhere "
 	    "stay out");
 	ASSERT(device_accept(r, "3-4", 0x046dc34b, acc) == 0 &&
 	    (n = usb_add(ev, sizeof(ev), "3-5")) > 0 &&
-	    uevent_wake_pass(r, ev, n, 0) == 0 && fake_auth(r, "3-5") == '1',
+	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-5") == '1',
 	    "a serial: the device in another port is let in");
 	memset(&u, 0, sizeof(u));
 	(void)strlcpy(u.port, "1-1", sizeof(u.port));
@@ -3194,14 +3018,158 @@ record_cases(const char *r)
 	    device_accept(r, "3-6", 0x046dc36b, acc) ==
 	    HELPER_DEVICE_UNRECORDED && fake_auth(r, "3-6") == '1',
 	    "no table: ACCEPT lets it in for this boot only");
-	/* Their stamps dropped: device_cases counts its own. */
-	ASSERT(device_accept(r, "3-2", 0x046dc32b, rem) == 0 &&
-	    device_accept(r, "3-4", 0x046dc34b, rem) == 0 &&
-	    device_accept(r, "3-6", 0x046dc36b, rem) == 0,
-	    "the stamps dropped again");
 	monitor_keys_clear();
 	(void)close(dfd);
 	PASS("record_cases");
+}
+
+/* rel's first line under r is v. */
+static int
+fake_is(const char *r, const char *rel, const char *v)
+{
+	char	b[64];
+
+	return (fake_get(r, rel, b, sizeof(b)) == 0 && strcmp(b, v) == 0);
+}
+
+/* eventN of port's device types letters: its key bits ENTER and A. */
+static int
+fake_types(const char *r, const char *port, int ev)
+{
+	char	rel[PATH_MAX];
+
+	(void)snprintf(rel, sizeof(rel), "devices/pci0/usb1/%s/%s:1.0/input/"
+	    "input%d/event%d/device/capabilities/key", port, port, ev, ev);
+	return (fake_sys(r, rel, "0 50000000"));
+}
+
+/*
+ * The floor (device_floor_scan, then device_uevent): usbcore's default
+ * not 2, the scan says so and still lets a plain keyboard in, whole as it
+ * is; at 2, the scan holds each root hub's interfaces; in the boot's
+ * settle a hub, a keyboard and a disk are let in, each its own
+ * interfaces alone, and a network adapter held; a device on a port inside
+ * keeps its own.  A keyboard of the floor is kept; an input on no USB
+ * too, a program's not.  After the settle: the floor's keyboard plugged
+ * in again is let in, a hub too; a new keyboard or disk held while a kept
+ * keyboard is there; the floor's keyboard gone and none kept, the first
+ * that comes is let in onto the floor.  REMOVE takes a keyboard off the
+ * floor: plugged in again, with a keyboard kept, it stays out.
+ * ACCEPT lets in a device let in in part, whole; one whose interface does
+ * not take is put out again.  Every input remove passes.
+ */
+static void
+floor_cases(const char *r)
+{
+	static const char	rm9[] = "remove@/devices/x\0ACTION=remove\0"
+	    "SUBSYSTEM=input\0DEVNAME=input/event9\0";
+	char			ev[256];
+	size_t			n;
+
+	ASSERT(fake_sys(r, "module/usbcore/parameters/authorized_default",
+	    "1") == 0 && fake_sys(r,
+	    "devices/pci0/usb1/interface_authorized_default", "1") == 0 &&
+	    fake_sys(r, "bus/usb/devices/.keep", "") == 0 &&
+	    symlink("../../../devices/pci0/usb1", "bus/usb/devices/usb1") ==
+	    0, "the root hub");
+	ASSERT(fake_usb(r, "1-9", "c535", "KB0", 19, "0") == 0 &&
+	    device_floor_scan(r) == -1 &&
+	    fake_is(r, "devices/pci0/usb1/1-9/1-9:1.0/authorized", "1") &&
+	    fake_is(r, "module/usbcore/parameters/authorized_default", "1"),
+	    "usbcore's default not 2: said, a plain keyboard still let in, "
+	    "the default not written");
+	ASSERT(fake_sys(r, "module/usbcore/parameters/authorized_default",
+	    "2") == 0, "usbcore's default 2");
+	ASSERT(fake_usb(r, "1-1", "0001", NULL, 11, "0") == 0 &&
+	    fake_class(r, "1-1", 0x09) == 0 &&
+	    fake_usb(r, "1-2", "c52b", "KB1", 12, "0") == 0 &&
+	    fake_types(r, "1-2", 12) == 0 &&
+	    fake_usb(r, "1-3", "5583", "D1", 13, "0") == 0 &&
+	    fake_class(r, "1-3", 0x08) == 0 &&
+	    fake_usb(r, "1-4", "8153", "N1", 14, "0") == 0 &&
+	    fake_class(r, "1-4", 0xff) == 0 &&
+	    fake_usb(r, "1-5", "0b05", NULL, 15, "1") == 0 &&
+	    fake_class(r, "1-5", 0x0e) == 0 &&
+	    fake_sys(r, "devices/pci0/usb1/1-5/port/connect_type",
+	    "hardwired") == 0 &&
+	    fake_serio(r, "serio0", 1, 1, "AT Translated Set 2 keyboard") ==
+	    0 && fake_sys(r, "devices/virtual/input/input2/event2/name",
+	    "a program's") == 0 && symlink("../../devices/virtual/input/"
+	    "input2/event2", "class/input/event2") == 0, "the fake devices");
+	ASSERT(device_floor_scan(r) == 0 && fake_is(r,
+	    "devices/pci0/usb1/interface_authorized_default", "0"),
+	    "the scan: interfaces held at their coming");
+	ASSERT(fake_is(r, "devices/pci0/usb1/1-1/authorized", "1") &&
+	    fake_is(r, "devices/pci0/usb1/1-1/1-1:1.0/authorized", "1") &&
+	    fake_is(r, "devices/pci0/usb1/1-2/authorized", "1") &&
+	    fake_is(r, "devices/pci0/usb1/1-2/1-2:1.0/authorized", "1") &&
+	    fake_is(r, "devices/pci0/usb1/1-3/authorized", "1") &&
+	    fake_is(r, "devices/pci0/usb1/1-3/1-3:1.0/authorized", "1"),
+	    "the settle: the hub, the keyboard and the disk let in");
+	ASSERT(fake_is(r, "devices/pci0/usb1/1-4/authorized", "0") &&
+	    fake_is(r, "devices/pci0/usb1/1-4/1-4:1.0/authorized", "0"),
+	    "the settle: the network adapter held");
+	ASSERT(fake_is(r, "devices/pci0/usb1/1-5/1-5:1.0/authorized", "1"),
+	    "inside: its interfaces let in");
+	ASSERT((n = input_add(ev, sizeof(ev), 12)) > 0 &&
+	    device_uevent(r, ev, n, 0) == 1 &&
+	    (n = input_add(ev, sizeof(ev), 1)) > 0 &&
+	    device_uevent(r, ev, n, 0) == 1 &&
+	    (n = input_add(ev, sizeof(ev), 2)) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    (n = input_add(ev, sizeof(ev), 14)) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0,
+	    "kept: the floor's keyboard, i8042; not a program's, not one held");
+	ASSERT(device_uevent(r, rm9, sizeof(rm9), 0) == 1,
+	    "every input remove passes");
+	ASSERT(fake_sys(r, "devices/pci0/usb1/1-2/authorized", "0") == 0 &&
+	    fake_sys(r, "devices/pci0/usb1/1-2/1-2:1.0/authorized", "0") ==
+	    0 && (n = usb_add(ev, sizeof(ev), "1-2")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_is(r, "devices/pci0/usb1/1-2/1-2:1.0/authorized", "1"),
+	    "after: the floor's keyboard plugged in again is let in");
+	ASSERT(fake_usb(r, "1-6", "c534", "KB2", 16, "0") == 0 &&
+	    (n = usb_add(ev, sizeof(ev), "1-6")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_is(r, "devices/pci0/usb1/1-6/authorized", "0") &&
+	    fake_usb(r, "1-7", "5584", "D2", 17, "0") == 0 &&
+	    fake_class(r, "1-7", 0x08) == 0 &&
+	    (n = usb_add(ev, sizeof(ev), "1-7")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_is(r, "devices/pci0/usb1/1-7/authorized", "0"),
+	    "after, a keyboard kept: a new keyboard and a new disk held");
+	ASSERT(fake_usb(r, "1-8", "0002", NULL, 18, "0") == 0 &&
+	    fake_class(r, "1-8", 0x09) == 0 &&
+	    (n = usb_add(ev, sizeof(ev), "1-8")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_is(r, "devices/pci0/usb1/1-8/1-8:1.0/authorized", "1"),
+	    "after: a hub let in");
+	ASSERT(unlink("class/input/event12") == 0 &&
+	    (n = usb_add(ev, sizeof(ev), "1-6")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_is(r, "devices/pci0/usb1/1-6/1-6:1.0/authorized", "1") &&
+	    (n = input_add(ev, sizeof(ev), 16)) > 0 &&
+	    device_uevent(r, ev, n, 0) == 1 && fake_types(r, "1-6", 16) == 0,
+	    "the floor's keyboard gone, none kept: the first that comes let "
+	    "in, onto the floor");
+	ASSERT(device_accept(r, "1-2", 0x046dc52b, HELPER_DEVICE_REMOVE) ==
+	    0 && fake_is(r, "devices/pci0/usb1/1-2/authorized", "0") &&
+	    (n = usb_add(ev, sizeof(ev), "1-2")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_is(r, "devices/pci0/usb1/1-2/authorized", "0"),
+	    "REMOVE: off the floor, plugged in again it stays out");
+	ASSERT(fake_usb(r, "1-10", "c536", "KB3", 20, "1") == 0 &&
+	    device_accept(r, "1-10", 0x046dc536, HELPER_DEVICE_ACCEPT) ==
+	    HELPER_DEVICE_UNRECORDED &&
+	    fake_is(r, "devices/pci0/usb1/1-10/1-10:1.0/authorized", "1"),
+	    "ACCEPT: one let in in part let in whole, for this boot");
+	ASSERT(fake_usb(r, "1-11", "c537", "KB4", 21, "0") == 0 &&
+	    unlink("devices/pci0/usb1/1-11/1-11:1.0/authorized") == 0 &&
+	    mkdir("devices/pci0/usb1/1-11/1-11:1.0/authorized", 0755) == 0 &&
+	    device_accept(r, "1-11", 0x046dc537, HELPER_DEVICE_ACCEPT) == 1 &&
+	    fake_is(r, "devices/pci0/usb1/1-11/authorized", "0"),
+	    "ACCEPT: an interface that does not take puts it out again");
+	PASS("floor_cases");
 }
 
 /* device_pass's check: "right" is the password; throttle_on says WAIT. */
@@ -3287,16 +3255,17 @@ test_device(void)
 	if (mkdtemp(root) == NULL || chdir(root) != 0)
 		tally_fail("test_device: a temp dir");
 	else
-		device_cases(root);
+		floor_cases(root);
 	(void)chdir(cwd);
 	(void)nftw(recs, fake_sys_rm, 16, FTW_DEPTH | FTW_PHYS);
 	(void)nftw(root, fake_sys_rm, 16, FTW_DEPTH | FTW_PHYS);
 }
 
 /*
- * dev.vm's devices' stamps (device_vm_keep): of the record the compositor
- * holds, the same table as the dom0's, each field its own; a record not
- * valid, a root hub, another mode refused.
+ * dev.vm's devices' ACCEPT and REMOVE (device_vm_accept): another id or
+ * none refused, an accept of one authorized and a remove of one not
+ * refused, a record not valid refused; with no table, an accept is for
+ * this boot and a remove of none recorded done.
  */
 static void
 test_device_vm(void)
@@ -3312,33 +3281,6 @@ test_device_vm(void)
 		(void)strlcpy(u.attr[i], at[i], sizeof(u.attr[i]));
 	(void)strlcpy(u.str[BUS_DEV_NAME], "QEMU USB Keyboard",
 	    sizeof(u.str[BUS_DEV_NAME]));
-	ASSERT(device_vm_keep(&u, HELPER_DEVICE_CHECK) == 1,
-	    "dev.vm: nothing kept: no");
-	ASSERT(device_vm_keep(&u, HELPER_DEVICE_TAKE) == 0 &&
-	    device_vm_keep(&u, HELPER_DEVICE_CHECK) == 0,
-	    "dev.vm: a keyboard taken, and kept");
-	w = u;
-	w.authorized = 1;
-	ASSERT(device_vm_keep(&w, HELPER_DEVICE_CHECK) == 0,
-	    "dev.vm: authorized or not, its stamp is the same");
-	w = u;
-	(void)strlcpy(w.str[0], "S1", sizeof(w.str[0]));
-	ASSERT(device_vm_keep(&w, HELPER_DEVICE_CHECK) == 1,
-	    "dev.vm: another serial: no");
-	w = u;
-	(void)strlcpy(w.port, "1-2", sizeof(w.port));
-	ASSERT(device_vm_keep(&w, HELPER_DEVICE_CHECK) == 1,
-	    "dev.vm: on another port: no");
-	w = u;
-	(void)strlcpy(w.port, "usb1", sizeof(w.port));
-	ASSERT(device_vm_keep(&w, HELPER_DEVICE_TAKE) == 1,
-	    "dev.vm: a root hub refused");
-	w = u;
-	w.attr[0][0] = 'X';
-	ASSERT(device_vm_keep(&w, HELPER_DEVICE_TAKE) == 1,
-	    "dev.vm: a record not valid refused");
-	ASSERT(device_vm_keep(&u, HELPER_DEVICE_SCAN) == 1,
-	    "dev.vm: no mode but take, check and remove");
 	ASSERT(device_vm_accept(&u, 0x06270002, HELPER_DEVICE_ACCEPT) == 1 &&
 	    device_vm_accept(&u, 0, HELPER_DEVICE_ACCEPT) == 1,
 	    "dev.vm: an accept of another id, or of none, refused");
@@ -3347,17 +3289,15 @@ test_device_vm(void)
 	ASSERT(device_vm_accept(&w, 0x06270001, HELPER_DEVICE_ACCEPT) == 1 &&
 	    device_vm_accept(&u, 0x06270001, HELPER_DEVICE_REMOVE) == 1,
 	    "dev.vm: an accept of one authorized, a remove of one not, refused");
-	ASSERT(device_vm_accept(&w, 0x06270001, HELPER_DEVICE_REMOVE) == 0 &&
-	    device_vm_keep(&u, HELPER_DEVICE_CHECK) == 1 &&
-	    device_vm_accept(&u, 0x06270001, HELPER_DEVICE_ACCEPT) ==
-	    HELPER_DEVICE_UNRECORDED &&
-	    device_vm_keep(&u, HELPER_DEVICE_CHECK) == 0,
-	    "dev.vm: a remove drops its stamp, an accept takes it again");
-	ASSERT(device_vm_keep(&u, HELPER_DEVICE_REMOVE) == 0 &&
-	    device_vm_keep(&u, HELPER_DEVICE_CHECK) == 1,
-	    "dev.vm: removed, no longer kept");
-	ASSERT(device_vm_keep(&u, HELPER_DEVICE_REMOVE) == 0,
-	    "dev.vm: a remove of none kept: done");
+	w = u;
+	w.attr[0][0] = 'X';
+	ASSERT(device_vm_accept(&w, 0x06270001, HELPER_DEVICE_ACCEPT) == 1,
+	    "dev.vm: a record not valid refused");
+	ASSERT(device_vm_accept(&u, 0x06270001, HELPER_DEVICE_ACCEPT) ==
+	    HELPER_DEVICE_UNRECORDED, "dev.vm: no table: for this boot");
+	u.authorized = 1;
+	ASSERT(device_vm_accept(&u, 0x06270001, HELPER_DEVICE_REMOVE) == 0,
+	    "dev.vm: a remove of none recorded: done");
 	PASS("test_device_vm");
 }
 

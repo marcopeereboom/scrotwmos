@@ -27,6 +27,7 @@
 
 #include <limits.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /*
  * A sysfs file's first line under dir, its newline cut, into buf (empty
@@ -154,6 +155,56 @@ int	sys_usb_port_ok(const char *s);
  */
 int	sys_usb_under(const char *sysroot, const char *addr,
 	    char port[][SYS_USB_PORT], size_t max, size_t *n);
+
+/*
+ * The USB device at port under sysroot as a record: its port, its
+ * attributes (idVendor, idProduct, bcdDevice, the class triple), its
+ * strings (serial, manufacturer, product; "" each one absent) and
+ * whether it is authorized.  0, or -1 (a bad port, an attribute that
+ * does not read); the caller judges what it says.
+ */
+struct bus_dev_usb;
+int	sys_usb_dev(const char *sysroot, const char *port,
+	    struct bus_dev_usb *u);
+
+/*
+ * A USB device's classes, a bit a class: its own (none for 00 and ef,
+ * which say "see each interface") and each interface's,
+ * of every configuration, from the descriptors the kernel read at its
+ * coming, so a device not authorized has them too.  0, or -1.
+ */
+#define SYS_USB_HID		0x03
+#define SYS_USB_DISK		0x08
+#define SYS_USB_HUB		0x09
+#define SYS_USB_SET		32
+#define SYS_USB_HAS(s, c)	(((s)[(c) >> 3] >> ((c) & 7)) & 1)
+#define SYS_USB_ADD(s, c)	((s)[(c) >> 3] |= (uint8_t)(1U << ((c) & 7)))
+int	sys_usb_classes(const char *sysroot, const char *port,
+	    uint8_t set[SYS_USB_SET]);
+
+/* The interfaces of the USB device at port that are held: n, or -1. */
+int	sys_usb_ifaces_held(const char *sysroot, const char *port);
+
+/*
+ * Each root hub's interfaces held at their coming
+ * (interface_authorized_default 0), so a device authorized binds no
+ * driver until sys_usb_ifaces_let lets its interfaces in: 0, or -1 when
+ * a write failed.
+ */
+int	sys_usb_hold(const char *sysroot);
+
+/*
+ * The interfaces of the authorized USB device at port whose class want
+ * holds, let in: those of any class but HID's first, each authorized,
+ * then each probed (a CDC driver claims the data interface beside its
+ * own, so none is probed before all are authorized), then each looked at
+ * for a network link.  A network adapter (*net 1) keeps its HID
+ * interfaces out: one that also types.  Any other device has its HID
+ * interfaces let in the same way.  One whose class does not read stays
+ * out.  0, or -1 when a write failed.
+ */
+int	sys_usb_ifaces_let(const char *sysroot, const char *port,
+	    const uint8_t want[SYS_USB_SET], int *net);
 
 /*
  * Into the directory dir, the part of sysroot that libdrm's device scan

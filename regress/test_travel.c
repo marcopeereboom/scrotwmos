@@ -80,6 +80,10 @@
  *   quiesce   boot 27 a minute before its hour, the place out: the hour
  *             passes with vm1's guest up, and vm1's point of it is taken
  *             with the guest's root frozen ("clean: the guest quiesced")
+ *   floor     boot 27, allow_hotplug off, a USB keyboard behind a hub at
+ *             its start: pulled after the boot's settle and plugged in
+ *             again, the floor lets it in again, and the screen locked
+ *             and unlocked with the password typed on it
  *   root      boot 28, the place plugged past the boot's window: its
  *             record (f7's) lets it in, no F7; ab's root copied after its
  *             home and the share's, beside ab's in its directory root,
@@ -232,7 +236,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#define PLAN		28
+#define PLAN		29
 #define NFS_PLAN	6		/* TRAVEL_ONLY=nfs: its checks */
 #define HOT_PLAN	4		/* TRAVEL_ONLY=hotdisk: its checks */
 #define DEVVM_PLAN	2		/* TRAVEL_ONLY=devvm: its checks */
@@ -1713,6 +1717,33 @@ out:
 		detach(loop);
 	explicit_bzero(penv, sizeof(penv));
 	return (rc);
+}
+
+/*
+ * floor's order: after the keyboard came back (--kbd-in), the floor let
+ * it in again, and the screen unlocked with the password typed on it.
+ * Why not, or "".
+ */
+static void
+kbd_why(char *why, size_t len, int k)
+{
+	char	*t, *p;
+
+	why[0] = '\0';
+	if ((t = slurp(boots[k].log)) == NULL) {
+		(void)snprintf(why, len, "no log of boot %d", k);
+		return;
+	}
+	if ((p = strstr(t, "qemu_console: the keyboard plugged in again")) ==
+	    NULL)
+		(void)snprintf(why, len, "the keyboard not plugged in again");
+	else if (strstr(p, ": the floor: let in") == NULL)
+		(void)snprintf(why, len, "the floor's keyboard plugged in "
+		    "again not let in");
+	else if (strstr(p, "lock: the screen is unlocked") == NULL)
+		(void)snprintf(why, len, "the keyboard plugged in again did "
+		    "not unlock the screen");
+	free(t);
 }
 
 /*
@@ -3722,9 +3753,13 @@ main(int argc, char *argv[])
 	 * thawing it after.
 	 */
 	boot(QZ_BOOT, WORLD, pass1, "session ab: launched", 1,
-	    (const char *[]){ "--until", "session vm3: launched", "--until",
-	    "a point taken (vm1), clean: the guest quiesced", "--powerdown",
-	    NULL }, (const char *[]){
+	    (const char *[]){ "--usb-kbd", "--until", "session vm3: launched",
+	    "--wait", "15", "--kbd-out", "--wait", "3", "--kbd-in",
+	    "--until-next", ": the floor: let in", "--wait", "3", "--key",
+	    "meta_l shift delete", "--wait", "2", "--type-env",
+	    "SWM_TEST_PASS", "--until", "lock: the screen is unlocked",
+	    "--until", "a point taken (vm1), clean: the guest quiesced",
+	    "--powerdown", NULL }, (const char *[]){
 	    "monitor: points: vm1: its guest quiesces before each point",
 	    "monitor: points: a point taken (vm1), clean: the guest quiesced",
 	    NULL }, (const char *[]){ "(vm1), crash-consistent",
@@ -3733,6 +3768,10 @@ main(int argc, char *argv[])
 	tally_check(why[0] == '\0', "quiesce: an hour passed with vm1's guest "
 	    "up: its point taken frozen, clean, the guest thawed after%s%s",
 	    why[0] != '\0' ? ": " : "", why);
+	kbd_why(why, sizeof(why), QZ_BOOT);
+	tally_check(why[0] == '\0', "floor: the boot's USB keyboard pulled "
+	    "and plugged in again past the settle, let in again, and the "
+	    "screen unlocked with it%s%s", why[0] != '\0' ? ": " : "", why);
 	/*
 	 * root: a boot with the place plugged past the boot's window, let
 	 * in by its record, f7's, with no F7; the copies of ab's home and
@@ -3751,7 +3790,7 @@ main(int argc, char *argv[])
 	    "600", "--until", "monitor: place (ab, root): copied",
 	    "--powerdown", NULL },
 	    (const char *[]){ "qemu_console: the place plugged",
-	    ": recorded: authorized", "monitor: place (ab, root): copied",
+	    ": recorded: let in", "monitor: place (ab, root): copied",
 	    NULL },
 	    (const char *[]){ "launch failed", "panel 7: scanning", NULL });
 	(void)snprintf(why, sizeof(why), "%s", boot_why(ROOT_BOOT));

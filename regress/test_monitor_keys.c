@@ -835,7 +835,7 @@ static void
 test_uplink(const uint8_t blob[KEYS_HANDOFF_LEN],
     const uint8_t master[KEYS_MASTER_LEN])
 {
-	struct monitor_usb_rec	r, back;
+	struct usb_ident	r, back;
 	char			dir[] = "/tmp/tmk.uplink.XXXXXX";
 	char			name[KEYS_BLOB_NAME_LEN + 1];
 	char			path[PATH_MAX];
@@ -885,8 +885,8 @@ static void
 test_usb_recs(const uint8_t blob[KEYS_HANDOFF_LEN],
     const uint8_t master[KEYS_MASTER_LEN])
 {
-	struct monitor_usb_rec	 r[MONITOR_USB_RECS + 1];
-	struct monitor_usb_rec	 back[MONITOR_USB_RECS];
+	struct usb_ident	 r[MONITOR_USB_RECS + 1];
+	struct usb_ident	 back[MONITOR_USB_RECS];
 	struct stat		 st0, st2;
 	char			 dir[] = "/tmp/tmk.usb.XXXXXX";
 	char			 name[KEYS_BLOB_NAME_LEN + 1];

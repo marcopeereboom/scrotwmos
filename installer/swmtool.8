@@ -1692,6 +1692,16 @@ The install stick runs it at its first question, with
 .Fl p
 for a plan on the stick: every later answer, a password too, is typed in
 it.
+.It Cm floor Ar file
+Let in the USB devices the install stick may use, as the installed box
+does: at its start, the keyboards, the pointers, the disks and the hubs
+there; after, a hub, a keyboard of the start plugged in again, and the
+first keyboard of a box with none.
+Any other device is held.
+When the devices of the start are in, make
+.Ar file :
+the stick looks for its own disk until then.
+The install stick runs it at its start; it does not return.
 .It Cm survey Oo Fl \-json | \-nic Ar address | \-iommu Oc
 Print what the machine offers the appliance: the IOMMU, the TPM, the
 security tokens, and the PCI devices with their IOMMU groups.
