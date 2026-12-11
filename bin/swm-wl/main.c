@@ -7257,8 +7257,8 @@ new_input_handler(struct wl_listener *listener, void *data)
 	 * recorded by an F7 accept, or a keyboard the boot's settle let in --
 	 * at any time, a wake's or a VT's return's too.  Refused, it is not
 	 * wired to the seat or cursor, so its events reach nothing -- unless
-	 * the operator opted back in with allow_hotplug, which lets it in but
-	 * does not keep it: a keyboard not kept cannot do F11's acts that
+	 * the operator opted in with allow_hotplug, which lets a late
+	 * keyboard in but does not keep it: a keyboard not kept cannot do F11's acts that
 	 * lose history or write a disk (wl_gate.h).  Only the PID-1
 	 * appliance; a normal session is unaffected, and keeps no keyboard.
 	 */

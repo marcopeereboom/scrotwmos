@@ -57,11 +57,12 @@ bool		disable_padding = false;
 bool		disable_padding_always = false;
 
 /*
- * Accept input devices that appear after the boot coldplug window.  Default
- * OFF (fail closed): on the appliance a USB device inserted while running is
- * the BadUSB vector, so only devices present at power-on are honored.  An
- * operator can set allow_hotplug = 1 in dom0.conf to opt back in.  Enforced
- * only when swm-wl is PID 1 (the appliance); a normal session ignores it.
+ * Take a keyboard or a pointer plugged in after the boot's settle, its HID
+ * interfaces alone, as a device's, not a kept one's.  Default OFF (fail
+ * closed): on the appliance a USB device inserted while running is the
+ * BadUSB vector.  An operator can set allow_hotplug = 1 in dom0.conf.
+ * Enforced only when swm-wl is PID 1 (the appliance); a normal session
+ * ignores it.
  */
 bool		allow_hotplug = false;
 /* Either band grabs the seat so a person must Esc past it; 0 for a

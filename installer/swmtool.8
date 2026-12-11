@@ -1406,10 +1406,9 @@ the place is that session's, in its own directory beneath
 A VM session's copies are of its disk, under the disk's own key.
 .Pp
 The booted world copies each new point to the place while it can reach
-it: a USB disk while it is plugged in and admitted, at boot or in F7's
-scan window (or always, with
-.Li allow_hotplug = 1
-in dom0.conf); a network place while the world's network reaches it.
+it: a USB disk while it is plugged in and let in, at boot or by F7's
+accept, which is remembered; a network place while the world's network
+reaches it.
 Copies are thinned as points are: every copy of the last 24 hours, the
 newest of each of the last 7 days, and the newest of each week before.
 No copy is made that would leave less free than the smaller of 5% of

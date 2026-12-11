@@ -1734,8 +1734,8 @@ ask_advanced(FILE *f, int dom0, const char *fetch, int *advp)
 		}
 		/* A dom0's policy; byol's is its own OS's. */
 		if (dom0)
-			fprintf(f, "allow_hotplug  = %s\n", wizard_yes("Allow "
-			    "devices plugged in after boot?", 0) ? "yes" :
+			fprintf(f, "allow_hotplug  = %s\n", wizard_yes("Take a "
+			    "keyboard plugged in after boot?", 0) ? "yes" :
 			    "no");
 		/*
 		 * The swap, a dom0's or a byol's, auto by default (the RAM

@@ -59,9 +59,9 @@ usb_ident(const struct bus_dev_usb *u, const char *tag, const char *where,
 const char *
 usb_why_words(enum usb_why w)
 {
-	static const char *const	words[] = { "held", "allow_hotplug",
-		"inside", "recorded", "a hub", "the floor", "the boot's settle",
-		"the first keyboard" };
+	static const char *const	words[] = { "held", "inside",
+		"recorded", "a hub", "the floor", "the boot's settle",
+		"the first keyboard", "a keyboard after boot" };
 
 	return ((size_t)w < sizeof(words) / sizeof(words[0]) ? words[w] :
 	    "held");
@@ -197,11 +197,10 @@ usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 	    have) != 0)
 		return (USB_HELD);
 	memset(want, 0, sizeof(want));
-	if (f->allow_all || usb_inside(sysroot, port) ||
-	    (f->recorded != NULL && f->recorded(sysroot, port) == 0)) {
+	if (usb_inside(sysroot, port) || (f->recorded != NULL &&
+	    f->recorded(sysroot, port) == 0)) {
 		memset(want, 0xff, sizeof(want));
-		why = f->allow_all ? USB_ALLOW_ALL : usb_inside(sysroot,
-		    port) ? USB_INSIDE : USB_RECORDED;
+		why = usb_inside(sysroot, port) ? USB_INSIDE : USB_RECORDED;
 	} else if (SYS_USB_HAS(have, SYS_USB_HUB)) {
 		SYS_USB_ADD(want, SYS_USB_HUB);
 		why = USB_HUB;
@@ -219,6 +218,9 @@ usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 	    !usb_floor_keyboard(f, sysroot)) {
 		SYS_USB_ADD(want, SYS_USB_HID);
 		why = USB_FIRST;
+	} else if (SYS_USB_HAS(have, SYS_USB_HID) && f->late) {
+		SYS_USB_ADD(want, SYS_USB_HID);
+		why = USB_LATE;
 	} else
 		return (USB_HELD);
 	/* Held or not, before it is let in; not held, it binds whole. */

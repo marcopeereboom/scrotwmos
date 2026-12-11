@@ -1775,7 +1775,7 @@ f7_stat(char *raw, size_t len, int k)
 		    "none");
 	} else if (k == 1)
 		(void)panel_status(raw, len, "new devices", allow_hotplug ?
-		    "let in at once" : "wait for approval");
+		    "keyboards let in, others wait" : "wait for approval");
 	else if (k == 2 && f7_err[0] != '\0')
 		(void)panel_status(raw, len, "error", f7_err);
 }

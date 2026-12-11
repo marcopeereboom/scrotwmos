@@ -3055,6 +3055,7 @@ fake_types(const char *r, const char *port, int ev)
  * keyboard is there; the floor's keyboard gone and none kept, the first
  * that comes is let in onto the floor.  REMOVE takes a keyboard off the
  * floor: plugged in again, with a keyboard kept, it stays out.
+ * allow_hotplug: a late keyboard let in, not kept, a late disk held.
  * ACCEPT lets in a device let in in part, whole; one whose interface does
  * not take is put out again.  Every input remove passes.
  */
@@ -3158,6 +3159,21 @@ floor_cases(const char *r)
 	    device_uevent(r, ev, n, 0) == 0 &&
 	    fake_is(r, "devices/pci0/usb1/1-2/authorized", "0"),
 	    "REMOVE: off the floor, plugged in again it stays out");
+	privsep_allow_hotplug = 1;
+	ASSERT(fake_usb(r, "1-12", "c538", "KB5", 22, "0") == 0 &&
+	    (n = usb_add(ev, sizeof(ev), "1-12")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_is(r, "devices/pci0/usb1/1-12/1-12:1.0/authorized", "1") &&
+	    (n = input_add(ev, sizeof(ev), 22)) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_usb(r, "1-13", "5585", "D3", 23, "0") == 0 &&
+	    fake_class(r, "1-13", 0x08) == 0 &&
+	    (n = usb_add(ev, sizeof(ev), "1-13")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_is(r, "devices/pci0/usb1/1-13/authorized", "0"),
+	    "allow_hotplug: a late keyboard let in, not kept; a late disk "
+	    "held");
+	privsep_allow_hotplug = 0;
 	ASSERT(fake_usb(r, "1-10", "c536", "KB3", 20, "1") == 0 &&
 	    device_accept(r, "1-10", 0x046dc536, HELPER_DEVICE_ACCEPT) ==
 	    HELPER_DEVICE_UNRECORDED &&

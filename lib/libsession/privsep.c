@@ -2587,7 +2587,7 @@ device_rec_has(const char *sysroot, const char *port)
 
 /*
  * The dom0's floor (usb_floor.h): its settle the boot's, its records
- * the world's, allow_hotplug's every device.
+ * the world's, allow_hotplug's late keyboards.
  */
 static struct usb_floor	monitor_floor = { .settle = 1,
 				    .recorded = device_rec_has };
@@ -2602,7 +2602,7 @@ device_floor_step(void)
 int
 device_floor_scan(const char *sysroot)
 {
-	monitor_floor.allow_all = privsep_allow_hotplug;
+	monitor_floor.late = privsep_allow_hotplug;
 	monitor_floor.settle = monitor_boot_until != 0;
 	return (usb_floor_scan(&monitor_floor, sysroot, "monitor") < 0 ? -1 :
 	    0);
@@ -2728,7 +2728,7 @@ device_uevent(const char *sysroot, const char *buf, size_t len, int boot)
 			return (0);
 		if (strncmp(p + 1, "usb", 3) == 0 && sys_usb_hold(sysroot) != 0)
 			warnx("monitor: %s: its devices not held", p + 1);
-		monitor_floor.allow_all = privsep_allow_hotplug;
+		monitor_floor.late = privsep_allow_hotplug;
 		monitor_floor.settle = boot;
 		if ((why = usb_floor_admit(&monitor_floor, sysroot,
 		    p + 1)) != USB_HELD)

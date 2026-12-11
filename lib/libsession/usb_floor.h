@@ -55,14 +55,15 @@ void	usb_ident(const struct bus_dev_usb *u, const char *tag,
  * power, a VT's return.  RAM alone: each boot's floor is its own.
  * settle: the boot's settle is on.  recorded: whether the device at port
  * has an owner's record (the monitor's, 0 for yes), or NULL for none (the
- * stick).  allow_all: every device let in whole (allow_hotplug).  held:
+ * stick).  late: a keyboard plugged in after the settle is let in, its
+ * HID interfaces, not onto the floor (allow_hotplug).  held:
  * each root hub holds its devices' interfaces at their coming, as the
  * last scan found it.
  */
 #define USB_FLOOR_MAX	64
 struct usb_floor {
 	int			 settle;
-	int			 allow_all;
+	int			 late;
 	int			 held;
 	int			(*recorded)(const char *, const char *);
 	size_t			 n;
@@ -75,20 +76,19 @@ struct usb_floor {
  */
 enum usb_why {
 	USB_HELD,
-	USB_ALLOW_ALL,		/* allow_hotplug: whole */
 	USB_INSIDE,		/* on a port inside the machine: whole */
 	USB_RECORDED,		/* the owner's record: whole */
 	USB_HUB,		/* its hub interfaces, at any time */
 	USB_FLOOR,		/* the floor's keyboard come again: HID */
 	USB_SETTLE,		/* in the boot's settle: HID and disk */
-	USB_FIRST		/* no keyboard kept: HID, the first one */
+	USB_FIRST,		/* no keyboard kept: HID, the first one */
+	USB_LATE		/* allow_hotplug: HID, a late keyboard */
 };
 const char	*usb_why_words(enum usb_why);
 
 /*
  * The USB device at port judged and let in or held, interface by
  * interface:
- *   allow_all            whole
  *   on a port inside     whole
  *   recorded             whole
  *   a hub                its hub interfaces, at any time
@@ -96,9 +96,10 @@ const char	*usb_why_words(enum usb_why);
  *   in the settle        its HID and disk interfaces, onto the floor
  *   no keyboard kept     its HID interfaces, onto the floor: the first
  *                        keyboard that comes to a box with none
+ *   late                 its HID interfaces, not onto the floor
  *   any other            held, unauthorized, for an approval
- * A HID device the settle let in, or the first, goes onto the floor (an
- * allow_all one in the settle too).  When the hold fails, a
+ * A HID device the settle let in, or the first, goes onto the floor.
+ * When the hold fails, a
  * device is let in only if every class it has is one it may have.
  * Before a device is let in, each root hub is held.  Why it was let in,
  * or USB_HELD.

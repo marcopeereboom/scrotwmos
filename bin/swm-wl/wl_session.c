@@ -3291,7 +3291,7 @@ devvm_set(const struct bus_dev_usb *u, int on)
 }
 
 /*
- * While devices wait (allow_hotplug=0), the monitor asked of each that
+ * While devices wait, the monitor asked of each that
  * came, once and one at a time, whether it is kept (DEVICE CHECK): a yes,
  * while it is still that device, its AUTH on.  The monitor says yes for
  * one with a record (an F7 accept's) at any time, for one stamped only
@@ -3306,8 +3306,7 @@ devvm_check(void)
 {
 	size_t	i;
 
-	if (devvm.fd == -1 || allow_hotplug ||
-	    privsep_async_pending(devvm_check_done))
+	if (devvm.fd == -1 || privsep_async_pending(devvm_check_done))
 		return;
 	for (i = 0; i < devvm.usbs.n; i++)
 		if (!devvm.usbs.asked[i] && !devvm.usbs.d[i].authorized) {
@@ -3590,9 +3589,8 @@ devvm_link_tell(void)
 /*
  * One message from dev.vm: its HELLO_ACK first, at BUS_MINOR_DEV or
  * more, then its devices' (devvm_take).  Anything else ends its bus.
- * With allow_hotplug=1 a device that comes is let in, as the dom0's
- * are: granted at its arrival (devvm_set); with 0 the monitor asked if
- * it is kept (devvm_check).  What changed is said,
+ * A device that comes: the monitor asked if it is recorded
+ * (devvm_check); else it waits for F7.  What changed is said,
  * DEVVM_SAID lines a bus: a dev.vm that churns does not fill the log.
  */
 static int
@@ -3615,8 +3613,8 @@ devvm_msg(void *arg, struct bus_msg *msg)
 		return (0);
 	}
 	/*
-	 * Its input only while a device of it is authorized, one F7 or a
-	 * kept stamp let in (or allow_hotplug=1): with none, it has no
+	 * Its input only while a device of it is authorized, one F7 or its
+	 * record let in: with none, it has no
 	 * input device the dom0 let bind, whatever it says.  Never while
 	 * its one device is the uplink's adapter (devvm_mute).
 	 */
@@ -3647,9 +3645,6 @@ devvm_msg(void *arg, struct bus_msg *msg)
 			warnx("dev.vm: %d lines of its devices said; no "
 			    "more", DEVVM_SAID);
 	}
-	if (rv == 2 && allow_hotplug && !msg->u.dev_usb.authorized &&
-	    devvm_set(&msg->u.dev_usb, 1) != 0)
-		return (-1);
 	if (rv == 2)
 		devvm_check();
 	if (rv > 0)

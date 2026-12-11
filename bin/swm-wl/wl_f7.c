@@ -678,7 +678,7 @@ static const struct panel_key	f7_list_key[] = {
 
 static const char *const	f7_list_note[] = {
 	"approve: plugged in, no driver until accepted",
-	"hotplug on: new devices let in at once",
+	"hotplug on: a new keyboard or pointer is let in, untrusted",
 };
 
 /* The list's states: its rows, the row selected; the detail its own. */

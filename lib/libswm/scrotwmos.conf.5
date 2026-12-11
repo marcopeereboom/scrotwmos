@@ -1805,9 +1805,13 @@ or the file named with
 .Fl f .
 .Bl -tag -width 2m
 .It Ic allow_hotplug
-Set to 1 to take input devices plugged in after boot.
-The default is 0: the compositor takes the devices there at boot and refuses
-the rest, which the usb tab can let in by hand, with the world's password.
+Set to 1 to take a keyboard or a pointer plugged in after boot, its
+keys and motion alone.
+The default is 0: the compositor takes the keyboards and pointers there at
+boot and refuses the rest, which the usb tab can let in by hand, with the
+world's password.
+Any other device plugged in after boot, a disk or a network adapter,
+waits for the usb tab either way.
 A device let in by hand is recorded in swmdata: it is let in again each
 time it comes, after a reboot or an update too, until the usb tab removes it.
 A keyboard taken this way, not there at boot nor let in by hand, cannot
