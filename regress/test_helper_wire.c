@@ -3480,7 +3480,7 @@ test_device_vm(void)
 int
 main(void)
 {
-	tally_plan(102);
+	tally_plan(103);
 	printf("=== helper_wire round-trip tests ===\n");
 
 	test_bus_mode_minimal();
@@ -6591,6 +6591,92 @@ box_cases(void)
 	ASSERT(ok == 3, "e1, fixed: onboard; removable: Thunderbolt, deferred");
 	dev_box_free(&b);
 	PASS("gpu: onboard by topology, external by removable");
+
+	/*
+	 * Arrival (dev_box_arrive): an eGPU come under a Thunderbolt root
+	 * port after boot is a new unit, its bridge found, the display kept
+	 * at its index; again, nothing new; pulled, gone; back, here again,
+	 * no second unit.  Check 6 passes it named on its hotplug path, and
+	 * refuses it not named.  Pulled, no VM is given it; another card at
+	 * its address is read as that card; one pulled while a VM has it
+	 * stays gone, made new once the VM ends; the display is never
+	 * made again.
+	 */
+	{
+		uint32_t	made;
+		char		gone[2][PATH_MAX];
+
+		ASSERT(gpu_root(r, io, sizeof(r)) == 0 &&
+		    fake_topo(r, "pci0000:00/0000:00:02.0", "0x030000",
+		    "0x8086", "0x9a49", "1", -1, "i915") == 0 &&
+		    fake_topo(r, "pci0000:00/0000:00:07.0", "0x060400",
+		    "0x8086", "0x7ec4", "", -1, "pcieport") == 0,
+		    "a display and a Thunderbolt root port");
+		ASSERT(dev_box_read(r, NULL, &b) == 0 && b.ng == 1,
+		    "its box read: the display alone");
+		ASSERT(fake_topo(r, "pci0000:00/0000:00:07.0/0000:20:00.0",
+		    "0x030000", "0x10de", "0x2d04", "0", 26, "") == 0 &&
+		    fake_topo(r, "pci0000:00/0000:00:07.0/0000:20:00.1",
+		    "0x040300", "0x10de", "0x22eb", "", 26, "") == 0,
+		    "an eGPU come");
+		ASSERT(dev_box_arrive(r, &b, &made) == 1 && made == 1U << 1 &&
+		    b.ng == 2 && strcmp(b.fn[b.g[0].fi].addr,
+		    "0000:00:02.0") == 0 && strcmp(b.fn[b.g[1].fi].addr,
+		    "0000:20:00.0") == 0 && b.fn[b.g[1].fi].parent >= 0 &&
+		    strcmp(b.fn[b.fn[b.g[1].fi].parent].addr,
+		    "0000:00:07.0") == 0 && b.g[1].first == GPU_GATE_NOT_RUN,
+		    "arrival: a unit, its bridge found, the display kept");
+		ASSERT(dev_box_arrive(r, &b, &made) == 0, "again: none new");
+		ASSERT(dev_box_gone(&b, "0000:20:00.0") == 1 && b.g[1].gone &&
+		    dev_box_gone(&b, "0000:99:00.0") == -1, "pulled: gone");
+		ASSERT(dev_box_arrive(r, &b, &made) == 1 && made == 1U << 1 &&
+		    !b.g[1].gone && b.ng == 2, "back: here, no second unit");
+		b.g[1].named = 1;
+		b.g[1].facts.cfg = GPU_CFG_HOTPLUG | GPU_CFG_TBT;
+		gpu_gate(r, &b, 1, GPU_EXPECT_STUB);
+		ASSERT((b.g[1].fails & (1U << GPU_GATE_FIXED)) == 0,
+		    "named, its hotplug path: check 6 passes");
+		b.g[1].named = 0;
+		gpu_gate(r, &b, 1, GPU_EXPECT_STUB);
+		ASSERT((b.g[1].fails & (1U << GPU_GATE_FIXED)) != 0,
+		    "not named: check 6 refuses");
+		b.g[1].named = 1;
+		b.g[1].facts.cfg |= GPU_CFG_BAD;
+		gpu_gate(r, &b, 1, GPU_EXPECT_STUB);
+		ASSERT((b.g[1].fails & (1U << GPU_GATE_FIXED)) != 0,
+		    "named, a bridge not read: check 6 refuses");
+		/* Another card at its address: read as new, not as the old. */
+		ASSERT(dev_box_gone(&b, "0000:20:00.0") == 1 &&
+		    dev_box_gone(&b, "0000:20:00.1") == -1 &&
+		    !dev_box_usable(&b, 1), "pulled: no VM is given it");
+		/* The pull takes its nodes from sysfs. */
+		(void)snprintf(gone[0], sizeof(gone[0]),
+		    "%s/bus/pci/devices/0000:20:00.0", r);
+		(void)snprintf(gone[1], sizeof(gone[1]),
+		    "%s/devices/pci0000:00/0000:00:07.0/0000:20:00.0/"
+		    "iommu_group", r);
+		ASSERT(unlink(gone[0]) == 0 && unlink(gone[1]) == 0 &&
+		    fake_topo(r, "pci0000:00/0000:00:07.0/0000:20:00.0",
+		    "0x020000", "0x8086", "0x1521", "", 27, "") == 0 &&
+		    dev_box_arrive(r, &b, &made) == 1 && made == 1U << 1 &&
+		    !b.g[1].gone && !b.g[1].named &&
+		    b.fn[b.g[1].fi].vendor == 0x8086 &&
+		    b.fn[b.g[1].fi].cls == 0x020000 &&
+		    b.fn[b.g[1].fi].group == 27 &&
+		    b.g[1].first == GPU_GATE_NOT_RUN,
+		    "a NIC where the eGPU was: its own ids, class and group");
+		ASSERT(dev_box_gone(&b, "0000:20:00.0") == 1 &&
+		    (b.g[1].hand = GPU_HAND_IN_USE) != 0 &&
+		    dev_box_arrive(r, &b, &made) == 0 && b.g[1].gone &&
+		    !dev_box_back(&b),
+		    "pulled while a VM has it: gone until the VM's end");
+		b.g[1].hand = GPU_HAND_CHECK;	/* its VM's end */
+		ASSERT(dev_box_back(&b) && dev_box_arrive(r, &b, &made) == 1 &&
+		    made == 1U << 1 && !b.g[1].gone && !dev_box_back(&b),
+		    "its VM ended: made new, the display not");
+		dev_box_free(&b);
+	}
+	PASS("gpu: a unit come after boot, pulled, back; check 6 named");
 
 	/* A two-port NIC in one group: one unit, both ports in it. */
 	ASSERT(gpu_root(r, io, sizeof(r)) == 0 &&

@@ -337,7 +337,8 @@ int	mon_scrub_settled(const struct dev_box *, int role);
 /*
  * The GPU the cycle takes next: held, its gate run at boot with no check
  * failed, its VFIO row allowed, to check, or its guest ended; the first,
- * or -1.  None on a box not usable for it (mon_scrub_cycles).
+ * or -1.  None on a box not usable for it (mon_scrub_cycles), and never
+ * a GPU pulled (dev_box_gone): nothing is there to hold.
  */
 int	mon_scrub_pick(const struct dev_box *);
 
@@ -400,7 +401,9 @@ int	mon_scrub_give(struct mon_scrub *, struct dev_box *box, size_t g,
  * a plain end), the check a refusal names, the alert to raise after the
  * hold (0 for none).  The GPU goes to "ended", its descriptors, if the
  * monitor still held them, closed; the cycle's tick runs its hold, then
- * holds it for the rest of the boot, used, or for why.
+ * holds it for the rest of the boot, used, or for why.  A GPU pulled
+ * (dev_box_gone) goes back to "to check", its descriptors closed, with no
+ * hold: nothing is there to reset.
  */
 void	mon_scrub_end(struct dev_box *box, size_t g, int why, int check,
 	    uint32_t alert);

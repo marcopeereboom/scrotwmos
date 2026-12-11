@@ -2434,6 +2434,10 @@ handle_net_status(int ctl_fd)
 #define MONITOR_BOOT_MS	11000
 #define MONITOR_BOOT_WAIT	LLONG_MAX	/* no input's CHECK yet */
 static int		uevent_fd = -1;
+static void		device_pci_come(const char *);
+static void		monitor_unit_kill(size_t, const char *);
+static void		device_pci_named(const char *);
+static void		device_pci_gone(const char *);
 static int		monitor_pci_held;	/* device_pci_hold took */
 static long long	monitor_boot_until = MONITOR_BOOT_WAIT;	/* 0: in */
 static int		uevent_relay_open(void);
@@ -2743,12 +2747,13 @@ device_tb_rec(const struct tb_dev *d)
  * held by the PCI hold.  One in that is neither -- a tunnel the firmware
  * built before the boot -- has its link taken down; one whose link does
  * not come down leaves Thunderbolt not safe for the boot
- * (ALERT_TB_UNSAFE).
+ * (ALERT_TB_UNSAFE), and no unit named (device_pci_named).
  */
 static void
 device_tb_come(struct tb_dev *d, void *arg)
 {
-	(void)arg;
+	const char	*sysroot = arg;
+
 	if (monitor_tb_ok() && (device_tb_in(d) >= 0 || device_tb_rec(d)) &&
 	    device_tb_put(d, 1) == 0) {
 		if (!d->authorized && tb_let(d, 1) == 0)
@@ -2768,6 +2773,32 @@ device_tb_come(struct tb_dev *d, void *arg)
 	monitor_tb_safe = 1;
 	mon_async_raise(&monitor_alerts, ALERT_TB_UNSAFE, ALERT_OBJ_NONE, NULL,
 	    (uint64_t)monitor_now_ms());
+	device_pci_named(sysroot);
+}
+
+/* Counts each device in that is not on the list at *arg. */
+static void
+device_tb_foreign(struct tb_dev *d, void *arg)
+{
+	if (d->authorized && device_tb_in(d) < 0)
+		(*(int *)arg)++;
+}
+
+/*
+ * Whether a PCI function on a Thunderbolt path is an approved device's:
+ * Thunderbolt on, and each device in on the list.  A tunnel is built
+ * only for a device in, so a function come on one is then a device's the
+ * dom0 let in.  1 or 0.
+ */
+static int
+device_tb_named(const char *sysroot)
+{
+	int	n = 0;
+
+	if (!monitor_tb_ok())
+		return (0);
+	tb_each(sysroot, device_tb_foreign, &n);
+	return (n == 0);
 }
 
 int
@@ -2792,9 +2823,11 @@ device_tb_accept(const char *sysroot, const char *name, uint32_t id,
 			goto out;
 		rv = 0;
 		(void)device_tb_put(&d, 0);
-		if (d.authorized && tb_let(&d, 0) != 0)
+		if (d.authorized && tb_let(&d, 0) != 0) {
 			warnx("monitor: thunderbolt %s: its link stays until "
 			    "it is pulled", name);
+			device_pci_named(sysroot);
+		}
 		goto out;
 	}
 	if (d.authorized || !monitor_tb_ok() || device_tb_put(&d, 1) != 0)
@@ -2808,7 +2841,6 @@ out:
 	tb_close(&d);
 	return (rv);
 }
-
 
 /* Whether dev.vm's device u has a record: 0, or 1 for no. */
 static int
@@ -2908,11 +2940,14 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
 /*
  * A kernel uevent's payload after the boot's start (privsep.h): 1 to
  * re-send it, 0 not.  A Thunderbolt device's add judged by its record
- * (device_tb_come), never re-sent.  A root hub's add held at once; a USB
- * device's add judged (usb_floor_admit, boot: in the settle); the usb
- * subsystem's are never re-sent.  The input subsystem's: every remove
- * (libinput keeps a dead device's syspath otherwise, and takes no new one
- * on it), and an event node's add that is kept (usb_floor_kept).
+ * (device_tb_come), never re-sent.  A PCI function's remove, at any time,
+ * and its add once the bus is held, judged (device_pci_gone,
+ * device_pci_come); one come before, the hold's own scan judges.  A root
+ * hub's add held at once; a USB device's add judged (usb_floor_admit,
+ * boot: in the settle); the usb subsystem's are never re-sent.  The input
+ * subsystem's: every remove (libinput keeps a
+ * dead device's syspath otherwise, and takes no new one on it), and an
+ * event node's add that is kept (usb_floor_kept).
  */
 int
 device_uevent(const char *sysroot, const char *buf, size_t len, int boot)
@@ -2923,6 +2958,16 @@ device_uevent(const char *sysroot, const char *buf, size_t len, int boot)
 
 	action = sys_uevent_field(buf, len, "ACTION");
 	subsys = sys_uevent_field(buf, len, "SUBSYSTEM");
+	if (strcmp(subsys, "pci") == 0) {
+		if ((p = strrchr(sys_uevent_field(buf, len, "DEVPATH"),
+		    '/')) == NULL)
+			return (0);
+		if (strcmp(action, "remove") == 0)
+			device_pci_gone(p + 1);
+		else if (strcmp(action, "add") == 0 && monitor_pci_held)
+			device_pci_come(sysroot);
+		return (0);
+	}
 	if (strcmp(subsys, "thunderbolt") == 0) {
 		if (strcmp(action, "add") == 0 &&
 		    (p = strrchr(sys_uevent_field(buf, len, "DEVPATH"),
@@ -3528,6 +3573,109 @@ dev_hold_unit(const char *sysroot, struct dev_box *box, size_t g)
 }
 
 /*
+ * Each bridge on a Thunderbolt path with no driver, an approved device's
+ * (device_tb_named, the caller's), given its port driver (pcieport): a
+ * device behind it, a chain's next, is seen when it comes.  Any other
+ * bridge come after the PCI hold stays with none.
+ */
+static void
+device_pci_ports(const char *sysroot)
+{
+	struct gpu_fn	*f;
+	size_t		 j;
+
+	for (j = 0; j < devs.n; j++) {
+		f = &devs.fn[j];
+		if (!gpu_is_bridge(f) || f->gone || f->drv[0] != '\0' ||
+		    !dev_fn_tbt(sysroot, &devs, j) || device_write(sysroot,
+		    "bus/pci/drivers_probe", f->addr) != 0)
+			continue;
+		gpu_driver(sysroot, f->addr, f->drv, sizeof(f->drv));
+		warnx("monitor: pci %s: a Thunderbolt bridge: driver %s",
+		    f->addr, f->drv[0] != '\0' ? f->drv : "none");
+	}
+}
+
+/*
+ * A PCI function come after the PCI hold (uevent's, or the hold's own
+ * scan): the box's units new or back (dev_box_arrive), each held
+ * (pci-stub) and gated.  One on a Thunderbolt path (GPU_EXTERNAL) while
+ * each device in has a record (device_tb_named) is named: check 6 allows
+ * it.  Any other -- a hotplug slot's, or one on Thunderbolt with a
+ * device in unrecorded -- is held and fails check 6: no VM takes it.
+ * Each said.
+ */
+static void
+device_pci_come(const char *sysroot)
+{
+	struct dev_one	*o;
+	uint32_t	 made;
+	size_t		 g;
+	int		 named;
+
+	if (dev_box_arrive(sysroot, &devs, &made) < 0)
+		return;
+	named = device_tb_named(sysroot);
+	if (named)
+		device_pci_ports(sysroot);
+	for (g = 0; g < devs.ng; g++) {
+		if ((made & (1U << g)) == 0)
+			continue;
+		o = &devs.g[g];
+		o->named = o->where == GPU_EXTERNAL && named;
+		(void)dev_hold_unit(sysroot, &devs, g);
+		gpu_gate(sysroot, &devs, g, GPU_EXPECT_STUB);
+		warnx("monitor: pci %s %04x:%04x: come%s, held; the gate %s%s",
+		    devs.fn[o->fi].addr, devs.fn[o->fi].vendor,
+		    devs.fn[o->fi].device, o->named ? " on Thunderbolt" : "",
+		    o->first == 0 ? "passes" : "refuses: ", o->first == 0 ?
+		    "" : gpu_check_words(o->first, o->why7));
+	}
+}
+
+/*
+ * The units named while each Thunderbolt device in was approved, judged
+ * again after one in is no longer (device_tb_named): each not named now,
+ * gated again, so check 6 refuses it, and the VM that has it killed.
+ */
+static void
+device_pci_named(const char *sysroot)
+{
+	struct dev_one	*o;
+	size_t		 g;
+
+	if (device_tb_named(sysroot))
+		return;
+	for (g = 0; g < devs.ng; g++) {
+		o = &devs.g[g];
+		if (!o->named)
+			continue;
+		o->named = 0;
+		gpu_gate(sysroot, &devs, g, GPU_EXPECT_STUB);
+		warnx("monitor: pci %s: a Thunderbolt device in not approved: "
+		    "not named", devs.fn[o->fi].addr);
+		monitor_unit_kill(g, "has a card no longer approved");
+	}
+}
+
+/*
+ * A PCI function pulled: it and its unit gone (dev_box_gone), never
+ * reset or unbound, as nothing is there, and the VM that has the unit
+ * killed (monitor_unit_kill).  Its card back, the unit is made new once
+ * at rest (device_pci_come, from the loop: dev_box_back).
+ */
+static void
+device_pci_gone(const char *addr)
+{
+	int	g;
+
+	if ((g = dev_box_gone(&devs, addr)) < 0)
+		return;
+	warnx("monitor: pci %s: pulled: its unit gone", addr);
+	monitor_unit_kill((size_t)g, "has a card pulled");
+}
+
+/*
  * Every NIC's unit, its IOMMU group, display GPU or none: the dom0 has
  * no NIC driver, and the net VM takes them.  Only a group of network
  * functions alone: one that also holds another device (an xHCI, a disk, the
@@ -3712,8 +3860,8 @@ monitor_gpu_gate(void)
 		[HELPER_NET_UPLINK_UNMEASURED] = ALERT_NET_NIC_UNMEASURED,
 		[HELPER_NET_UPLINK_GATE] = ALERT_NET_NIC_GATE,
 		/*
-		 * EXTERNAL none: the dom0 kernel has no Thunderbolt, so no
-		 * such card is in its box; the stick says it at install.
+		 * EXTERNAL none: a card on Thunderbolt comes after boot, held
+		 * (device_pci_come), and is no net VM's.
 		 */
 	};
 	const struct gpu_fn	*nic;
@@ -3860,6 +4008,8 @@ device_pci_hold(const char *sysroot)
 	    strcmp(v, "0") != 0)
 		return (-1);
 	monitor_pci_held = 1;
+	/* One come in the settle bound a driver of its own: held now. */
+	device_pci_come(sysroot);
 	return (0);
 }
 
@@ -8016,6 +8166,46 @@ monitor_nicm_kill(pid_t pid)
 }
 
 /*
+ * The VM that has unit g killed, why said ("has a card pulled"): a
+ * session's, the trunk, dev.vm, or the NIC measure's scratch VM.  Its end
+ * gives the unit back (mon_scrub_end).  A unit the monitor holds ready
+ * has its descriptors closed now.
+ */
+static void
+monitor_unit_kill(size_t g, const char *why)
+{
+	struct monitor_session	*ms;
+	size_t			 i;
+
+	if (devs.g[g].hand == GPU_HAND_READY)
+		mon_scrub_end(&devs, g, GPU_HELD_NONE, 0, 0);
+	for (i = 0; i < MONITOR_MAX_SESSIONS; i++) {
+		ms = &msessions[i];
+		if (!ms->active || ms->gpu != (int)g + 1)
+			continue;
+		warnx("session %s %s, killing it", ms->name, why);
+		ms->gpu_destroy = 1;
+		ms->gpu_term_at = 0;
+		ms->gpu_kill_at = (uint64_t)monitor_now_ms();
+	}
+	for (i = 0; i < SESSION_VFIO_GROUPS; i++) {
+		if (monitor_trunk_units.g[i] == (int)g)
+			monitor_trunk_kill(why);
+		if (monitor_devvm_units.g[i] == (int)g &&
+		    monitor_devvm_pid > 0) {
+			warnx("dev.vm: pid %d %s, killing it",
+			    (int)monitor_devvm_pid, why);
+			(void)kill(monitor_devvm_pid, SIGKILL);
+		}
+	}
+	if (monitor_nicm.g == (int)g && monitor_nicm.pid > 0) {
+		warnx("nicm: pid %d %s, killing it", (int)monitor_nicm.pid,
+		    why);
+		monitor_nicm_kill(monitor_nicm.pid);
+	}
+}
+
+/*
  * F5's approval: the NIC's record sealed and written here, the user's
  * answer waiting on it, as F9's ROM record (monitor_gpu_record).
  */
@@ -8162,7 +8352,7 @@ static uint32_t
 monitor_nic_revoke(const struct gpu_rom_id *id)
 {
 	char	name[KEYS_BLOB_NAME_LEN + 1];
-	size_t	g, i;
+	size_t	g;
 
 	if (monitor_gpu_dir < 0 || monitor_keys_nic_name(id, name) != 0)
 		return (HELPER_REVOKE_NO_WORLD);
@@ -8191,12 +8381,7 @@ monitor_nic_revoke(const struct gpu_rom_id *id)
 	(void)dev_box_here(&devs, g, 0);
 	if ((int)g == monitor_nicm.g)
 		monitor_nicm.step = HELPER_NICM_STEP_NONE;
-	if (devs.g[g].hand == GPU_HAND_READY)
-		mon_scrub_end(&devs, g, GPU_HELD_NONE, 0, 0);
-	for (i = 0; i < SESSION_VFIO_GROUPS; i++)
-		if (monitor_trunk_units.g[i] == (int)g)
-			monitor_trunk_kill("ends: a NIC's record deleted "
-			    "in F9");
+	monitor_unit_kill(g, "ends: a NIC's record deleted in F9");
 	return (HELPER_REVOKE_OK);
 }
 
@@ -11752,6 +11937,9 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 			tb_each("/sys", device_tb_come,
 			    (void *)(uintptr_t)"/sys");
 		}
+		/* A card pulled and back, its unit now at rest: made new. */
+		if (monitor_pci_held && dev_box_back(&devs))
+			device_pci_come("/sys");
 		monitor_devvm_tick();
 		pfd[5].fd = net_trunk_wants_write(&monitor_trunk) ?
 		    monitor_trunk.ctl : -1;

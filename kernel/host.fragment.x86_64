@@ -244,7 +244,8 @@ CONFIG_DRM_SIMPLEDRM=y
 # its functions come by PCIe hotplug.  The kernel has no switch for
 # Thunderbolt ports alone: pciehp serves every native hotplug port.  After
 # the boot's settle the PCI bus probes no new function (drivers_autoprobe
-# 0, device_pci_hold), so none binds a dom0 driver before the gate.  No
+# 0, device_pci_hold), so none binds a dom0 driver before the gate; a
+# GPU, NIC or xHCI come in the settle is held and gated at its close.  No
 # networking over a Thunderbolt cable, and no host-to-host link
 # (thunderbolt.xdomain=0, host.fragment).
 # The VGA arbiter names the boot VGA device the monitor releases.

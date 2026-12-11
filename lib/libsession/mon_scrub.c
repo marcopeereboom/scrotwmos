@@ -1211,7 +1211,7 @@ mon_scrub_pick(const struct dev_box *box)
 
 	/* A guest's end first: its card is on vfio-pci until the hold. */
 	for (g = 0; g < box->ng; g++)
-		if (box->g[g].hand == GPU_HAND_ENDED)
+		if (box->g[g].hand == GPU_HAND_ENDED && !box->g[g].gone)
 			return ((int)g);
 	for (g = 0; g < box->ng; g++)
 		if (mon_scrub_cycles(box, g) &&
@@ -2020,6 +2020,12 @@ mon_scrub_end(struct dev_box *box, size_t g, int why, int check,
 	if (o->ready[1] >= 0)
 		(void)close(o->ready[1]);
 	o->ready[0] = o->ready[1] = -1;
+	/* Pulled: no hold after, as nothing is there to reset. */
+	if (o->gone) {
+		o->hand = GPU_HAND_CHECK;
+		o->hand_why = GPU_HELD_NONE;
+		return;
+	}
 	if (why == GPU_HELD_REFUSED && check > 0 && check < 16)
 		o->hand_at.refused |= (uint16_t)(1U << check);
 	o->hand = GPU_HAND_ENDED;

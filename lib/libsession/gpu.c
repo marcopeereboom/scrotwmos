@@ -26,6 +26,7 @@
 
 _Static_assert(DEV_MAX <= ALERT_GPU_INDEX_MAX, "an alert names every GPU kept");
 _Static_assert(DEV_MAX == HELPER_GPUS, "GPU_STATUS carries every GPU kept");
+_Static_assert(DEV_MAX <= 32, "dev_box_arrive's made has a bit for each");
 #include "lib/libsession/sysfs.h"
 #include "lib/libsession/vfio_place.h"
 
@@ -70,6 +71,12 @@ int
 gpu_is_usb(const struct gpu_fn *f)
 {
 	return (f->cls == PCI_CLASS_XHCI);
+}
+
+int
+gpu_is_bridge(const struct gpu_fn *f)
+{
+	return (f->cls_ok && (f->cls >> 8) == PCI_CLASS_BRIDGE_PCI);
 }
 
 int
@@ -562,18 +569,14 @@ gpu_row_match(const struct gpu_row *r, const struct gpu_fn *f, int where)
 	return (0);
 }
 
-/* Keep fn[i] as the box's next GPU, or count it past DEV_MAX. */
+/* g made a new unit of fn[i]: nothing of any unit before it kept. */
 static void
-dev_box_keep(const char *sysroot, struct dev_box *box, size_t i)
+dev_one_make(const char *sysroot, struct dev_box *box, struct dev_one *g,
+    size_t i)
 {
-	struct dev_one	*g;
-	char		 dir[PATH_MAX], v[32];
+	char	dir[PATH_MAX], v[32];
 
-	if (box->ng == DEV_MAX) {
-		box->more++;
-		return;
-	}
-	g = &box->g[box->ng++];
+	memset(g, 0, sizeof(*g));
 	g->fi = i;
 	g->first = GPU_GATE_NOT_RUN;
 	g->ready[0] = g->ready[1] = -1;
@@ -583,6 +586,17 @@ dev_box_keep(const char *sysroot, struct dev_box *box, size_t i)
 	    sys_line(dir, "removable", v, sizeof(v)) == 0 &&
 	    strcmp(v, "removable") == 0)
 		g->where = GPU_EXTERNAL;
+}
+
+/* Keep fn[i] as the box's next GPU, or count it past DEV_MAX. */
+static void
+dev_box_keep(const char *sysroot, struct dev_box *box, size_t i)
+{
+	if (box->ng == DEV_MAX) {
+		box->more++;
+		return;
+	}
+	dev_one_make(sysroot, box, &box->g[box->ng++], i);
 }
 
 /*
@@ -608,12 +622,27 @@ dev_box_kept(const struct dev_box *box, size_t i)
 	return (0);
 }
 
-int
-dev_box_read(const char *sysroot, const char *iomem, struct dev_box *box)
+/*
+ * A unit made of each function from fn[from] on that is no kept unit's:
+ * the GPUs first, as a card's own xHCI is the card's (dev_box_kept).
+ */
+static void
+dev_box_units(const char *sysroot, struct dev_box *box, size_t from)
 {
 	size_t	i;
 	int	pass;
 
+	for (pass = 0; pass < 2; pass++)
+		for (i = from; i < box->n; i++)
+			if ((pass == 0 ? gpu_is_gpu(&box->fn[i]) :
+			    gpu_role_of(&box->fn[i]) != GPU_ROLE_GUEST) &&
+			    !dev_box_kept(box, i))
+				dev_box_keep(sysroot, box, i);
+}
+
+int
+dev_box_read(const char *sysroot, const char *iomem, struct dev_box *box)
+{
 	memset(box, 0, sizeof(*box));
 	box->disp = -1;
 	if ((box->fn = gpu_scan(sysroot, &box->n)) == NULL) {
@@ -624,21 +653,16 @@ dev_box_read(const char *sysroot, const char *iomem, struct dev_box *box)
 	box->box = box->disp >= 0 ? GPU_BOX_READ : GPU_BOX_NO_DISPLAY;
 	if (box->disp >= 0)
 		dev_box_keep(sysroot, box, (size_t)box->disp);
-	/* The GPUs first: a card's own xHCI is the card's (dev_box_kept). */
-	for (pass = 0; pass < 2; pass++)
-		for (i = 0; i < box->n; i++)
-			if ((pass == 0 ? gpu_is_gpu(&box->fn[i]) :
-			    gpu_role_of(&box->fn[i]) != GPU_ROLE_GUEST) &&
-			    (int)i != box->disp && !dev_box_kept(box, i))
-				dev_box_keep(sysroot, box, i);
+	dev_box_units(sysroot, box, 0);
 	return (0);
 }
 
 int
 dev_box_usable(const struct dev_box *box, size_t g)
 {
+	if (g >= box->ng || box->g[g].gone)
+		return (0);
 	return (box->box == GPU_BOX_READ || (box->box == GPU_BOX_NO_DISPLAY &&
-	    g < box->ng &&
 	    gpu_role_of(&box->fn[box->g[g].fi]) != GPU_ROLE_GUEST));
 }
 
@@ -732,7 +756,7 @@ dev_box_installable(const struct dev_box *box, size_t g)
 		if (j == box->n || !box->fn[j].cls_ok)
 			return (0);
 		f = &box->fn[j];
-		if ((f->cls >> 8) == PCI_CLASS_BRIDGE_PCI)
+		if (gpu_is_bridge(f))
 			continue;
 		if (!gpu_is_net(f) || !gpu_same_slot(gf->addr, f->addr))
 			return (0);
@@ -816,7 +840,7 @@ dev_net_why(const struct dev_box *box, size_t g, int *with)
 	const struct gpu_row	*r = o->row[gpu_path_slot(GPU_VFIO)];
 
 	*with = -1;
-	/* The dom0 kernel has no Thunderbolt: it never sees this card. */
+	/* On Thunderbolt: not the net VM's.  XXX: the dock's VM takes it. */
 	if (o->where == GPU_EXTERNAL)
 		return (HELPER_NET_UPLINK_EXTERNAL);
 	if (!dev_box_usable(box, g))
@@ -1631,7 +1655,7 @@ static int
 dev_group_fn(const struct gpu_fn *gf, const struct gpu_fn *f)
 {
 	return (gf->group >= 0 && f->group == gf->group && f->cls_ok &&
-	    (f->cls >> 8) != PCI_CLASS_BRIDGE_PCI);
+	    !gpu_is_bridge(f));
 }
 
 /*
@@ -1658,52 +1682,193 @@ gpu_card_ats(const char *sysroot, const struct dev_box *box, size_t g,
 	}
 }
 
+/*
+ * The bridges on fn[fi]'s path into fa (its br, nbr, cfg): 1 when one is
+ * an Intel Thunderbolt port, the path a Thunderbolt device's, else 0.
+ */
+static int
+dev_fn_path(const char *sysroot, const struct dev_box *box, size_t fi,
+    struct gpu_facts *fa)
+{
+	struct gpu_bridge	*br;
+	char			 p[PATH_MAX];
+	int			 j, tbt = 0;
+
+	if (box->fn[fi].parent == GPU_PARENT_UNKNOWN)
+		fa->cfg |= GPU_CFG_BAD;	/* a path not walked */
+	for (j = box->fn[fi].parent; j >= 0; j = box->fn[j].parent) {
+		if (fa->nbr == GPU_BRIDGES) {
+			fa->cfg |= GPU_CFG_BAD;
+			break;
+		}
+		br = &fa->br[fa->nbr++];
+		(void)strlcpy(br->addr, box->fn[j].addr, sizeof(br->addr));
+		br->vendor = box->fn[j].vendor;
+		br->device = box->fn[j].device;
+		br->cfg = snprintf(p, sizeof(p), "%s/bus/pci/devices/%s/config",
+		    sysroot, br->addr) >= (int)sizeof(p) ? GPU_CFG_BAD :
+		    gpu_cfg_bridge(p, NULL);
+		fa->cfg |= br->cfg;
+		if ((br->cfg & GPU_CFG_TBT) && br->vendor == PCI_VENDOR_INTEL)
+			tbt = 1;
+		if (box->fn[j].parent == GPU_PARENT_UNKNOWN)
+			fa->cfg |= GPU_CFG_BAD;
+	}
+	return (tbt);
+}
+
+int
+dev_fn_tbt(const char *sysroot, const struct dev_box *box, size_t fi)
+{
+	struct gpu_facts	fa;
+
+	memset(&fa, 0, sizeof(fa));
+	return (dev_fn_path(sysroot, box, fi, &fa));
+}
+
+/* Unit i's facts read: its group, its card's ATS, the bridges on its path. */
+static void
+dev_box_unit_facts(const char *sysroot, struct dev_box *box, size_t i)
+{
+	struct gpu_facts	*fa = &box->g[i].facts;
+	const struct gpu_fn	*f = &box->fn[box->g[i].fi];
+
+	memset(fa, 0, sizeof(*fa));
+	fa->direct = gpu_group_direct(sysroot, f->group);
+	gpu_members(sysroot, f->group, fa);
+	gpu_card_ats(sysroot, box, i, fa);
+	if (dev_fn_path(sysroot, box, box->g[i].fi, fa))
+		box->g[i].where = GPU_EXTERNAL;
+}
+
 void
 dev_box_facts(const char *sysroot, const char *cmdline, struct dev_box *box)
 {
-	struct gpu_facts	*fa;
-	struct gpu_bridge	*br;
-	const struct gpu_fn	*f;
-	char			 p[PATH_MAX];
-	size_t			 i;
-	int			 j;
+	size_t	i;
 
 	box->irq_remap = gpu_irq_remap(sysroot);
 	box->amd_vi = gpu_amd_vi(sysroot);
 	box->noats = gpu_cmdline_noats(cmdline);
-	for (i = 0; i < box->ng; i++) {
-		if ((int)box->g[i].fi == box->disp)
-			continue;
-		fa = &box->g[i].facts;
-		memset(fa, 0, sizeof(*fa));
-		f = &box->fn[box->g[i].fi];
-		fa->direct = gpu_group_direct(sysroot, f->group);
-		gpu_members(sysroot, f->group, fa);
-		gpu_card_ats(sysroot, box, i, fa);
-		if (f->parent == GPU_PARENT_UNKNOWN)
-			fa->cfg |= GPU_CFG_BAD;	/* a path not walked */
-		for (j = f->parent; j >= 0; j = box->fn[j].parent) {
-			if (fa->nbr == GPU_BRIDGES) {
-				fa->cfg |= GPU_CFG_BAD;
-				break;
-			}
-			br = &fa->br[fa->nbr++];
-			(void)strlcpy(br->addr, box->fn[j].addr,
-			    sizeof(br->addr));
-			br->vendor = box->fn[j].vendor;
-			br->device = box->fn[j].device;
-			br->cfg = snprintf(p, sizeof(p),
-			    "%s/bus/pci/devices/%s/config", sysroot,
-			    br->addr) >= (int)sizeof(p) ? GPU_CFG_BAD :
-			    gpu_cfg_bridge(p, NULL);
-			fa->cfg |= br->cfg;
-			if ((br->cfg & GPU_CFG_TBT) &&
-			    br->vendor == PCI_VENDOR_INTEL)
-				box->g[i].where = GPU_EXTERNAL;
-			if (box->fn[j].parent == GPU_PARENT_UNKNOWN)
-				fa->cfg |= GPU_CFG_BAD;
-		}
+	for (i = 0; i < box->ng; i++)
+		if ((int)box->g[i].fi != box->disp)
+			dev_box_unit_facts(sysroot, box, i);
+}
+
+/* fn's index of the function at addr, of n, or -1. */
+static int
+dev_fn_at(const struct gpu_fn *fn, size_t n, const char *addr)
+{
+	size_t	i;
+
+	for (i = 0; i < n; i++)
+		if (strcmp(fn[i].addr, addr) == 0)
+			return ((int)i);
+	return (-1);
+}
+
+/*
+ * Whether unit g is pulled, its card back, and at rest: no VM has it,
+ * the monitor holds none of its descriptors, no cycle runs on it.
+ */
+static int
+dev_one_back(const struct dev_box *box, size_t g)
+{
+	const struct dev_one	*o = &box->g[g];
+	const struct gpu_fn	*f = &box->fn[o->fi];
+
+	return (o->gone && !f->gone && (o->hand == GPU_HAND_CHECK ||
+	    o->hand == GPU_HAND_HELD || o->hand == GPU_HAND_ENDED) &&
+	    (gpu_is_gpu(f) || gpu_role_of(f) != GPU_ROLE_GUEST));
+}
+
+int
+dev_box_back(const struct dev_box *box)
+{
+	size_t	g;
+
+	for (g = 0; g < box->ng; g++)
+		if (dev_one_back(box, g))
+			return (1);
+	return (0);
+}
+
+int
+dev_box_arrive(const char *sysroot, struct dev_box *box, uint32_t *made)
+{
+	struct gpu_fn	*now, *all;
+	char		*fresh;
+	size_t		 n, m, i, old = box->n, ng = box->ng;
+	int		 k, units = 0;
+
+	*made = 0;
+	if ((now = gpu_scan(sysroot, &n)) == NULL)
+		return (-1);
+	all = reallocarray(NULL, old + n, sizeof(*all));
+	fresh = calloc(old + n, 1);
+	if (all == NULL || fresh == NULL) {
+		free(all);
+		free(fresh);
+		free(now);
+		return (-1);
 	}
+	if (old > 0)
+		memcpy(all, box->fn, old * sizeof(*all));
+	/*
+	 * Each function new, after the kept, and each one pulled and here
+	 * again, at its index: read as now, never as the one pulled was,
+	 * since another card may sit at its address.
+	 */
+	for (m = old, i = 0; i < n; i++) {
+		if ((k = dev_fn_at(all, old, now[i].addr)) < 0)
+			k = (int)m++;
+		else if (!all[k].gone)
+			continue;
+		all[k] = now[i];
+		fresh[k] = 1;
+	}
+	for (i = 0; i < m; i++)
+		if (fresh[i] && all[i].parent >= 0)
+			all[i].parent = (k = dev_fn_at(all, m,
+			    now[all[i].parent].addr)) >= 0 ? k :
+			    GPU_PARENT_UNKNOWN;
+	free(fresh);
+	free(now);
+	free(box->fn);
+	box->fn = all;
+	box->n = m;
+	/* A unit pulled, its card back and at rest: a new unit in its place. */
+	for (i = 0; i < ng; i++)
+		if (dev_one_back(box, i)) {
+			dev_one_make(sysroot, box, &box->g[i], box->g[i].fi);
+			*made |= 1U << i;
+		}
+	dev_box_units(sysroot, box, old);
+	for (i = ng; i < box->ng; i++)
+		*made |= 1U << i;
+	for (i = 0; i < box->ng; i++)
+		if (*made & (1U << i)) {
+			dev_box_unit_facts(sysroot, box, i);
+			dev_box_unit_rows(box, i);
+			units++;
+		}
+	return (units);
+}
+
+int
+dev_box_gone(struct dev_box *box, const char *addr)
+{
+	size_t	g;
+	int	k;
+
+	if ((k = dev_fn_at(box->fn, box->n, addr)) < 0)
+		return (-1);
+	box->fn[k].gone = 1;
+	for (g = 0; g < box->ng; g++)
+		if (box->g[g].fi == (size_t)k) {
+			box->g[g].gone = 1;
+			return ((int)g);
+		}
+	return (-1);
 }
 
 int
@@ -1838,8 +2003,14 @@ gpu_check_reset(const char *sysroot, const struct dev_box *box, size_t g)
 static int
 gpu_check_fixed(const char *sysroot, const struct dev_box *box, size_t g)
 {
-	return (box->g[g].where == GPU_EXTERNAL || box->g[g].facts.cfg != 0 ?
-	    GPU_FAIL : GPU_PASS);
+	const struct dev_one	*o = &box->g[g];
+
+	/* One the owner approved on Thunderbolt: its hotplug path is fixed. */
+	if (o->named)
+		return ((o->facts.cfg & ~(GPU_CFG_HOTPLUG | GPU_CFG_TBT)) != 0 ?
+		    GPU_FAIL : GPU_PASS);
+	return (o->where == GPU_EXTERNAL || o->facts.cfg != 0 ? GPU_FAIL :
+	    GPU_PASS);
 }
 
 /* Whether fn[j] may share GPU g's group: its card held, or a port. */
@@ -1852,7 +2023,7 @@ gpu_group_ok(const char *sysroot, const struct dev_box *box, size_t g,
 
 	if (dev_of_unit(box, g, j))
 		return (gpu_held_now(sysroot, f, box->g[g].expect));
-	if (!f->cls_ok || (f->cls >> 8) != PCI_CLASS_BRIDGE_PCI)
+	if (!gpu_is_bridge(f))
 		return (0);
 	gpu_driver(sysroot, f->addr, drv, sizeof(drv));
 	return (drv[0] == '\0' || strcmp(drv, "pcieport") == 0);

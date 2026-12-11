@@ -59,6 +59,7 @@ struct gpu_fn {
 	int		parent;		/* its bridge's index, GPU_PARENT_* */
 	int		boot;		/* in the display GPU's slot */
 	int		held;
+	int		gone;		/* pulled: what was read is stale */
 	char		drv[NAME_MAX + 1];	/* "" for none */
 };
 
@@ -68,6 +69,8 @@ int	gpu_is_gpu(const struct gpu_fn *f);
 int	gpu_is_net(const struct gpu_fn *f);
 /* An xHCI, by its whole class (cls 0, none, when not read). */
 int	gpu_is_usb(const struct gpu_fn *f);
+/* A PCI-to-PCI bridge, a port (its class read). */
+int	gpu_is_bridge(const struct gpu_fn *f);
 /* The VM role a function goes to: GPU_ROLE_NET, GPU_ROLE_DEV, else GUEST. */
 int	gpu_role_of(const struct gpu_fn *f);
 /* A function of gpu's card: its vendor's audio, USB-C or UCSI. */
@@ -498,6 +501,9 @@ struct dev_one {
 	uint8_t			 ats;	/* GPU_CFG_*, GPU_STATUS's */
 	const struct gpu_row	*release;	/* the VFIO row gpu_row_here
 						 * stands in for, or NULL */
+	uint8_t			 named;	/* come on a Thunderbolt path the
+					 * owner approved: check 6 allows it */
+	uint8_t			 gone;	/* pulled (dev_box_gone) */
 };
 
 /* The box's GPUs and network functions. */
@@ -553,6 +559,29 @@ void	dev_box_rows_by_id(struct dev_box *box);
  * release row back.  0, or -1.
  */
 int	dev_box_here(struct dev_box *box, size_t g, int on);
+/*
+ * A PCI function come after boot (a Thunderbolt device's, a hotplug
+ * slot's): the bus scanned again, every function the box has kept at its
+ * index, each new one added; a unit made of each new GPU, NIC or xHCI as
+ * the boot makes them, its facts read now (its path, its group, its
+ * bridges): check 7's from now on.  A function pulled and here again is
+ * read as new, and its unit, once at rest (no VM has it, no descriptor
+ * held, no cycle on it), made new: another card may sit at its address.
+ * The units made, n, each a bit of *made (bit g, unit g); -1 when the
+ * bus does not read.
+ */
+int	dev_box_arrive(const char *sysroot, struct dev_box *box,
+	    uint32_t *made);
+/* Whether a unit pulled has its card back, at rest: 1 or 0. */
+int	dev_box_back(const struct dev_box *box);
+/*
+ * The function at addr marked gone, and its unit: no VM is given it, and
+ * it is never reset or unbound (dev_box_usable).  The unit's index, or -1
+ * when the function is no unit's.
+ */
+int	dev_box_gone(struct dev_box *box, const char *addr);
+/* Whether fn[fi]'s path has an Intel Thunderbolt bridge on it.  1 or 0. */
+int	dev_fn_tbt(const char *sysroot, const struct dev_box *box, size_t fi);
 /* Whether g's VFIO row is gpu_row_here.  1 or 0. */
 int	dev_box_is_here(const struct dev_box *box, size_t g);
 /*
