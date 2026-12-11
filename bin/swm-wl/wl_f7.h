@@ -182,5 +182,12 @@ int	f7_ask_fill(struct f7_ask *, const char *, const char *, uint32_t,
  */
 void	f7_ask_fill_vm(struct f7_ask *, const struct bus_dev_usb *, uint32_t,
 	    bool);
+/*
+ * a's words for the Thunderbolt device name, the id id drawn (vendor <<
+ * 16 | device), its vendor's and its own names as its firmware says them:
+ * an accept builds its PCIe link.
+ */
+void	f7_ask_fill_tb(struct f7_ask *, const char *, uint32_t, const char *,
+	    const char *, bool);
 
 #endif /* SWM_WL_F7_H */

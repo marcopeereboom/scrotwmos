@@ -18,11 +18,69 @@
 #define _SESSION_TB_H_
 
 /*
- * tb -- the Thunderbolt domains as the kernel's thunderbolt driver shows
- * them under sysroot (/sys/bus/thunderbolt/devices).  The firmware's
- * security level "user" holds a device's PCIe tunnel until authorized is
- * written.
+ * tb -- the Thunderbolt devices and domains as the kernel's thunderbolt
+ * driver shows them under sysroot (/sys/bus/thunderbolt/devices), read
+ * and let in.  The firmware's security level "user" holds a device's
+ * PCIe tunnel until authorized is written; the PCI hold
+ * (device_pci_hold) keeps the functions that come then from any dom0
+ * driver.
  */
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "lib/libsession/usb_floor.h"	/* struct usb_ident */
+
+/*
+ * A device's name: its domain, a dash, its route in hex ("0-1",
+ * "0-301").  A domain ("domain0"), a host link ("0-1.1") and the host's
+ * own router (route 0, "0-0") are none.
+ */
+#define TB_NAME		32
+int	tb_name_ok(const char *name);
+
+/*
+ * A device as read: its ids, its names and its unique_id, each NUL'd, ""
+ * or 0 absent; known when its ids and unique_id all read, its identity
+ * then whole; whether it is authorized; and its directory, held open
+ * from the read to tb_close.  What tb_let writes reaches the device
+ * read, or none: never another come at its name since.
+ */
+#define TB_STR		64
+struct tb_dev {
+	char		name[TB_NAME];
+	uint16_t	vendor;
+	uint16_t	device;
+	char		vendor_name[TB_STR];
+	char		device_name[TB_STR];
+	char		unique_id[TB_STR];
+	int		known;
+	int		authorized;
+	int		dir;
+};
+
+/*
+ * name's device under sysroot read into *d, its directory open: 0, or
+ * -1 (not one, or its authorized unread), nothing open.
+ */
+int	tb_open(const char *sysroot, const char *name, struct tb_dev *d);
+void	tb_close(struct tb_dev *d);
+/* Each device under sysroot opened, given to fn, then closed. */
+void	tb_each(const char *sysroot, void (*fn)(struct tb_dev *, void *),
+	    void *arg);
+
+/*
+ * d's identity, a record's (tag "tb"): its unique_id, ids and names, no
+ * place; its ids beside it.  Level "user" lets a device copy another's
+ * unique_id, as a USB device can copy ids.
+ */
+void	tb_ident(const struct tb_dev *d, struct usb_ident *r);
+
+/*
+ * d authorized, its tunnel built (on), or its link down where the domain
+ * can (off).  0, or -1 (said).
+ */
+int	tb_let(struct tb_dev *d, int on);
 
 /*
  * Whether each domain is held by the firmware: security "user" or

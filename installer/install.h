@@ -266,8 +266,10 @@ struct install_answer {
 	char	*address;	/* static: CIDR, "192.168.1.20/24"	*/
 	char	*gateway;	/* static: "192.168.1.1"		*/
 	char	*dns;		/* static: "192.168.1.1" or "a,b"	*/
-	char	*allow_hotplug;	/* "yes"/"no" (default no): devices after
-				   boot, input and NICs alike		*/
+	char	*allow_hotplug;	/* "yes"/"no" (default no): a keyboard
+				   plugged in after boot		*/
+	char	*thunderbolt;	/* "yes"/"no" (default no): Thunderbolt
+				   devices, each approved in F7		*/
 	char	*dev_vm;	/* "yes"/"no" (default no): the empty USB
 				   controllers to dev.vm		*/
 	char	*points;	/* "yes"/"no" (default yes): a home's

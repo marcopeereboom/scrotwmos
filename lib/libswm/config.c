@@ -725,6 +725,7 @@ enum {
 	SWM_S_NET_DNS,
 	SWM_S_NET_NTP,
 	SWM_S_DEV_VM,
+	SWM_S_THUNDERBOLT,
 	SWM_S_POINTS,
 	SWM_S_RESCUE,
 	SWM_S_BYOL_PEERS,
@@ -1080,7 +1081,8 @@ setconfvalue(uint8_t asop, const char *selector, const char *value, int flags,
 	    flags == SWM_S_BOOT_LOG || flags == SWM_S_DOM0_NET ||
 	    flags == SWM_S_NET_UPLINK || flags == SWM_S_NET_DNS ||
 	    flags == SWM_S_NET_NTP || flags == SWM_S_POINTS ||
-	    flags == SWM_S_DEV_VM || flags == SWM_S_BYOL_PEERS)) {
+	    flags == SWM_S_DEV_VM || flags == SWM_S_THUNDERBOLT ||
+	    flags == SWM_S_BYOL_PEERS)) {
 		ALLOCSTR(emsg, "this option takes no selector");
 		return (1);
 	}
@@ -1088,6 +1090,9 @@ setconfvalue(uint8_t asop, const char *selector, const char *value, int flags,
 	switch (flags) {
 	case SWM_S_ALLOW_HOTPLUG:
 		allow_hotplug = (conf_atoi(value, 0) != 0);
+		break;
+	case SWM_S_THUNDERBOLT:
+		thunderbolt = (conf_atoi(value, 0) != 0);
 		break;
 	case SWM_S_GURU_GRAB:
 		guru_grab = (conf_atoi(value, 0) != 0);
@@ -2100,6 +2105,7 @@ struct config_option configopt[] = {
 	{ "net_dns",				setconfvalue,		SWM_S_NET_DNS },
 	{ "net_ntp",				setconfvalue,		SWM_S_NET_NTP },
 	{ "dev_vm",				setconfvalue,		SWM_S_DEV_VM },
+	{ "thunderbolt",			setconfvalue,		SWM_S_THUNDERBOLT },
 	{ "points",				setconfvalue,		SWM_S_POINTS },
 	{ "rescue",				setconfvalue,		SWM_S_RESCUE },
 	{ "byol_peers",				setconfvalue,		SWM_S_BYOL_PEERS },

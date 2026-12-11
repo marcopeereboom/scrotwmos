@@ -1819,6 +1819,14 @@ turn the points off, delete them, or make a place in F11.
 .It Ic boot_log
 Read and ignored: the boot's log is always kept, in the kernel log, which
 the F3 panel shows and the root monitor writes to swmdata as it comes.
+.It Ic thunderbolt
+Set to 1 to let in Thunderbolt devices, each one after its approval in the
+usb tab, with the world's password; an approved device is let in again each
+time it comes.
+The default is 0: no Thunderbolt device gets a link.
+The firmware must hold Thunderbolt devices (security level user or secure)
+and protect memory from them (IOMMU DMA protection); else none is let in
+either way.
 .It Ic dev_vm
 Set to 1 to give each USB controller with nothing on it at boot to the
 device VM, dev.vm, its IOMMU group whole.

@@ -57,6 +57,7 @@
 #include "lib/libsession/net_relay.h"
 #include "lib/libsession/session.h"
 #include "lib/libsession/sysfs.h"	/* sys_block_name, sys_usb_port_ok */
+#include "lib/libsession/tb.h"
 #include "lib/libswm/safe_text.h"
 
 #include <sys/socket.h>
@@ -1415,7 +1416,11 @@ f6_keys_now(int *state)
  * known, or none read: "unknown".  Then dev.vm's devices, as its bus said
  * them, "in dev.vm" in their class: its port names, its record's lines
  * (wl_devvm.h); accepted, the monitor records it and dev.vm
- * authorizes it; removed, dev.vm puts it out.  Then the outputs, each
+ * authorizes it; removed, dev.vm puts it out.  Then the Thunderbolt
+ * devices but the host's own router, "thunderbolt" their class, their
+ * firmware's names on an accept's popup; accepted, the monitor builds the
+ * link and records it (thunderbolt = 1 alone); Enter opens none.  Then
+ * the outputs, each
  * its name, make and model, mode and scale, and the one with the focus.
  * Nothing from inside a world.  Sampled on open.  The rows' words are
  * wl_f7.c's, its keys too (wl_fscreen.h): Up and Down select a USB device,
@@ -1450,12 +1455,16 @@ struct f7_usb {
 	bool			removed;	/* waiting, F7 put it out */
 	bool			floor;		/* has a keyboard or a disk */
 	bool			part;		/* in, an interface held */
+	bool			tb;		/* a Thunderbolt device */
+	char			tbv[TB_STR];	/* its vendor's name */
+	char			tbd[TB_STR];	/* its own */
+	uint8_t			tbid[USB_ID_LEN];	/* tb_ident's */
 	bool			vm;
 	struct bus_dev_usb	rec;
 };
 struct f7_key {
 	char	port[HELPER_DEVICE_NAME];
-	bool	vm;
+	bool	vm, tb;
 };
 
 struct f7_out {
@@ -1498,11 +1507,12 @@ f7_read(const char *path, char *buf, size_t len)
 	(void)fclose(f);
 }
 
-/* Whether k names u: its port, the dom0's or dev.vm's. */
+/* Whether k names u: its port, the dom0's, dev.vm's or Thunderbolt's. */
 static bool
 f7_is(const struct f7_key *k, const struct f7_usb *u)
 {
-	return (k->vm == u->vm && strcmp(k->port, u->port) == 0);
+	return (k->vm == u->vm && k->tb == u->tb &&
+	    strcmp(k->port, u->port) == 0);
 }
 
 /* k naming u. */
@@ -1511,6 +1521,7 @@ f7_key_of(struct f7_key *k, const struct f7_usb *u)
 {
 	(void)strlcpy(k->port, u->port, sizeof(k->port));
 	k->vm = u->vm;
+	k->tb = u->tb;
 }
 
 /*
@@ -1542,6 +1553,33 @@ f7_row(const char *port, bool vm, bool waiting)
 		;
 	r->removed = waiting && i < f7_ngone;
 	return (r);
+}
+
+/* The bus a row's device is on, as the log names it. */
+static const char *
+f7_bus(const struct f7_usb *u)
+{
+	return (u->tb ? "thunderbolt" : "usb");
+}
+
+/* A Thunderbolt device's row (tb_each's). */
+static void
+f7_tb_row(struct tb_dev *d, void *arg)
+{
+	struct usb_ident	id;
+	struct f7_usb		*r;
+
+	(void)arg;
+	if ((r = f7_row(d->name, false, !d->authorized)) == NULL)
+		return;
+	tb_ident(d, &id);
+	r->tb = true;
+	r->vid = d->vendor;
+	r->pid = d->device;
+	memcpy(r->tbid, id.id, sizeof(r->tbid));
+	(void)strlcpy(r->tbv, d->vendor_name, sizeof(r->tbv));
+	(void)strlcpy(r->tbd, d->device_name, sizeof(r->tbd));
+	(void)strlcpy(r->what, "thunderbolt", sizeof(r->what));
 }
 
 static void
@@ -1641,6 +1679,7 @@ f7_sample(void)
 		    "" : f7_class(r->cls), r->cls == 0 ? "in dev.vm" :
 		    ", in dev.vm");
 	}
+	tb_each("/sys", f7_tb_row, NULL);
 	for (i = 0; i < f7u_n; i++)
 		if (f7u[i].waiting) {
 			u = f7u[i];
@@ -1806,7 +1845,9 @@ f7_line(char *raw, size_t len, int idx)
 		u = &f7u[idx - a.wait - 1];
 		f7_wait_row(raw, len, u->port, u->vid, u->pid, u->what,
 		    u->removed ? "removed in F7" : u->part ?
-		    "let in in part" : u->vm ? "in dev.vm" :
+		    "let in in part" : u->tb ? (thunderbolt ?
+		    "Thunderbolt device" : "Thunderbolt off at install") :
+		    u->vm ? "in dev.vm" :
 		    u->floor ? "plugged in after boot" :
 		    "not a keyboard or a disk");
 	} else if (idx == a.in)
@@ -6783,7 +6824,7 @@ f7_detail_sample(void)
 		return;
 	f7_key_of(&f7_kept, &f7d_u);
 	(void)privsep_async_device(f7d_u.vm ? "" : f7d.port, f7d_u.vm ?
-	    &f7d_u.rec : NULL, HELPER_DEVICE_KEPT, 0, NULL, f7_kept_done,
+	    &f7d_u.rec : NULL, NULL, HELPER_DEVICE_KEPT, 0, NULL, f7_kept_done,
 	    NULL);
 }
 
@@ -6806,6 +6847,7 @@ f7_act_done(int rc, const char *err, void *arg)
 	(void)err;
 	(void)arg;
 	switch (f7_act_ctx.mode) {
+	case HELPER_DEVICE_TB_ACCEPT:
 	case HELPER_DEVICE_ACCEPT:
 		/*
 		 * dev.vm's: the monitor's yes is its record, kept;
@@ -6818,12 +6860,12 @@ f7_act_done(int rc, const char *err, void *arg)
 		    devvm_set(&f7_act_ctx.u.rec, 1) == 0;
 		wrong = rc == HELPER_DEVICE_PASS_WRONG ||
 		    rc == HELPER_DEVICE_PASS_WAIT;
-		warnx("panel 7: usb %s%s %04x:%04x: %s", f7_act_ctx.u.vm ?
-		    "dev.vm " : "", f7_act_ctx.u.port, id >> 16, id & 0xffff,
-		    wrong ? "the password is wrong" : !in ?
-		    "the monitor refused it" : !told ? "kept, but dev.vm not "
-		    "told: changed, or its bus gone" : rc == 0 ? "accepted" :
-		    "accepted for this boot only: not recorded");
+		warnx("panel 7: %s %s%s %04x:%04x: %s", f7_bus(&f7_act_ctx.u),
+		    f7_act_ctx.u.vm ? "dev.vm " : "", f7_act_ctx.u.port,
+		    id >> 16, id & 0xffff, wrong ? "the password is wrong" :
+		    !in ? "the monitor refused it" : !told ? "kept, but dev.vm "
+		    "not told: changed, or its bus gone" : rc == 0 ?
+		    "accepted" : "accepted for this boot only: not recorded");
 		if (in && rc != 0)
 			(void)snprintf(f7_err, sizeof(f7_err),
 			    "accept of %.16s: this boot only, not recorded",
@@ -6839,12 +6881,16 @@ f7_act_done(int rc, const char *err, void *arg)
 			    "; wait, try again" : "");
 		else if (!in)
 			(void)snprintf(f7_err, sizeof(f7_err), "accept of %.16s"
-			    " refused: device changed", f7_act_ctx.u.port);
+			    " refused: %s", f7_act_ctx.u.port, f7_act_ctx.u.tb ?
+			    "Thunderbolt not held, or device changed" :
+			    "device changed");
 		break;
+	case HELPER_DEVICE_TB_REMOVE:
 	case HELPER_DEVICE_REMOVE:
 		if (rc != 0) {
-			warnx("panel 7: usb %s %04x:%04x: the monitor refused "
-			    "it", f7_act_ctx.u.port, id >> 16, id & 0xffff);
+			warnx("panel 7: %s %s %04x:%04x: the monitor refused "
+			    "it", f7_bus(&f7_act_ctx.u),
+			    f7_act_ctx.u.port, id >> 16, id & 0xffff);
 			(void)snprintf(f7_err, sizeof(f7_err), "remove of %.16s"
 			    " refused by monitor", f7_act_ctx.u.port);
 			break;
@@ -6852,8 +6898,9 @@ f7_act_done(int rc, const char *err, void *arg)
 		if (f7_act_ctx.u.vm && devvm_set(&f7_act_ctx.u.rec, 0) != 0)
 			warnx("panel 7: usb dev.vm %s: gone, or its bus",
 			    f7_act_ctx.u.port);
-		warnx("panel 7: usb %s%s %04x:%04x: removed", f7_act_ctx.u.vm ?
-		    "dev.vm " : "", f7_act_ctx.u.port, id >> 16, id & 0xffff);
+		warnx("panel 7: %s %s%s %04x:%04x: removed",
+		    f7_bus(&f7_act_ctx.u), f7_act_ctx.u.vm ? "dev.vm " : "",
+		    f7_act_ctx.u.port, id >> 16, id & 0xffff);
 		if (f7_ngone < F7_USBS)
 			f7_key_of(&f7_gone[f7_ngone++], &f7_act_ctx.u);
 		break;
@@ -6886,7 +6933,8 @@ f7_act(uint32_t mode, const struct f7_usb *u, uint32_t id, const char *pass)
 	if (u != NULL)
 		f7_act_ctx.u = *u;
 	privsep_async_device(f7_act_ctx.u.vm ? "" : f7_act_ctx.u.port,
-	    f7_act_ctx.u.vm ? &f7_act_ctx.u.rec : NULL, mode, id, pass,
+	    f7_act_ctx.u.vm ? &f7_act_ctx.u.rec : NULL,
+	    f7_act_ctx.u.tb ? f7_act_ctx.u.tbid : NULL, mode, id, pass,
 	    f7_act_done, NULL);
 }
 
@@ -6912,14 +6960,16 @@ f7_answer(enum panel_answer a, const char *utf8, size_t len,
 	}
 	switch (f7_ask_key(&f7_pop, a, utf8, len)) {
 	case F7_ASK_ACT:
-		warnx("panel 7: usb %s: %s", f7_pop.port, f7_pop.accept ?
-		    "accepting" : "removing");
-		f7_act(f7_pop.accept ? HELPER_DEVICE_ACCEPT :
-		    HELPER_DEVICE_REMOVE, &f7_pop_u, f7_pop.id,
-		    f7_pop.accept ? f7_pop.pw.pass : NULL);
+		warnx("panel 7: %s %s: %s", f7_bus(&f7_pop_u), f7_pop.port,
+		    f7_pop.accept ? "accepting" : "removing");
+		f7_act(f7_pop_u.tb ? (f7_pop.accept ? HELPER_DEVICE_TB_ACCEPT :
+		    HELPER_DEVICE_TB_REMOVE) : f7_pop.accept ?
+		    HELPER_DEVICE_ACCEPT : HELPER_DEVICE_REMOVE, &f7_pop_u,
+		    f7_pop.id, f7_pop.accept ? f7_pop.pw.pass : NULL);
 		break;
 	case F7_ASK_END:
-		warnx("panel 7: usb %s kept as it was", f7_pop.port);
+		warnx("panel 7: %s %s kept as it was", f7_bus(&f7_pop_u),
+		    f7_pop.port);
 		break;
 	case F7_ASK_DRAW:
 		panel_draw();
@@ -6940,7 +6990,10 @@ f7_ask(bool accept, uint32_t id)
 	int		n = f7_takes(take);
 
 	f7_pop_u = f7u[f7_sel];
-	if (f7_pop_u.vm)
+	if (f7_pop_u.tb)
+		f7_ask_fill_tb(&f7_pop, f7_pop_u.port, id, f7_pop_u.tbv,
+		    f7_pop_u.tbd, accept);
+	else if (f7_pop_u.vm)
 		f7_ask_fill_vm(&f7_pop, &f7_pop_u.rec, id, accept);
 	else if (f7_ask_fill(&f7_pop, "/sys", f7u[f7_sel].port, id, take, n,
 	    accept) != 0) {
@@ -6948,8 +7001,8 @@ f7_ask(bool accept, uint32_t id)
 		    f7u[f7_sel].port);
 		return;
 	}
-	warnx("panel 7: asking to %s usb %s", accept ? "accept" : "remove",
-	    f7_pop.port);
+	warnx("panel 7: asking to %s %s %s", accept ? "accept" : "remove",
+	    f7_bus(&f7_pop_u), f7_pop.port);
 	f7_pop.p.answer = f7_answer;
 	panel_pop = &f7_pop.p;
 }
@@ -7002,7 +7055,7 @@ f7_key(xkb_keysym_t sym, bool real)
 	switch (sym) {
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
-		if (f7_sel >= f7u_n ||
+		if (f7_sel >= f7u_n || f7u[f7_sel].tb ||
 		    f7_detail_open(&f7d, f7u[f7_sel].port) != 0)
 			return;
 		f7d_u = f7u[f7_sel];
@@ -7014,6 +7067,12 @@ f7_key(xkb_keysym_t sym, bool real)
 	case XKB_KEY_a:
 		if (f7_sel >= f7u_wait || !f7_drawn())
 			return;
+		if (f7u[f7_sel].tb && !thunderbolt) {
+			(void)strlcpy(f7_err, "Thunderbolt is off at install",
+			    sizeof(f7_err));
+			panel_draw();
+			return;
+		}
 		f7_ask(true, id);
 		break;
 	case XKB_KEY_d:

@@ -816,6 +816,21 @@ f7_ask_words(struct f7_ask *a, const char *where, const char *cls,
 }
 
 void
+f7_ask_fill_tb(struct f7_ask *a, const char *name, uint32_t id,
+    const char *vendor, const char *device, bool accept)
+{
+	unsigned char	seen[F7_SEEN];
+
+	memset(a, 0, sizeof(*a));
+	memset(seen, 0, sizeof(seen));
+	(void)strlcpy(a->port, name, sizeof(a->port));
+	a->id = id;
+	a->accept = accept;
+	f7_ask_words(a, "  thunderbolt", "a PCIe link", seen, vendor, device,
+	    "");
+}
+
+void
 f7_ask_fill_vm(struct f7_ask *a, const struct bus_dev_usb *u, uint32_t id,
     bool accept)
 {

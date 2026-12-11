@@ -4977,10 +4977,12 @@ world_add(struct world_in *in, int espfd, int sfd, struct world_keys *k,
 		goto out;
 	fprintf(f, "base = dom0\nkeyboard = us\ndisk = only\ntimezone = UTC\n"
 	    "network = dhcp\nrepo = %s\nhostname = %.*s\n"
-	    "allow_hotplug = %s\ndev_vm = %s\npoints = %s\n", in->repo,
+	    "allow_hotplug = %s\ndev_vm = %s\nthunderbolt = %s\n"
+	    "points = %s\n", in->repo,
 	    (int)c->len[KEYS_CONFIG_HOST], (const char *)c->f[KEYS_CONFIG_HOST],
 	    strstr(conf, "\nallow_hotplug\t\t= 1\n") != NULL ? "yes" : "no",
 	    strstr(conf, "\ndev_vm\t\t\t= 1\n") != NULL ? "yes" : "no",
+	    strstr(conf, "\nthunderbolt\t\t= 1\n") != NULL ? "yes" : "no",
 	    strstr(conf, "\npoints\t\t\t= 0\n") != NULL ? "no" : "yes");
 	/* A question that gave nothing: out its own way, nothing written. */
 	if (plan_world(f, in->repo, &in->gpu) != 0) {

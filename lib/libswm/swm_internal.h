@@ -916,6 +916,7 @@ extern bool		disable_border_always;
 extern bool		disable_padding;
 extern bool		disable_padding_always;
 extern bool		allow_hotplug;
+extern bool		thunderbolt;
 extern bool		guru_grab;
 extern bool		boot_log;
 extern int		dom0_net;

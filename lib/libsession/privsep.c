@@ -263,6 +263,7 @@ static struct timespec		screen_notbefore;
  */
 int				privsep_allow_hotplug;
 int				privsep_dev_vm;
+int				privsep_thunderbolt;
 int				privsep_byol;
 int				privsep_byol_peers;
 
@@ -2433,6 +2434,7 @@ handle_net_status(int ctl_fd)
 #define MONITOR_BOOT_MS	11000
 #define MONITOR_BOOT_WAIT	LLONG_MAX	/* no input's CHECK yet */
 static int		uevent_fd = -1;
+static int		monitor_pci_held;	/* device_pci_hold took */
 static long long	monitor_boot_until = MONITOR_BOOT_WAIT;	/* 0: in */
 static int		uevent_relay_open(void);
 static int		monitor_node_dir(char *, size_t);
@@ -2515,20 +2517,20 @@ device_recs_open(int dirfd)
 }
 
 /*
- * u's record (tag as device_rec_id's) put in the table (on) or taken out,
- * the table written whole, then held: none changed when the write fails.
- * One there already is kept, none there is none to take out.  0, or 1
- * when it was not (no swmdata, no master, no room, the write), said.
+ * r, the record of the device who names ("usb 1-2", "thunderbolt 0-1"),
+ * put in the table (on) or taken out, the table written whole, then held:
+ * none changed when the write fails.  One there already is kept, none
+ * there is none to take out.  0, or 1 when it was not (no swmdata, no
+ * master, no room, the write), said.
  */
 static int
-device_rec_put(const struct bus_dev_usb *u, const char *tag, int on)
+device_rec_set(const struct usb_ident *rp, const char *who, int on)
 {
-	struct usb_ident	 r, t[MONITOR_USB_RECS];
+	struct usb_ident	 r = *rp, t[MONITOR_USB_RECS];
 	const char		*why = NULL;
 	size_t			 n = device_nrecs;
 	int			 i;
 
-	device_rec_id(u, tag, &r);
 	i = device_rec_find(&r);
 	if ((on && i >= 0) || (!on && i < 0))
 		return (0);
@@ -2547,15 +2549,27 @@ device_rec_put(const struct bus_dev_usb *u, const char *tag, int on)
 	    n) != 0)
 		why = "not written";
 	if (why != NULL) {
-		warnx("monitor: usb %s %s:%s: its record not %s: %s", u->port,
+		warnx("monitor: %s %s:%s: its record not %s: %s", who,
 		    r.vendor, r.product, on ? "kept" : "removed", why);
 		return (1);
 	}
 	memcpy(device_recs, t, sizeof(t));
 	device_nrecs = n;
-	warnx("monitor: usb %s %s:%s: its record %s", u->port, r.vendor,
-	    r.product, on ? "written" : "removed");
+	warnx("monitor: %s %s:%s: its record %s", who, r.vendor, r.product,
+	    on ? "written" : "removed");
 	return (0);
+}
+
+/* u's record (tag as device_rec_id's) put or taken out: device_rec_set. */
+static int
+device_rec_put(const struct bus_dev_usb *u, const char *tag, int on)
+{
+	struct usb_ident	r;
+	char			who[64];
+
+	device_rec_id(u, tag, &r);
+	(void)snprintf(who, sizeof(who), "usb %s", u->port);
+	return (device_rec_set(&r, who, on));
 }
 
 /*
@@ -2608,6 +2622,193 @@ device_floor_scan(const char *sysroot)
 	return (usb_floor_scan(&monitor_floor, sysroot, "monitor") < 0 ? -1 :
 	    0);
 }
+
+/*
+ * Thunderbolt: a device is let in only with thunderbolt = 1, the PCI bus
+ * held (monitor_pci_held, device_pci_hold's at the boot's settle's close),
+ * and each domain held by the firmware (monitor_tb_safe, tb_domains_safe's
+ * at the boot's start).  monitor_tb_ok says so.
+ */
+static int	monitor_tb_safe = -1;
+
+_Static_assert(HELPER_DEVICE_TB == USB_ID_LEN, "a DEVICE's tb is an identity");
+
+/* Whether a DEVICE mode accepts, removes, is a Thunderbolt device's. */
+static int
+device_mode_accept(uint32_t mode)
+{
+	return (mode == HELPER_DEVICE_ACCEPT ||
+	    mode == HELPER_DEVICE_TB_ACCEPT);
+}
+
+static int
+device_mode_remove(uint32_t mode)
+{
+	return (mode == HELPER_DEVICE_REMOVE ||
+	    mode == HELPER_DEVICE_TB_REMOVE);
+}
+
+static int
+device_mode_tb(uint32_t mode)
+{
+	return (mode == HELPER_DEVICE_TB_ACCEPT ||
+	    mode == HELPER_DEVICE_TB_REMOVE);
+}
+
+static int
+monitor_tb_ok(void)
+{
+	return (privsep_thunderbolt && monitor_pci_held &&
+	    monitor_tb_safe == 0);
+}
+
+int
+device_tb_domains(const char *sysroot)
+{
+	if ((monitor_tb_safe = tb_domains_safe(sysroot)) == 1 &&
+	    privsep_thunderbolt)
+		mon_async_raise(&monitor_alerts, ALERT_TB_UNSAFE,
+		    ALERT_OBJ_NONE, NULL, (uint64_t)monitor_now_ms());
+	return (monitor_tb_safe);
+}
+
+/*
+ * The devices let in this boot, each by its identity (tb_ident's id): by
+ * its record (device_tb_come) or by F7 (device_tb_accept), whether its
+ * record was written or not.  A device in that is on no list here is
+ * one the dom0 did not let in.
+ */
+#define MONITOR_TB_IN	16
+static uint8_t	monitor_tb_in[MONITOR_TB_IN][USB_ID_LEN];
+static size_t	monitor_tb_nin;
+
+/* d's place on the list: its index, or -1. */
+static int
+device_tb_in(const struct tb_dev *d)
+{
+	struct usb_ident	r;
+	size_t			i;
+
+	if (!d->known)
+		return (-1);
+	tb_ident(d, &r);
+	for (i = 0; i < monitor_tb_nin; i++)
+		if (memcmp(monitor_tb_in[i], r.id, USB_ID_LEN) == 0)
+			return ((int)i);
+	return (-1);
+}
+
+/* d put on the list (on) or off it.  0, or -1 when the list is full. */
+static int
+device_tb_put(const struct tb_dev *d, int on)
+{
+	struct usb_ident	r;
+	int			i = device_tb_in(d);
+
+	if (!on) {
+		/* The last in its place. */
+		if (i >= 0 && (size_t)i != --monitor_tb_nin)
+			memcpy(monitor_tb_in[i], monitor_tb_in[monitor_tb_nin],
+			    USB_ID_LEN);
+		return (0);
+	}
+	if (i >= 0)
+		return (0);
+	if (monitor_tb_nin == MONITOR_TB_IN) {
+		warnx("monitor: thunderbolt %s: %d devices in: no more",
+		    d->name, MONITOR_TB_IN);
+		return (-1);
+	}
+	tb_ident(d, &r);
+	memcpy(monitor_tb_in[monitor_tb_nin++], r.id, USB_ID_LEN);
+	return (0);
+}
+
+/* Whether d has a record: 1 or 0. */
+static int
+device_tb_rec(const struct tb_dev *d)
+{
+	struct usb_ident	r;
+
+	if (device_nrecs == 0 || !d->known)
+		return (0);
+	tb_ident(d, &r);
+	return (device_rec_find(&r) >= 0);
+}
+
+/*
+ * A Thunderbolt device come (an add, or each one at the settle's close):
+ * with Thunderbolt on (monitor_tb_ok), one let in this boot, or with a
+ * record, is put on the list and let in, its tunnel built, its functions
+ * held by the PCI hold.  One in that is neither -- a tunnel the firmware
+ * built before the boot -- has its link taken down; one whose link does
+ * not come down leaves Thunderbolt not safe for the boot
+ * (ALERT_TB_UNSAFE).
+ */
+static void
+device_tb_come(struct tb_dev *d, void *arg)
+{
+	(void)arg;
+	if (monitor_tb_ok() && (device_tb_in(d) >= 0 || device_tb_rec(d)) &&
+	    device_tb_put(d, 1) == 0) {
+		if (!d->authorized && tb_let(d, 1) == 0)
+			warnx("monitor: thunderbolt %s %04x:%04x: approved: "
+			    "let in", d->name, d->vendor, d->device);
+		return;
+	}
+	if (!d->authorized)
+		return;
+	if (tb_let(d, 0) == 0) {
+		warnx("monitor: thunderbolt %s %04x:%04x: in, not let in: "
+		    "its link down", d->name, d->vendor, d->device);
+		return;
+	}
+	warnx("monitor: thunderbolt %s %04x:%04x: in, not let in, its link "
+	    "stays: Thunderbolt not safe", d->name, d->vendor, d->device);
+	monitor_tb_safe = 1;
+	mon_async_raise(&monitor_alerts, ALERT_TB_UNSAFE, ALERT_OBJ_NONE, NULL,
+	    (uint64_t)monitor_now_ms());
+}
+
+int
+device_tb_accept(const char *sysroot, const char *name, uint32_t id,
+    const uint8_t *ident, uint32_t mode)
+{
+	struct usb_ident	r;
+	struct tb_dev		d;
+	char			who[64];
+	int			rv = 1;
+
+	if (!device_mode_tb(mode) || tb_open(sysroot, name, &d) != 0)
+		return (1);
+	tb_ident(&d, &r);
+	/* The device F7 showed, at name now: its ids and its identity. */
+	if (!d.known || id != ((uint32_t)d.vendor << 16 | d.device) ||
+	    memcmp(r.id, ident, USB_ID_LEN) != 0)
+		goto out;
+	(void)snprintf(who, sizeof(who), "thunderbolt %s", name);
+	if (device_mode_remove(mode)) {
+		if (device_rec_set(&r, who, 0) != 0)
+			goto out;
+		rv = 0;
+		(void)device_tb_put(&d, 0);
+		if (d.authorized && tb_let(&d, 0) != 0)
+			warnx("monitor: thunderbolt %s: its link stays until "
+			    "it is pulled", name);
+		goto out;
+	}
+	if (d.authorized || !monitor_tb_ok() || device_tb_put(&d, 1) != 0)
+		goto out;
+	if (tb_let(&d, 1) != 0) {
+		(void)device_tb_put(&d, 0);
+		goto out;
+	}
+	rv = device_rec_set(&r, who, 1) != 0 ? HELPER_DEVICE_UNRECORDED : 0;
+out:
+	tb_close(&d);
+	return (rv);
+}
+
 
 /* Whether dev.vm's device u has a record: 0, or 1 for no. */
 static int
@@ -2706,20 +2907,31 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
 
 /*
  * A kernel uevent's payload after the boot's start (privsep.h): 1 to
- * re-send it, 0 not.  A root hub's add held at once; a USB device's add
- * judged (usb_floor_admit, boot: in the settle); the usb subsystem's are
- * never re-sent.  The input subsystem's: every remove (libinput keeps a
- * dead device's syspath otherwise, and takes no new one on it), and an
- * event node's add that is kept (usb_floor_kept).
+ * re-send it, 0 not.  A Thunderbolt device's add judged by its record
+ * (device_tb_come), never re-sent.  A root hub's add held at once; a USB
+ * device's add judged (usb_floor_admit, boot: in the settle); the usb
+ * subsystem's are never re-sent.  The input subsystem's: every remove
+ * (libinput keeps a dead device's syspath otherwise, and takes no new one
+ * on it), and an event node's add that is kept (usb_floor_kept).
  */
 int
 device_uevent(const char *sysroot, const char *buf, size_t len, int boot)
 {
+	struct tb_dev	 tbd;
 	const char	*p, *action, *subsys, *name;
 	enum usb_why	 why;
 
 	action = sys_uevent_field(buf, len, "ACTION");
 	subsys = sys_uevent_field(buf, len, "SUBSYSTEM");
+	if (strcmp(subsys, "thunderbolt") == 0) {
+		if (strcmp(action, "add") == 0 &&
+		    (p = strrchr(sys_uevent_field(buf, len, "DEVPATH"),
+		    '/')) != NULL && tb_open(sysroot, p + 1, &tbd) == 0) {
+			device_tb_come(&tbd, (void *)(uintptr_t)sysroot);
+			tb_close(&tbd);
+		}
+		return (0);
+	}
 	if (strcmp(subsys, "usb") == 0) {
 		if (strcmp(action, "add") != 0 ||
 		    strcmp(sys_uevent_field(buf, len, "DEVTYPE"),
@@ -2755,9 +2967,9 @@ device_pass(uint32_t mode, char *pass, size_t len,
 	int	rv, throttled = 0;
 
 	if (n == len || n > KEYS_SCREEN_PASS_MAX ||
-	    (mode != HELPER_DEVICE_ACCEPT && n != 0))
+	    (!device_mode_accept(mode) && n != 0))
 		rv = 1;
-	else if (mode != HELPER_DEVICE_ACCEPT || check == NULL)
+	else if (!device_mode_accept(mode) || check == NULL)
 		rv = 0;
 	else if (check(pass, &throttled))
 		rv = 0;
@@ -2817,8 +3029,11 @@ handle_device(int ctl_fd)
 {
 	static const char	*what[] = { "a bad mode", "a bad mode",
 				    "check", "a bad mode", "a bad mode", "accept",
-				    "a bad mode", "remove", "kept" };
+				    "a bad mode", "remove", "kept",
+				    "thunderbolt accept",
+				    "thunderbolt remove" };
 	struct helper_device	body;
+	static const uint8_t	zero[HELPER_DEVICE_TB];
 	long long		now;
 	int			no = 1, plain, vm, bad, accept, pw;
 
@@ -2839,8 +3054,11 @@ handle_device(int ctl_fd)
 	bad = vm && (body.name[0] != '\0' ||
 	    bus_msg_validate_dev_usb(&body.vm) != 0 ||
 	    !sys_usb_port_ok(body.vm.port));
+	/* tb a Thunderbolt mode's alone: zeros in every other. */
+	bad = bad || (!device_mode_tb(body.mode) &&
+	    memcmp(body.tb, zero, sizeof(zero)) != 0);
 	/* An ACCEPT is the box's init's, at any time: its password guards it. */
-	accept = body.mode == HELPER_DEVICE_ACCEPT && monitor_time_init;
+	accept = device_mode_accept(body.mode) && monitor_time_init;
 	pw = device_pass(body.mode, body.pass, sizeof(body.pass),
 	    accept && !bad ? monitor_pass_check : NULL);
 	if (bad || pw == 1)
@@ -2853,8 +3071,11 @@ handle_device(int ctl_fd)
 		/* An input's CHECK in the settle holds it open. */
 		if (!vm && monitor_boot_until != 0)
 			monitor_boot_until = now + MONITOR_BOOT_MS;
-	} else if (accept || (body.mode == HELPER_DEVICE_REMOVE &&
-	    monitor_time_init))
+	} else if (!vm && device_mode_tb(body.mode) && monitor_time_init)
+		no = device_tb_accept("/sys", body.name, body.id, body.tb,
+		    body.mode);
+	else if ((accept || device_mode_remove(body.mode)) &&
+	    monitor_time_init)
 		no = vm ? device_vm_accept(&body.vm, body.id, body.mode) :
 		    device_accept("/sys", body.name, body.id, body.mode);
 	else if (plain && body.mode == HELPER_DEVICE_KEPT &&
@@ -2864,7 +3085,7 @@ handle_device(int ctl_fd)
 	warnx("monitor: device %s%s: %s: %s", body.vm.port[0] != '\0' ?
 	    "dev.vm " : "", body.vm.port[0] == '\0' ? body.name :
 	    sys_usb_port_ok(body.vm.port) ? body.vm.port : "?",
-	    body.mode <= HELPER_DEVICE_KEPT ? what[body.mode] : what[0],
+	    body.mode <= HELPER_DEVICE_TB_REMOVE ? what[body.mode] : what[0],
 	    no == 0 ? "yes" : no == HELPER_DEVICE_UNRECORDED ?
 	    "yes, for this boot only" : no == HELPER_DEVICE_PASS_WRONG ?
 	    "no: the password is wrong" : no == HELPER_DEVICE_PASS_WAIT ?
@@ -3638,19 +3859,8 @@ device_pci_hold(const char *sysroot)
 	    sys_line(sysroot, "bus/pci/drivers_autoprobe", v, sizeof(v)) != 0 ||
 	    strcmp(v, "0") != 0)
 		return (-1);
+	monitor_pci_held = 1;
 	return (0);
-}
-
-/* Whether each Thunderbolt domain is held (device_tb_domains): 0, 1, -1. */
-static int	monitor_tb_safe = -1;
-
-int
-device_tb_domains(const char *sysroot)
-{
-	if ((monitor_tb_safe = tb_domains_safe(sysroot)) == 1)
-		mon_async_raise(&monitor_alerts, ALERT_TB_UNSAFE,
-		    ALERT_OBJ_NONE, NULL, (uint64_t)monitor_now_ms());
-	return (monitor_tb_safe);
 }
 
 /*
@@ -11536,7 +11746,11 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 				    ALERT_OBJ_NONE, NULL,
 				    (uint64_t)monitor_now_ms());
 			else
-				warnx("monitor: pci: a new function waits, held");
+				warnx("monitor: pci: a new function waits, "
+				    "held");
+			/* Each Thunderbolt device: let in, or its link down. */
+			tb_each("/sys", device_tb_come,
+			    (void *)(uintptr_t)"/sys");
 		}
 		monitor_devvm_tick();
 		pfd[5].fd = net_trunk_wants_write(&monitor_trunk) ?

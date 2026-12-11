@@ -2140,8 +2140,8 @@ privsep_sleep_line(char *msg, size_t len, const char *err)
 
 void
 privsep_async_device(const char *name, const struct bus_dev_usb *vm,
-    uint32_t mode, uint32_t id, const char *pass, privsep_done_fn done,
-    void *arg)
+    const uint8_t *tb, uint32_t mode, uint32_t id, const char *pass,
+    privsep_done_fn done, void *arg)
 {
 	struct helper_device	body;
 
@@ -2150,6 +2150,8 @@ privsep_async_device(const char *name, const struct bus_dev_usb *vm,
 	body.id = id;
 	if (vm != NULL)
 		body.vm = *vm;
+	if (tb != NULL)
+		memcpy(body.tb, tb, sizeof(body.tb));
 	if (strlcpy(body.name, name, sizeof(body.name)) >= sizeof(body.name) ||
 	    (pass != NULL && strlcpy(body.pass, pass, sizeof(body.pass)) >=
 	    sizeof(body.pass))) {

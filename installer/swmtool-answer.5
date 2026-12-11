@@ -200,6 +200,14 @@ or
 plugged in after boot.
 Any other device waits for F7 either way.
 A byol plan with it is refused: byol's is its own OS's policy.
+.It Ic thunderbolt
+.Li yes
+or
+.Li no
+(the default): whether the appliance lets in a Thunderbolt device, each
+one after its approval in F7
+.Pq Xr scrotwmos.conf 5 .
+A byol plan with it is refused.
 .It Ic dev_vm
 .Li yes
 or

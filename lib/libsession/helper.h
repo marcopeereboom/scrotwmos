@@ -53,7 +53,8 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		75	/* v75: DEVICE's SCAN and END gone;
+#define HELPER_VERSION		76	/* v76: DEVICE's TB_ACCEPT, TB_REMOVE;
+					 * v75: DEVICE's SCAN and END gone;
 					 * v74: DEVICE's TAKE and SHUT gone;
 					 * v73: DEVICE's pass, ACCEPT's;
 					 * v72: DEVVM_UPLINK, SETTINGS' devvm;
@@ -787,8 +788,14 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
  * the world's password, pass, checked under the screen's backoff before
  * anything is done: HELPER_DEVICE_PASS_WRONG, or HELPER_DEVICE_PASS_WAIT
  * when the backoff holds.  Every other mode's pass is empty, or the
- * request is refused; the monitor wipes it at once.  Modes 1, 3, 4 and 6
- * are none.
+ * request is refused; the monitor wipes it at once.  TB_ACCEPT and
+ * TB_REMOVE: a Thunderbolt device's (name "0-1", id vendor << 16 |
+ * device, tb its identity as F7 read it, tb_ident's), as ACCEPT's and
+ * REMOVE's, only of the device F7 showed; TB_ACCEPT with the password,
+ * only with thunderbolt = 1, the PCI bus held and the firmware holding
+ * its domain: authorized, its record written in the same table; a
+ * REMOVE's record dropped, and its link down where the domain can.  tb
+ * is zeros in every other mode.  Modes 1, 3, 4 and 6 are none.
  */
 #define HELPER_DEVICE_UNRECORDED	2
 #define HELPER_DEVICE_PASS_WRONG	3
@@ -797,7 +804,10 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
 #define HELPER_DEVICE_ACCEPT	5
 #define HELPER_DEVICE_REMOVE	7
 #define HELPER_DEVICE_KEPT	8
+#define HELPER_DEVICE_TB_ACCEPT	9
+#define HELPER_DEVICE_TB_REMOVE	10
 #define HELPER_DEVICE_NAME	32
+#define HELPER_DEVICE_TB	32	/* USB_ID_LEN */
 
 /*
  * SCREEN_SCENE: the sessions whose sources the screen's last SCENEs held,
@@ -1121,10 +1131,12 @@ struct helper_device {
 	uint32_t		id;	/* ACCEPT's vendor << 16 | product */
 	char			name[HELPER_DEVICE_NAME];	/* NUL-terminated */
 	struct bus_dev_usb	vm;	/* dev.vm's device; port "": none */
+	uint8_t			tb[HELPER_DEVICE_TB];	/* TB_ modes' */
 	char			pass[HELPER_PASS];	/* ACCEPT's */
 };
 _Static_assert(sizeof(struct helper_device) ==
-    8 + HELPER_DEVICE_NAME + sizeof(struct bus_dev_usb) + HELPER_PASS,
+    8 + HELPER_DEVICE_NAME + sizeof(struct bus_dev_usb) + HELPER_DEVICE_TB +
+    HELPER_PASS,
     "helper_device is packed");
 
 /*

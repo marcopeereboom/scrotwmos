@@ -3312,7 +3312,7 @@ devvm_check(void)
 		if (!devvm.usbs.asked[i] && !devvm.usbs.d[i].authorized) {
 			devvm.usbs.asked[i] = true;
 			devvm_asked = devvm.usbs.d[i];
-			privsep_async_device("", &devvm_asked,
+			privsep_async_device("", &devvm_asked, NULL,
 			    HELPER_DEVICE_CHECK, 0, NULL, devvm_check_done,
 			    NULL);
 			return;

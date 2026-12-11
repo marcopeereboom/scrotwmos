@@ -7277,8 +7277,8 @@ new_input_handler(struct wl_listener *listener, void *data)
 		h->device = device;
 		h->destroy.notify = input_held_gone;
 		wl_signal_add(&device->events.destroy, &h->destroy);
-		privsep_async_device(sys, NULL, HELPER_DEVICE_CHECK, 0, NULL,
-		    input_held_done, h);
+		privsep_async_device(sys, NULL, NULL, HELPER_DEVICE_CHECK, 0,
+		    NULL, input_held_done, h);
 		return;
 	}
 	input_rec_add(device, sys, swm_is_pid1 && !allow_hotplug);
@@ -10685,6 +10685,9 @@ main(int argc, char **argv)
 		    "allow_hotplug");
 		/* And whether to hold the xHCIs with no input for dev.vm. */
 		privsep_dev_vm = conf_early_bool(conf_file, "dev_vm");
+		/* And whether a Thunderbolt device may be let in. */
+		privsep_thunderbolt = conf_early_bool(conf_file,
+		    "thunderbolt");
 		/* Whether to take a wired address itself (net_dhcp). */
 		privsep_dhcp = dn.dhcp;
 		/* Whether to keep points of the homes: on but for 0. */

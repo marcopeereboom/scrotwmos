@@ -1737,6 +1737,9 @@ ask_advanced(FILE *f, int dom0, const char *fetch, int *advp)
 			fprintf(f, "allow_hotplug  = %s\n", wizard_yes("Take a "
 			    "keyboard plugged in after boot?", 0) ? "yes" :
 			    "no");
+		if (dom0)
+			fprintf(f, "thunderbolt    = %s\n", wizard_yes("Use "
+			    "Thunderbolt devices?", 0) ? "yes" : "no");
 		/*
 		 * The swap, a dom0's or a byol's, auto by default (the RAM
 		 * and a tenth: room for a dump of all of RAM); install

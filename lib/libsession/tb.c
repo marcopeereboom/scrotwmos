@@ -14,17 +14,161 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-/* tb.c -- the Thunderbolt domains read: see tb.h. */
+/* tb.c -- the Thunderbolt devices and domains read and let in: see tb.h. */
+
+#define _GNU_SOURCE	/* O_PATH */
 
 #include "lib/libsession/tb.h"
 #include "lib/libsession/sysfs.h"
+#include "lib/libcompat/strl.h"
+#include "lib/libdigest/sha256.h"
 
 #include <dirent.h>
 #include <err.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+
+int
+tb_name_ok(const char *name)
+{
+	const char	*route = strchr(name, '-');
+	size_t		 n = strlen(name);
+
+	if (n < 3 || n >= TB_NAME || route == NULL || route == name ||
+	    strspn(name, "0123456789") != (size_t)(route - name))
+		return (0);
+	route++;
+	return (route[0] != '\0' &&
+	    strspn(route, "0123456789abcdef") == strlen(route) &&
+	    strspn(route, "0") != strlen(route));
+}
+
+/*
+ * The open directory as a path the sysfs readers take: through
+ * /proc/self/fd, the open directory itself, never a look-up of its name
+ * again.  0, or -1.
+ */
+static int
+tb_dir(const struct tb_dev *d, char *path, size_t len)
+{
+	return (snprintf(path, len, "/proc/self/fd/%d", d->dir) < (int)len ?
+	    0 : -1);
+}
+
+/* An id as the kernel prints it ("0x8086") into *id: 0, or -1. */
+static int
+tb_id(const char *dir, const char *file, uint16_t *id)
+{
+	unsigned long	 n;
+	char		 v[16], *end;
+
+	if (sys_line(dir, file, v, sizeof(v)) != 0)
+		return (-1);
+	n = strtoul(v, &end, 16);
+	if (end == v || *end != '\0' || n > 0xffff)
+		return (-1);
+	*id = (uint16_t)n;
+	return (0);
+}
+
+int
+tb_open(const char *sysroot, const char *name, struct tb_dev *d)
+{
+	char	path[PATH_MAX], v[4];
+
+	memset(d, 0, sizeof(*d));
+	d->dir = -1;
+	if (!tb_name_ok(name) || snprintf(path, sizeof(path),
+	    "%s/bus/thunderbolt/devices/%s", sysroot, name) >=
+	    (int)sizeof(path) || (d->dir = open(path,
+	    O_PATH | O_DIRECTORY | O_CLOEXEC)) == -1)
+		return (-1);
+	(void)strlcpy(d->name, name, sizeof(d->name));
+	if (tb_dir(d, path, sizeof(path)) != 0 ||
+	    sys_line(path, "authorized", v, sizeof(v)) != 0) {
+		tb_close(d);
+		return (-1);
+	}
+	d->authorized = strcmp(v, "0") != 0;
+	d->known = tb_id(path, "vendor", &d->vendor) == 0 &&
+	    tb_id(path, "device", &d->device) == 0 &&
+	    sys_line(path, "unique_id", d->unique_id,
+	    sizeof(d->unique_id)) == 0 && d->unique_id[0] != '\0';
+	(void)sys_text(path, "vendor_name", d->vendor_name,
+	    sizeof(d->vendor_name));
+	(void)sys_text(path, "device_name", d->device_name,
+	    sizeof(d->device_name));
+	return (0);
+}
+
+void
+tb_close(struct tb_dev *d)
+{
+	if (d->dir != -1)
+		(void)close(d->dir);
+	d->dir = -1;
+}
+
+void
+tb_each(const char *sysroot, void (*fn)(struct tb_dev *, void *), void *arg)
+{
+	struct tb_dev	 d;
+	struct dirent	*de;
+	DIR		*dp;
+	char		 dir[PATH_MAX];
+
+	if (snprintf(dir, sizeof(dir), "%s/bus/thunderbolt/devices",
+	    sysroot) >= (int)sizeof(dir) || (dp = opendir(dir)) == NULL)
+		return;
+	while ((de = readdir(dp)) != NULL) {
+		if (tb_open(sysroot, de->d_name, &d) != 0)
+			continue;
+		fn(&d, arg);
+		tb_close(&d);
+	}
+	(void)closedir(dp);
+}
+
+void
+tb_ident(const struct tb_dev *d, struct usb_ident *r)
+{
+	struct sha256_ctx	c;
+
+	memset(r, 0, sizeof(*r));
+	(void)snprintf(r->vendor, sizeof(r->vendor), "%04x", d->vendor);
+	(void)snprintf(r->product, sizeof(r->product), "%04x", d->device);
+	sha256_init(&c);
+	sha256_update(&c, "tb", sizeof("tb"));
+	sha256_update(&c, d->unique_id, strlen(d->unique_id) + 1);
+	sha256_update(&c, r->vendor, strlen(r->vendor) + 1);
+	sha256_update(&c, r->product, strlen(r->product) + 1);
+	sha256_update(&c, d->vendor_name, strlen(d->vendor_name) + 1);
+	sha256_update(&c, d->device_name, strlen(d->device_name) + 1);
+	sha256_final(&c, r->id);
+}
+
+int
+tb_let(struct tb_dev *d, int on)
+{
+	char	dir[PATH_MAX], path[PATH_MAX];
+
+	if (tb_dir(d, dir, sizeof(dir)) != 0 || snprintf(path, sizeof(path),
+	    "%s/authorized", dir) >= (int)sizeof(path)) {
+		warnx("thunderbolt %s: authorized: no path", d->name);
+		return (-1);
+	}
+	if (sys_put(path, on ? "1" : "0") != 0) {
+		warn("thunderbolt %s: authorized %d", d->name, on);
+		return (-1);
+	}
+	d->authorized = on;
+	return (0);
+}
 
 /* Whether a boot_acl line names no device: its slots, commas, all empty. */
 static int

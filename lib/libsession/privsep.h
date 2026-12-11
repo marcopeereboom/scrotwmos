@@ -193,6 +193,12 @@ extern char	privsep_rescue[PRIVSEP_RESCUE_MAX];
  * closed: unset or 0 is off.
  */
 extern int	privsep_dev_vm;
+/*
+ * thunderbolt = 1 in dom0.conf (default 0): a Thunderbolt device may be
+ * approved in F7, and one with a record is let in.  Set before
+ * privsep_init().  Fail closed: unset or 0 is off.
+ */
+extern int	privsep_thunderbolt;
 
 /*
  * points in dom0.conf: whether the monitor keeps a home's points.  Set
@@ -397,12 +403,14 @@ void	privsep_async_sleep(char *why, privsep_done_fn, void *);
 void	privsep_async_end(privsep_done_fn, void *);
 void	privsep_sleep_line(char *msg, size_t len, const char *err);
 /*
- * DEVICE of name, or with vm not NULL of that dev.vm device (name ""); an
- * ACCEPT's pass the world's password, NULL for every other mode.
+ * DEVICE of name, or with vm not NULL of that dev.vm device (name ""); tb
+ * a Thunderbolt device's identity as read (tb_ident's id), NULL for
+ * none; an ACCEPT's pass the world's password, NULL for every other
+ * mode.
  */
 void	privsep_async_device(const char *name, const struct bus_dev_usb *vm,
-	    uint32_t mode, uint32_t id, const char *pass, privsep_done_fn,
-	    void *);
+	    const uint8_t *tb, uint32_t mode, uint32_t id, const char *pass,
+	    privsep_done_fn, void *);
 void	privsep_async_screen_scene(const char *const *names, size_t n,
 	    privsep_done_fn, void *);
 void	privsep_async_gpu_approve(const char *addr, uint16_t vendor,
@@ -579,7 +587,8 @@ int	device_uevent(const char *sysroot, const char *buf, size_t len,
  * driver bound: drivers_autoprobe 0 under sysroot, so a function that
  * comes later -- a Thunderbolt device's, a PCIe hotplug slot's -- binds no
  * dom0 driver; the monitor binds each by its own probe (driver_override,
- * drivers_probe).  0, or -1 when it does not hold.  XXX: a boot driver
+ * drivers_probe); a Thunderbolt device may be let in from then on.  0, or
+ * -1 when it does not hold.  XXX: a boot driver
  * that defers its probe past the settle is not tried again.
  */
 int	device_pci_hold(const char *sysroot);
@@ -603,6 +612,13 @@ void	device_gpu_gate(const char *sysroot);
 void	device_devvm_hold(const char *sysroot, int on);
 int	device_accept(const char *sysroot, const char *port, uint32_t id,
 	    uint32_t mode);
+/*
+ * A Thunderbolt device's TB_ACCEPT or TB_REMOVE (helper.h), name its
+ * ("0-1"), of that id and identity (tb_ident's id): 0, 1 for no, or
+ * HELPER_DEVICE_UNRECORDED.
+ */
+int	device_tb_accept(const char *sysroot, const char *name, uint32_t id,
+	    const uint8_t *ident, uint32_t mode);
 /* dev.vm's device's ACCEPT or REMOVE, of that id, as device_accept's. */
 int	device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode);
 /*

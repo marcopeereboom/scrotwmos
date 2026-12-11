@@ -75,7 +75,7 @@
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SWMTOOL="${1:-$ROOT/build/installer/swmtool}"
 . "$ROOT/regress/tally.sh"
-PLAN=84
+PLAN=85
 
 [ -x "$SWMTOOL" ] || skip "swmtool not built (make -C installer)"
 
@@ -633,7 +633,8 @@ grep -qx "serial_console = ttyS0,115200" "$W/byol.plan" &&
     grep -qx "swap           = 4G" "$W/byol.plan" &&
     grep -qx "swap_fill      = no" "$W/byol.plan" &&
     grep -qx "dark           = no" "$W/byol.plan" &&
-    ! grep -q "allow_hotplug\|Hotplug" "$W/byol.plan" "$W/byol.out" &&
+    ! grep -q "allow_hotplug\|Hotplug\|hunderbolt" "$W/byol.plan" \
+    "$W/byol.out" &&
     grep -qx "repo           = https://repo-fastly.voidlinux.org/current" \
     "$W/byol.plan" &&
     pass "byol: the advanced answers are written" ||
@@ -749,9 +750,9 @@ wizard "$W/rdir.in" "$W/rdir.out" "$W/rdir.plan"
 on_media
 
 # --- dom0's advanced repo: the worlds' packages, so the glibc mirror ------
-# swap (a size here) and swap_fill (no here) asked after allow_hotplug,
-# a dom0's only.
-printf '%s\n' "" "" yes "" 8G no "" "" a b "" "" "" "" "" "" "" "" done \
+# swap (a size here) and swap_fill (no here) asked after allow_hotplug
+# and thunderbolt, a dom0's only.
+printf '%s\n' "" "" yes "" "" 8G no "" "" a b "" "" "" "" "" "" "" "" done \
     > "$W/dom0r.in"
 wizard "$W/dom0r.in" "$W/dom0r.out" "$W/dom0r.plan"
 [ "$_rc" = 0 ] &&
@@ -759,6 +760,10 @@ wizard "$W/dom0r.in" "$W/dom0r.out" "$W/dom0r.plan"
     "$W/dom0r.plan" &&
     pass "dom0: the advanced repo defaults to the glibc mirror (worlds)" ||
     { show "$W/dom0r.plan"; fail "dom0: the advanced repo default is wrong"; }
+grep -q "Use Thunderbolt devices? \[no\] " "$W/dom0r.out" &&
+    grep -qx "thunderbolt    = no" "$W/dom0r.plan" &&
+    pass "dom0: advanced asks thunderbolt, no by default, writes it" ||
+    { show "$W/dom0r.out"; fail "dom0: thunderbolt not asked or not written"; }
 grep -q "Fill the swap with random data? \[yes\] " "$W/dom0r.out" &&
     ! grep -q "earlier system" "$W/dom0r.out" &&
     grep -qx "swap_fill      = no" "$W/dom0r.plan" &&
@@ -768,7 +773,7 @@ grep -q "Fill the swap with random data? \[yes\] " "$W/dom0r.out" &&
     ! grep -q serial_console "$W/dom0r.plan" &&
     pass "dom0: advanced asks no serial console, byol's alone" ||
     { show "$W/dom0r.out"; fail "dom0: the serial console was asked"; }
-printf '%s\n' "" "" yes "" "" "" "" "" a b "" "" "" "" "" "" "" "" done \
+printf '%s\n' "" "" yes "" "" "" "" "" "" a b "" "" "" "" "" "" "" "" done \
     > "$W/dom0f.in"
 wizard "$W/dom0f.in" "$W/dom0f.out" "$W/dom0f.plan"
 [ "$_rc" = 0 ] && grep -qx "swap_fill      = yes" "$W/dom0f.plan" &&
@@ -780,7 +785,7 @@ grep -qx "swap           = 8G" "$W/dom0r.plan" &&
     { show "$W/dom0r.plan";
       fail "dom0: the swap size not asked or not written"; }
 # A bad size is asked again; none asks no fill.
-printf '%s\n' "" "" yes "" 7 none "" "" a b "" "" "" "" "" "" "" "" done \
+printf '%s\n' "" "" yes "" "" 7 none "" "" a b "" "" "" "" "" "" "" "" done \
     > "$W/dom0n.in"
 wizard "$W/dom0n.in" "$W/dom0n.out" "$W/dom0n.plan"
 [ "$_rc" = 0 ] && grep -qx "swap           = none" "$W/dom0n.plan" &&
@@ -835,7 +840,7 @@ ln -s ../../sdm "$W/dev/disk/by-id/usb-Stick_SM-0:0"
 ln -s ../../sdz "$W/dev1/disk/by-id/ata-Fixture_Disk_SZ"
 # After the worlds: the install disk, the SATA disk, the stick and the
 # disk with no name each refused by name, then sdu, its serial's link.
-printf '%s\n' "" "" yes "" "" "" "" "" a b "" "" "" "" "" "" "" "" done \
+printf '%s\n' "" "" yes "" "" "" "" "" "" a b "" "" "" "" "" "" "" "" done \
     sdz sdx sdm sdv sdu > "$W/bk.in"
 SYS="$W/bsys" DEVROOT="$W/dev" wizard "$W/bk.in" "$W/bk.out" "$W/bk.plan"
 [ "$_rc" = 0 ] && grep -q "Backup disk? (sdu or none) \[none\] " "$W/bk.out" &&
@@ -849,7 +854,7 @@ SYS="$W/bsys" DEVROOT="$W/dev" wizard "$W/bk.in" "$W/bk.out" "$W/bk.plan"
     "backup_disk    = /dev/disk/by-id/usb-WD_Elements_SU-0:0" ] &&
     pass "dom0: a USB backup disk asked after the worlds, by-id in the plan" ||
     { show "$W/bk.out"; fail "dom0: the backup disk not asked or not written"; }
-printf '%s\n' "" "" yes "" "" "" "" "" a b "" "" "" "" "" "" "" "" done "" \
+printf '%s\n' "" "" yes "" "" "" "" "" "" a b "" "" "" "" "" "" "" "" done "" \
     > "$W/bkn.in"
 SYS="$W/bsys" DEVROOT="$W/dev" wizard "$W/bkn.in" "$W/bkn.out" "$W/bkn.plan"
 [ "$_rc" = 0 ] && grep -q "Backup disk? (" "$W/bkn.out" &&
@@ -857,10 +862,10 @@ SYS="$W/bsys" DEVROOT="$W/dev" wizard "$W/bkn.in" "$W/bkn.out" "$W/bkn.plan"
     pass "dom0: backup disk none by default, no key" ||
     { show "$W/bkn.out"; fail "dom0: backup disk none wrote a key"; }
 # No second USB disk by id; no advanced; an A/B world a VM: none asked.
-printf '%s\n' "" "" yes "" "" "" "" "" a b "" "" "" "" "" "" "" "" done \
+printf '%s\n' "" "" yes "" "" "" "" "" "" a b "" "" "" "" "" "" "" "" done \
     > "$W/bk1.in"
 SYS="$W/bsys" DEVROOT="$W/dev1" wizard "$W/bk1.in" "$W/bk1.out" "$W/bk1.plan"
-printf '%s\n' "" "" yes "" "" "" "" "" a b vm "" "" "" "" "" "" done \
+printf '%s\n' "" "" yes "" "" "" "" "" "" a b vm "" "" "" "" "" "" done \
     > "$W/bkv.in"
 SYS="$W/bsys" DEVROOT="$W/dev" wizard "$W/bkv.in" "$W/bkv.out" "$W/bkv.plan"
 [ "$_rc" = 0 ] && ! grep -q "Backup disk" "$W/bk1.out" "$W/dom0r.out" \
@@ -882,7 +887,7 @@ MEDIA_BASE=
 # --- other packages: a repo on a path; no network --------------------------
 # A path's own index is asked (nothing fetched); a name not there, again.
 # A path with no nonfree is no fault: a name only there is not found.
-printf '%s\n' "" "" yes "" "" "" "$W/repo-dir" "" a b "" "" "" \
+printf '%s\n' "" "" yes "" "" "" "" "$W/repo-dir" "" a b "" "" "" \
     "" nosuch nvidia-libs htop "" "" "" "" done > "$W/appdir.in"
 wizard "$W/appdir.in" "$W/appdir.out" "$W/appdir.plan"
 [ "$_rc" = 0 ] && grep -q "'nosuch': not in $W/repo-dir" "$W/appdir.out" &&

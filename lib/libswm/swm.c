@@ -65,6 +65,12 @@ bool		disable_padding_always = false;
  * ignores it.
  */
 bool		allow_hotplug = false;
+/*
+ * Let in Thunderbolt devices, each one approved in F7 (dom0.conf's
+ * thunderbolt = 1).  Default OFF (fail closed); the monitor reads its own
+ * copy before the fork (privsep_thunderbolt).
+ */
+bool		thunderbolt = false;
 /* Either band grabs the seat so a person must Esc past it; 0 for a
  * headless or keyboardless run, where a grab no key can dismiss is a
  * lockout.  Default on; the appliance keeps it. */

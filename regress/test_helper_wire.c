@@ -35,6 +35,7 @@
 #include "lib/libsession/net_rec.h"	/* net_fds_send */
 #include "lib/libsession/session_uid.h"	/* SENSE_UID */
 #include "lib/libsession/sysfs.h"	/* sys_usb_under */
+#include "lib/libsession/tb.h"
 #include "tally.h"
 
 #include <sys/socket.h>
@@ -3188,6 +3189,123 @@ floor_cases(const char *r)
 	PASS("floor_cases");
 }
 
+/* Counts each device tb_each gives at *arg. */
+static void
+tb_count(struct tb_dev *d, void *arg)
+{
+	(void)d;
+	(*(int *)arg)++;
+}
+
+/* A Thunderbolt device's add of name into buf. */
+static size_t
+tb_add(char *buf, size_t len, const char *name)
+{
+	int	n;
+
+	n = snprintf(buf, len, "add@/devices/tb/%s%cACTION=add%c"
+	    "DEVPATH=/devices/tb/%s%cSUBSYSTEM=thunderbolt%c", name, 0, 0,
+	    name, 0, 0);
+	return (n > 0 && (size_t)n < len ? (size_t)n : 0);
+}
+
+/*
+ * A Thunderbolt device (tb.c, device_tb_accept), domain0 held by the
+ * firmware: its name a device's (not a domain's, a host link's, the host
+ * router's), read through its open directory, its identity its
+ * unique_id's; the host router never listed (tb_each).  With thunderbolt
+ * = 0 an ACCEPT refused; on, the PCI bus held, an ACCEPT of another id
+ * or another identity refused; accepted (no table: for this boot),
+ * authorized, and come again it stays in; one authorized refused; a
+ * REMOVE of another id refused, its REMOVE done, its link down; a REMOVE
+ * of it not authorized done.
+ * Come in with no record (a tunnel before the boot), or with its
+ * identity unread: its link down.
+ */
+static void
+tb_cases(const char *r)
+{
+	struct tb_dev		d, e;
+	struct usb_ident	a, b;
+	static const char *const	at[] = { "authorized", "0", "vendor",
+		"0x1", "device", "0x2", "vendor_name", "Sonnet", "device_name",
+		"eGFX Breakaway", "unique_id",
+		"c9030000-0090-8f18-2351-393fea415a01" };
+	uint8_t			other[USB_ID_LEN];
+	char			rel[PATH_MAX], ev[256];
+	size_t			i, n;
+	int			seen = 0;
+
+	for (i = 0; i < sizeof(at) / sizeof(at[0]); i += 2) {
+		(void)snprintf(rel, sizeof(rel),
+		    "bus/thunderbolt/devices/0-1/%s", at[i]);
+		ASSERT(fake_sys(r, rel, at[i + 1]) == 0, "the fake device");
+		(void)snprintf(rel, sizeof(rel),
+		    "bus/thunderbolt/devices/0-0/%s", at[i]);
+		ASSERT(fake_sys(r, rel, at[i + 1]) == 0, "the host router");
+	}
+	ASSERT(tb_name_ok("0-1") && tb_name_ok("0-301") &&
+	    !tb_name_ok("domain0") && !tb_name_ok("0-1.1") &&
+	    !tb_name_ok("-1") && !tb_name_ok("0-") && !tb_name_ok("0-0") &&
+	    !tb_name_ok("0-00"),
+	    "a name: a device's, not a domain's, a host link's or the host's");
+	ASSERT(tb_open(r, "0-1", &d) == 0 && d.vendor == 1 &&
+	    d.device == 2 && !d.authorized && d.dir >= 0 &&
+	    strcmp(d.device_name, "eGFX Breakaway") == 0, "read");
+	tb_close(&d);
+	ASSERT(d.dir == -1, "closed");
+	tb_each(r, tb_count, &seen);
+	ASSERT(seen == 1, "each device: not the host router");
+	e = d;
+	(void)strlcpy(e.unique_id, "another", sizeof(e.unique_id));
+	tb_ident(&d, &a);
+	tb_ident(&e, &b);
+	ASSERT(memcmp(a.id, b.id, USB_ID_LEN) != 0 &&
+	    strcmp(a.vendor, "0001") == 0, "its identity its unique_id's");
+	memcpy(other, b.id, sizeof(other));
+	privsep_thunderbolt = 0;
+	ASSERT(device_tb_accept(r, "0-1", 0x00010002, a.id,
+	    HELPER_DEVICE_TB_ACCEPT) == 1 &&
+	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "0"),
+	    "thunderbolt = 0: refused");
+	privsep_thunderbolt = 1;
+	(void)rmdir("bus/pci/drivers_autoprobe");	/* pci_tb_cases' */
+	ASSERT(fake_sys(r, "bus/pci/drivers_autoprobe", "1") == 0 &&
+	    device_pci_hold(r) == 0 && device_tb_accept(r, "0-1", 0x00010003,
+	    a.id, HELPER_DEVICE_TB_ACCEPT) == 1 && device_tb_accept(r, "0-1",
+	    0x00010002, other, HELPER_DEVICE_TB_ACCEPT) == 1 &&
+	    device_tb_accept(r, "0-1", 0x00010002, a.id,
+	    HELPER_DEVICE_TB_ACCEPT) == HELPER_DEVICE_UNRECORDED &&
+	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "1"),
+	    "on, the bus held: another id or device refused; accepted");
+	ASSERT((n = tb_add(ev, sizeof(ev), "0-1")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "1"),
+	    "let in this boot, not recorded: come again, it stays in");
+	ASSERT(device_tb_accept(r, "0-1", 0x00010002, a.id,
+	    HELPER_DEVICE_TB_ACCEPT) == 1 && device_tb_accept(r, "0-1",
+	    0x00010003, a.id, HELPER_DEVICE_TB_REMOVE) == 1 &&
+	    device_tb_accept(r, "0-1", 0x00010002, a.id,
+	    HELPER_DEVICE_TB_REMOVE) == 0 &&
+	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "0"),
+	    "one authorized refused; REMOVE: another id refused, then done");
+	ASSERT(device_tb_accept(r, "0-1", 0x00010002, a.id,
+	    HELPER_DEVICE_TB_REMOVE) == 0, "REMOVE of one not in: done");
+	ASSERT(fake_sys(r, "bus/thunderbolt/devices/0-1/authorized", "1") ==
+	    0 && (n = tb_add(ev, sizeof(ev), "0-1")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "0"),
+	    "in with no record: its link down");
+	ASSERT(fake_sys(r, "bus/thunderbolt/devices/0-3/authorized", "1") ==
+	    0 && tb_open(r, "0-3", &d) == 0 && !d.known &&
+	    (tb_close(&d), (n = tb_add(ev, sizeof(ev), "0-3")) > 0) &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_is(r, "bus/thunderbolt/devices/0-3/authorized", "0"),
+	    "in, its identity unread: read, its link down");
+	privsep_thunderbolt = 0;
+	PASS("tb_cases");
+}
+
 /*
  * The PCI hold (device_pci_hold): drivers_autoprobe 0, read back; one
  * that does not take is -1.  The Thunderbolt domains (device_tb_domains):
@@ -3211,6 +3329,7 @@ pci_tb_cases(const char *r)
 	    0 && fake_sys(r, "bus/thunderbolt/devices/domain0/boot_acl",
 	    ",,,,") == 0 && device_tb_domains(r) == 0,
 	    "level user, DMA protection, an empty boot list: 0");
+	tb_cases(r);
 	ASSERT(fake_sys(r, "bus/thunderbolt/devices/domain0/boot_acl",
 	    "c9030000-0090-8f18-2351-393fea415a01,,,") == 0 &&
 	    device_tb_domains(r) == 1, "a device on the boot list: 1");
@@ -3361,7 +3480,7 @@ test_device_vm(void)
 int
 main(void)
 {
-	tally_plan(101);
+	tally_plan(102);
 	printf("=== helper_wire round-trip tests ===\n");
 
 	test_bus_mode_minimal();
@@ -4638,7 +4757,7 @@ async_session_cases(void)
 	t0 = sense_now();
 	privsep_async_create(&cfg, &c, async_done,
 	    (void *)(uintptr_t)HELPER_OP_CREATE);
-	privsep_async_device("1-1", NULL, HELPER_DEVICE_CHECK, 0, NULL,
+	privsep_async_device("1-1", NULL, NULL, HELPER_DEVICE_CHECK, 0, NULL,
 	    async_done, (void *)(uintptr_t)HELPER_OP_DEVICE);
 	privsep_async_end(async_done, (void *)(uintptr_t)HELPER_OP_END);
 	took = sense_now() - t0;
