@@ -788,22 +788,29 @@ f7_sysfs(void)
 	return (rv);
 }
 
-/* F7's list, wl_f7.c's rows, laid out as wl_panel.c's f7_layout. */
+/*
+ * F7's list, wl_f7.c's rows, laid out as wl_panel.c's f7_layout: the
+ * waiting device first and alone; at, the row selected, the waiting
+ * one's 0, the accepted ones' after.
+ */
 static void
-f7_list(bool scan, int at)
+f7_list(int at)
 {
 	char	raw[RAW];
-	int	l = 0, usb;
+	int	l = 0, wait, usb;
 
-	(void)panel_status(raw, sizeof(raw), "blocked", "1-3");
+	(void)panel_status(raw, sizeof(raw), "waiting", "1-3");
 	body(l++, raw);
 	(void)panel_status(raw, sizeof(raw), "new devices",
-	    "blocked until scan");
+	    "wait for approval");
 	body(l++, raw);
-	if (scan) {
-		(void)panel_status(raw, sizeof(raw), "scan", "27 s left");
-		body(l++, raw);
-	}
+	l++;
+	f7_wait_head(raw, sizeof(raw));
+	body(l++, raw);
+	wait = l;
+	f7_wait_row(raw, sizeof(raw), "1-3", 0x03eb, 0x2401,
+	    "human interface", "plugged in after boot");
+	body(l++, raw);
 	l++;
 	f7_in_head(raw, sizeof(raw));
 	body(l++, raw);
@@ -819,9 +826,6 @@ f7_list(bool scan, int at)
 	f7_usb_head(raw, sizeof(raw));
 	body(l++, raw);
 	usb = l;
-	f7_usb_row(raw, sizeof(raw), "1-3", 0x03eb, 0x2401, "blocked",
-	    "human interface");
-	body(l++, raw);
 	f7_usb_row(raw, sizeof(raw), "1-1", 0x413c, 0x2113, "accepted",
 	    "human interface");
 	body(l++, raw);
@@ -834,11 +838,11 @@ f7_list(bool scan, int at)
 	f7_out_row(raw, sizeof(raw), "eDP-1", "BOE 0x0BCA", 2256, 1504, 60,
 	    1.5, true);
 	body(l++, raw);
-	sel = 5 + usb + at;
+	sel = 5 + (at == 0 ? wait : usb + at - 1);
 }
 
-static const int	f7_idle = PANEL_S_ROWS | F7_S_CAN_SCAN | F7_S_ACCEPTED;
-static const int	f7_scan = PANEL_S_ROWS | F7_S_SCAN | F7_S_BLOCKED;
+static const int	f7_idle = PANEL_S_ROWS | F7_S_ACCEPTED;
+static const int	f7_wait = PANEL_S_ROWS | F7_S_BLOCKED;
 
 /* p as wl_panel.c draws it, over F7's list. */
 static void
@@ -871,28 +875,22 @@ render_f7(void)
 	tabs = " F1   F2   F3   F4   F5   F6   F7 usb   F8   F9   F10   F11   "
 	    "F12 ";
 	frame("");
-	f7_list(false, 2);
+	f7_list(2);
 	keysline(keys(&f7_keys_list, f7_idle, WIDTH, &first));
 	show("list, 2-1 selected");
 	tally_check(strcmp(keys(&f7_keys_list, f7_idle, WIDTH, &first),
-	    "Esc close    Up/Down select    Enter open    r scan    "
-	    "d remove    h help") == 0 &&
-	    strcmp(keys(&f7_keys_list, f7_scan, WIDTH, &first),
-	    "Esc close    Up/Down select    a accept    s stop scan    "
-	    "Enter open    h help") == 0 &&
-	    strcmp(keys(&f7_keys_list, PANEL_S_ROWS | F7_S_SCAN |
-	    F7_S_ACCEPTED, WIDTH, &first), "Esc close    Up/Down select    "
-	    "s stop scan    Enter open    d remove    h help") == 0 &&
-	    strcmp(keys(&f7_keys_list, PANEL_S_ROWS | F7_S_BLOCKED, WIDTH,
-	    &first), "Esc close    Up/Down select    Enter open    h help") ==
-	    0 && strcmp(keys(&f7_keys_open, PANEL_S_BACK | PANEL_S_SCROLLS,
-	    WIDTH, &first), "Esc back    Up/Down scroll    PgUp/PgDn scroll"
-	    "    h help") == 0, "F7: its keys where they act");
+	    "Esc close    Up/Down select    Enter open    d remove    h help")
+	    == 0 && strcmp(keys(&f7_keys_list, f7_wait, WIDTH, &first),
+	    "Esc close    Up/Down select    a accept    Enter open    h help")
+	    == 0 && strcmp(keys(&f7_keys_open, PANEL_S_BACK |
+	    PANEL_S_SCROLLS, WIDTH, &first), "Esc back    Up/Down scroll    "
+	    "PgUp/PgDn scroll    h help") == 0,
+	    "F7: its keys where they act");
 
 	frame("");
-	f7_list(true, 0);
-	keysline(keys(&f7_keys_list, f7_scan, WIDTH, &first));
-	show("list in a scan, blocked 1-3 selected");
+	f7_list(0);
+	keysline(keys(&f7_keys_list, f7_wait, WIDTH, &first));
+	show("list, the waiting 1-3 first and selected");
 
 	frame("");
 	help_page(&f7_keys_list, f7_idle, WIDTH);
@@ -914,16 +912,16 @@ render_f7(void)
 	show("2-1 opened");
 
 	frame("");
-	f7_list(false, 2);
+	f7_list(2);
 	n = f7_ask_fill(&a, f7_root, "2-1", 0x07815583, NULL, 0, false);
 	f7_popup(&a.p);
 	show("popup, d on 2-1");
 
 	frame("");
-	f7_list(true, 0);
+	f7_list(0);
 	n |= f7_ask_fill(&a, f7_root, "1-3", 0x03eb2401, NULL, 0, true);
 	f7_popup(&a.p);
-	show("popup, a on 1-3 in a scan");
+	show("popup, a on 1-3");
 	tally_check(n == 0, "F7: detail and popups on a fake sysfs");
 
 	(void)snprintf(rm, sizeof(rm), "rm -rf -- '%s'", f7_root);

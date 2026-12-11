@@ -420,12 +420,12 @@ f7_detail_id(struct f7_detail *d, const char *where, const char *const *at,
 	    f7_class((unsigned int)cls));
 }
 
-/* The state lines: blocked, removed or accepted, and whether it is kept. */
+/* The state lines: waiting, removed or accepted, and whether it is kept. */
 static void
 f7_detail_state(struct f7_detail *d, bool waiting, bool removed, int kept)
 {
 	f7_dadd(d, "state", "%s", removed && waiting ? "removed" : waiting ?
-	    "blocked" : "accepted");
+	    "waiting" : "accepted");
 	f7_dadd(d, "remembered", "%s", kept == F7_KEPT ? "yes" :
 	    kept == F7_KEPT_NONE ? "no" : "not read: driver starts");
 }
@@ -599,6 +599,31 @@ f7_usb_row(char *raw, size_t len, const char *port, unsigned int vid,
 	    f7_col(p, sizeof(p), port, 12), id, state, cls);
 }
 
+/* The waiting devices' columns: the USB devices', then why, then a's. */
+#define F7_WAIT_FMT	"%c %s %-9s  %-24s  %s"
+
+void
+f7_wait_head(char *raw, size_t len)
+{
+	char	p[F7_COL];
+
+	(void)snprintf(raw, len, F7_WAIT_FMT, ' ', f7_col(p, sizeof(p),
+	    "approve", 12), "id", "why it waits", "class");
+}
+
+void
+f7_wait_row(char *raw, size_t len, const char *port, unsigned int vid,
+    unsigned int pid, const char *cls, const char *why)
+{
+	char	id[16], p[F7_COL], c[F7_COL];
+
+	(void)snprintf(id, sizeof(id), "%04x:%04x", vid & 0xffff,
+	    pid & 0xffff);
+	(void)snprintf(c, sizeof(c), "%s  a: accept", cls);
+	(void)snprintf(raw, len, F7_WAIT_FMT, PANEL_DRILL,
+	    f7_col(p, sizeof(p), port, 12), id, why, c);
+}
+
 void
 f7_out_head(char *raw, size_t len)
 {
@@ -643,28 +668,24 @@ f7_input_port(const char *sysroot, const char *sysname, char *buf,
 }
 
 static const struct panel_key	f7_list_key[] = {
-	{ "a", "accept", "accept selected blocked device, asks first",
-	    PANEL_S_ROWS | F7_S_SCAN | F7_S_BLOCKED },
-	{ "s", "stop scan", "stop scan, F7 stays open", F7_S_SCAN },
+	{ "a", "accept", "accept selected waiting device: your password, "
+	    "remembered after", PANEL_S_ROWS | F7_S_BLOCKED },
 	{ "Enter", "open", "open selected USB device: its details",
 	    PANEL_S_ROWS },
-	{ "r", "scan", "open 30 s scan window: accept blocked devices in it",
-	    F7_S_CAN_SCAN },
-	{ "d", "remove", "remove selected device: blocks and forgets it, "
-	    "asks first", PANEL_S_ROWS | F7_S_ACCEPTED },
+	{ "d", "remove", "remove selected device: it waits again, "
+	    "forgotten, asks first", PANEL_S_ROWS | F7_S_ACCEPTED },
 };
 
 static const char *const	f7_list_note[] = {
-	"blocked: plugged in, no driver until accepted",
-	"hotplug on: new devices accepted at once, no scan",
+	"approve: plugged in, no driver until accepted",
+	"hotplug on: new devices let in at once",
 };
 
-/* The list's states: its rows, a scan or none; the detail is its own. */
+/* The list's states: its rows, the row selected; the detail its own. */
 const struct panel_keys	f7_keys_list = {
 	f7_list_key, sizeof(f7_list_key) / sizeof(f7_list_key[0]),
 	f7_list_note, sizeof(f7_list_note) / sizeof(f7_list_note[0]),
-	PANEL_S_ROWS | PANEL_S_SCROLLS | F7_S_SCAN | F7_S_CAN_SCAN |
-	F7_S_BLOCKED | F7_S_ACCEPTED
+	PANEL_S_ROWS | PANEL_S_SCROLLS | F7_S_BLOCKED | F7_S_ACCEPTED
 };
 const struct panel_keys	f7_keys_open = { NULL, 0, NULL, 0,
 			    PANEL_S_BACK | PANEL_S_SCROLLS };

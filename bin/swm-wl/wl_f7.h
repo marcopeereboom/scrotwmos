@@ -100,6 +100,13 @@ void	f7_usb_head(char *, size_t);
 /* A USB device: its port, vendor, product, state and class words. */
 void	f7_usb_row(char *, size_t, const char *, unsigned int, unsigned int,
 	    const char *, const char *);
+/*
+ * A waiting USB device: its port, vendor, product, class words and why
+ * it waits, and the key that accepts it.
+ */
+void	f7_wait_head(char *, size_t);
+void	f7_wait_row(char *, size_t, const char *, unsigned int, unsigned int,
+	    const char *, const char *);
 void	f7_out_head(char *, size_t);
 /* An output: name, make and model, w x h at Hz, scale, the focus's. */
 void	f7_out_row(char *, size_t, const char *, const char *, int, int,
@@ -125,12 +132,9 @@ void	f7_classes(const char *, const char *, char *, size_t,
 
 /*
  * F7's own keys (wl_fscreen.h), on the list and on a device opened.  The
- * list's state: a scan runs; one could start; the row selected is
- * blocked, or accepted.
+ * list's state: the row selected waits, or is accepted.
  */
 extern const struct panel_keys	f7_keys_list, f7_keys_open;
-#define F7_S_SCAN	PANEL_S_OWN(0)
-#define F7_S_CAN_SCAN	PANEL_S_OWN(1)
 #define F7_S_BLOCKED	PANEL_S_OWN(2)
 #define F7_S_ACCEPTED	PANEL_S_OWN(3)
 

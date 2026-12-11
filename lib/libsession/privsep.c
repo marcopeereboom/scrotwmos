@@ -2427,13 +2427,11 @@ handle_net_status(int ctl_fd)
  * box's at power-on: the floor lets in its HID and disk interfaces.  With
  * allow_hotplug=0 it waits for the compositor's first CHECK
  * (MONITOR_BOOT_WAIT), so a slow start refuses no boot keyboard; and 0
- * after.  monitor_scan_until is F7's scan's: an ACCEPT inside it alone.
+ * after.
  */
-#define MONITOR_SCAN_MS	30000
 #define MONITOR_BOOT_MS	11000
 #define MONITOR_BOOT_WAIT	LLONG_MAX	/* no input's CHECK yet */
 static int		uevent_fd = -1;
-static long long	monitor_scan_until;	/* ms: F7's scan's */
 static long long	monitor_boot_until = MONITOR_BOOT_WAIT;	/* 0: in */
 static int		uevent_relay_open(void);
 static int		monitor_node_dir(char *, size_t);
@@ -2807,10 +2805,9 @@ out:
  * DEVICE: the body, the mode done, the status said.  A CHECK is a yes for
  * a kept device (usb_floor_kept: on no USB, inside, recorded or on the
  * floor), dev.vm's for a recorded one, at any time; in the boot's settle
- * it holds the settle open.  An ACCEPT only in F7's scan, its password
- * checked there (device_pass) before its device is read.  SCAN and END
- * are the box's init's alone, and only with allow_hotplug=0.  REMOVE is
- * the box's init's, either way.  KEPT, a port's, at any time: F7's
+ * it holds the settle open.  ACCEPT and REMOVE are the box's init's, at
+ * any time, an ACCEPT's password checked first (device_pass), before its
+ * device is read.  KEPT, a port's, at any time: F7's
  * detail asks, nothing taken.  A bad body is a no; the stream stays in
  * step.
  */
@@ -2818,11 +2815,11 @@ static int
 handle_device(int ctl_fd)
 {
 	static const char	*what[] = { "a bad mode", "a bad mode",
-				    "check", "a bad mode", "scan", "accept", "end",
-				    "remove", "kept" };
+				    "check", "a bad mode", "a bad mode", "accept",
+				    "a bad mode", "remove", "kept" };
 	struct helper_device	body;
 	long long		now;
-	int			no = 1, gated, plain, vm, bad, accept, pw;
+	int			no = 1, plain, vm, bad, accept, pw;
 
 	if (readn(ctl_fd, &body, sizeof(body)) != 0) {
 		explicit_bzero(&body, sizeof(body));	/* its password */
@@ -2831,7 +2828,6 @@ handle_device(int ctl_fd)
 	}
 	body.name[sizeof(body.name) - 1] = '\0';
 	now = monitor_now_ms();
-	gated = monitor_time_init && !privsep_allow_hotplug;
 	plain = body.id == 0;		/* every mode's but ACCEPT's, REMOVE's */
 	/*
 	 * dev.vm's device (vm, its port not ""): name "", its record valid
@@ -2842,9 +2838,8 @@ handle_device(int ctl_fd)
 	bad = vm && (body.name[0] != '\0' ||
 	    bus_msg_validate_dev_usb(&body.vm) != 0 ||
 	    !sys_usb_port_ok(body.vm.port));
-	/* An ACCEPT is taken in a scan's window alone. */
-	accept = body.mode == HELPER_DEVICE_ACCEPT && gated &&
-	    now < monitor_scan_until;
+	/* An ACCEPT is the box's init's, at any time: its password guards it. */
+	accept = body.mode == HELPER_DEVICE_ACCEPT && monitor_time_init;
 	pw = device_pass(body.mode, body.pass, sizeof(body.pass),
 	    accept && !bad ? monitor_pass_check : NULL);
 	if (bad || pw == 1)
@@ -2857,13 +2852,6 @@ handle_device(int ctl_fd)
 		/* An input's CHECK in the settle holds it open. */
 		if (!vm && monitor_boot_until != 0)
 			monitor_boot_until = now + MONITOR_BOOT_MS;
-	} else if (!vm && plain && body.mode == HELPER_DEVICE_SCAN && gated) {
-		monitor_scan_until = now + MONITOR_SCAN_MS;
-		no = 0;
-	} else if (!vm && plain && body.mode == HELPER_DEVICE_END && gated) {
-		if (monitor_scan_until > now)
-			monitor_scan_until = now;
-		no = 0;
 	} else if (accept || (body.mode == HELPER_DEVICE_REMOVE &&
 	    monitor_time_init))
 		no = vm ? device_vm_accept(&body.vm, body.id, body.mode) :

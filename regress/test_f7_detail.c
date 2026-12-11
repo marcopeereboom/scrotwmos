@@ -366,7 +366,7 @@ main(void)
 	    has(&d, "interface 1", "human interface  no driver") &&
 	    has(&d, "power", "100 mA max  self-powered") &&
 	    has(&d, "used by", "none") &&
-	    has(&d, "state", "blocked") &&
+	    has(&d, "state", "waiting") &&
 	    has(&d, "plugged in", "-");
 	for (i = 0; i < d.n; i++)
 		ok = strstr(d.l[i], "vendor's own") == NULL && ok;
@@ -477,7 +477,7 @@ main(void)
 	ok = has(&d, "port", "1-1  in dev.vm") && has(&d, "id", "0627:0001") &&
 	    has(&d, "firmware", "1.11") && has(&d, "maker", "QEMU") &&
 	    has(&d, "product", "QEMU USB Keyboard") && has(&d, "serial", "-") &&
-	    has(&d, "class", "by interface") && has(&d, "state", "blocked") &&
+	    has(&d, "class", "by interface") && has(&d, "state", "waiting") &&
 	    has(&d, "remembered", "no") && lacks(&d, "speed") &&
 	    lacks(&d, "used by") && lacks(&d, "plugged in");
 	f7_detail_fill_vm(&d, NULL, false, F7_KEPT);

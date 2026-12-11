@@ -74,8 +74,8 @@
  *             off it with rescue's password alone
  *   f7        allow_hotplug dropped from the first world's sealed config
  *             (an install's default); boot 14 with the place out, plugged
- *             past the boot's window: no ttvm until F7's r (scan),
- *             a and the password (accept), which writes its record;
+ *             past the boot's window: no ttvm until F7's a and the
+ *             password (accept), which writes its record;
  *             then copied, read back, the press boot 12 made in it
  *   quiesce   boot 27 a minute before its hour, the place out: the hour
  *             passes with vm1's guest up, and vm1's point of it is taken
@@ -95,8 +95,8 @@
  *             with an xHCI with nothing on it (--usb-hcd) and the place
  *             in: the empty one held, gated and given whole to dev.vm,
  *             its agent's root hub authorizing none; a USB mouse plugged
- *             into it said on its bus, not authorized until F7's scan
- *             and accept, then its motion into the compositor as a
+ *             into it said on its bus, not authorized until F7's
+ *             accept, then its motion into the compositor as a
  *             program's; the place's stays the dom0's; dev_vm removed
  *             again after
  *   devnet    boot 32, dev_vm still on: a USB network adapter
@@ -1800,7 +1800,7 @@ devvm_why(char *why, size_t len)
 /*
  * devnet, boot DEVNET_BOOT, dev_vm on: qemu's usb-net
  * plugged into dev.vm's xHCI, said on its bus not authorized, let in by
- * F7's scan and accept (r, a, the password); dev.vm's agent redirects its
+ * F7's accept (a, the password); dev.vm's agent redirects its
  * frames to its port.  F9 (MOD+F9), down to 00:1d.0 (DEVNET_F9_DOWNS on
  * the proof machine's table), Enter on it, Enter on its uplink, the world's
  * password: the consent recorded; the monitor ends the trunk, the next
@@ -1832,10 +1832,6 @@ devnet_boot(void)
 	av[n++] = DEVNET_ADAPTER;
 	av[n++] = "--key";
 	av[n++] = "meta_l f7";
-	av[n++] = "--wait";
-	av[n++] = "3";
-	av[n++] = "--key";
-	av[n++] = "r";
 	av[n++] = "--wait";
 	av[n++] = "3";
 	av[n++] = "--key";
@@ -3405,7 +3401,7 @@ main(int argc, char *argv[])
 	/*
 	 * hotplug: out at the boot, then in, after the boot's window.  The
 	 * install proof's box takes a device then (allow_hotplug=1, its
-	 * answer); F7's scan is the way in on a box that does not (f7).
+	 * answer); F7's accept is the way in on a box that does not (f7).
 	 */
 	boot(4, WORLD, pass1, "session ab: launched", 1, (const char *[]){
 	    "--until", "session vm3: launched", "--key", "meta_l shift f6",
@@ -3726,13 +3722,13 @@ main(int argc, char *argv[])
 		boot(14, WORLD, pass1, "session ab: launched", 1,
 		    (const char *[]){ "--until", "session vm3: launched",
 		    "--wait", "10", "--plug", "--wait", "20", "--key",
-		    "meta_l f7", "--wait", "3", "--key", "r", "--wait", "3",
-		    "--key", "a", "--wait", "2", "--type-env", "SWM_TEST_PASS",
+		    "meta_l f7", "--wait", "3", "--key", "a", "--wait", "2",
+		    "--type-env", "SWM_TEST_PASS",
 		    "--until", "monitor: place: copied",
 		    "--key", "esc", "--powerdown", NULL },
 		    (const char *[]){ "monitor: points: a point taken",
-		    "qemu_console: the place plugged", "panel 7: scanning",
-		    ": accept: yes", ": its record written",
+		    "qemu_console: the place plugged",
+		    "panel 7: asking to accept usb", ": accept: yes", ": its record written",
 		    "monitor: place: copied", "monitor: share on", NULL },
 		    (const char *[]){ "runtime hotplug allowed",
 		    "the copy child died", "a scrub is due", "copied, whole",
@@ -3742,8 +3738,8 @@ main(int argc, char *argv[])
 	if (why[0] == '\0')
 		f7_why(why, sizeof(why));
 	tally_check(why[0] == '\0', "f7: allow_hotplug off, the place "
-	    "plugged past the boot's window waited for F7, its scan and "
-	    "accept let it in, the hour copied and read back%s%s",
+	    "plugged past the boot's window waited for F7, its accept let it "
+	    "in, the hour copied and read back%s%s",
 	    why[0] != '\0' ? ": " : "", why);
 
 	/*
@@ -3792,7 +3788,8 @@ main(int argc, char *argv[])
 	    (const char *[]){ "qemu_console: the place plugged",
 	    ": recorded: let in", "monitor: place (ab, root): copied",
 	    NULL },
-	    (const char *[]){ "launch failed", "panel 7: scanning", NULL });
+	    (const char *[]){ "launch failed", "panel 7: asking to accept usb",
+	    NULL });
 	(void)snprintf(why, sizeof(why), "%s", boot_why(ROOT_BOOT));
 	if (why[0] == '\0' && root_listed(hours[ROOT_BOOT]) != 0)
 		(void)snprintf(why, sizeof(why), "place list --root lists no "
@@ -3823,7 +3820,7 @@ devvm_leg:
 	 * (--usb-plug; a mouse, as qemu gives the console's keys to the
 	 * keyboard plugged last) comes to the compositor as a device not
 	 * authorized: allow_hotplug is off, and nothing binds before F7.
-	 * F7's scan and accept (r, a, the password) stamp it in the monitor,
+	 * F7's accept (a, the password) records it in the monitor,
 	 * and dev.vm authorizes it; its motion (--usb-move) comes into the
 	 * compositor as a program's.  At the power off, dev.vm stopped and its
 	 * controller back to the hold.  The line out again after.
@@ -3836,16 +3833,16 @@ devvm_leg:
 		    (const char *[]){ "--usb-hcd", "--until", "dev.vm: started",
 		    "--until", "dev: on the bus", "--usb-plug", "--until",
 		    DEVVM_MOUSE, "--key", "meta_l f7", "--wait", "3", "--key",
-		    "r", "--wait", "3", "--key", "a", "--wait", "2",
-		    "--type-env", "SWM_TEST_PASS", "--until", DEVVM_AUTH,
-		    "--key", "esc", "--wait", "3", "--usb-move", "--until",
-		    DEVVM_INPUT, "--powerdown", NULL },
+		    "a", "--wait", "2", "--type-env", "SWM_TEST_PASS",
+		    "--until", DEVVM_AUTH, "--key", "esc", "--wait", "3",
+		    "--usb-move", "--until", DEVVM_INPUT, "--powerdown",
+		    NULL },
 		    (const char *[]){
 		    "dev.vm: 0000:00:1d.0 held, its IOMMU group whole",
 		    "dev.vm: 0000:00:1d.0 given whole", "dev.vm: started",
 		    "dev: 2 root hub(s), 0 device(s), authorization off",
-		    "dev: on the bus", DEVVM_MOUSE, "panel 7: scanning",
-		    DEVVM_ACCEPT, DEVVM_AUTH, DEVVM_INPUT,
+		    "dev: on the bus", DEVVM_MOUSE,
+		    "panel 7: asking to accept usb", DEVVM_ACCEPT, DEVVM_AUTH, DEVVM_INPUT,
 		    "0627:0001 class 00, authorized",
 		    "a USB device on it at boot: the dom0's",
 		    "dev.vm: stopped", "dev.vm: 0000:00:1d.0 back: the hold next",
