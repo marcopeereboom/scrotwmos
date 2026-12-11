@@ -1205,7 +1205,10 @@ tth_session_ns(void *arg, const char *session)
 	return (-1);
 }
 
-/* pass the screen's, its backoff: F11's TM_SET's, F9's GPU_APPROVE's. */
+/*
+ * pass the screen's, its backoff: F11's TM_SET's, F9's GPU_APPROVE's and
+ * the uplink's consent, F6's DISK_ADD's, F7's ACCEPT's.
+ */
 static int
 monitor_pass_check(const char *pass, int *throttled)
 {
@@ -3137,14 +3140,36 @@ uevent_wake_pass(const char *sysroot, const char *buf, size_t len, int stamps)
  * DEVICE: the body, the mode done, the status said.  A CHECK is taken in the
  * boot; after it, a device with a record is a yes at any time, a stamped one
  * only inside a window, a wake's, a VT's return's or a scan's: outside one,
- * a device copying a kept stamp is not taken.  An
- * ACCEPT only in a wake's or a scan's.  SCAN is the box's init's alone,
+ * a device copying a kept stamp is not taken.  An ACCEPT only in a wake's
+ * or a scan's, its password checked there (device_pass) before its
+ * device is read.  SCAN is the box's init's alone,
  * and only with allow_hotplug=0 ("No, as today"): authorization stays on
  * otherwise.  REMOVE is the box's init's, either way ("just mark it
  * removed").  KEPT, a port's, at any time: F7's detail asks, nothing
  * taken.  TAKE and SHUT are the monitor's own now, refused.  A bad body
  * is a no; the stream stays in step.
  */
+int
+device_pass(uint32_t mode, char *pass, size_t len,
+    int (*check)(const char *, int *))
+{
+	size_t	n = strnlen(pass, len);
+	int	rv, throttled = 0;
+
+	if (n == len || n > KEYS_SCREEN_PASS_MAX ||
+	    (mode != HELPER_DEVICE_ACCEPT && n != 0))
+		rv = 1;
+	else if (mode != HELPER_DEVICE_ACCEPT || check == NULL)
+		rv = 0;
+	else if (check(pass, &throttled))
+		rv = 0;
+	else
+		rv = throttled ? HELPER_DEVICE_PASS_WAIT :
+		    HELPER_DEVICE_PASS_WRONG;
+	explicit_bzero(pass, len);
+	return (rv);
+}
+
 /*
  * SCREEN_SCENE: the sessions, by name, whose sources the screen's last
  * SCENEs held, kept as a bit by slot; a name of no live session counts
@@ -3186,9 +3211,10 @@ handle_device(int ctl_fd)
 				    "shut", "scan", "accept", "end", "remove", "kept" };
 	struct helper_device	body;
 	long long		now;
-	int			no = 1, gated, plain, vm;
+	int			no = 1, gated, plain, vm, bad, accept, pw;
 
 	if (readn(ctl_fd, &body, sizeof(body)) != 0) {
+		explicit_bzero(&body, sizeof(body));	/* its password */
 		warnx("monitor: failed to read DEVICE body");
 		return (-1);	/* stream dead */
 	}
@@ -3203,10 +3229,18 @@ handle_device(int ctl_fd)
 	 */
 	body.vm.port[sizeof(body.vm.port) - 1] = '\0';
 	vm = body.vm.port[0] != '\0';
-	if (vm && (body.name[0] != '\0' ||
+	bad = vm && (body.name[0] != '\0' ||
 	    bus_msg_validate_dev_usb(&body.vm) != 0 ||
-	    !sys_usb_port_ok(body.vm.port)))
+	    !sys_usb_port_ok(body.vm.port));
+	/* An ACCEPT is taken in a scan's or a wake's window alone. */
+	accept = body.mode == HELPER_DEVICE_ACCEPT && gated &&
+	    now < uevent_relay_until;
+	pw = device_pass(body.mode, body.pass, sizeof(body.pass),
+	    accept && !bad ? monitor_pass_check : NULL);
+	if (bad || pw == 1)
 		no = 1;
+	else if (pw != 0)
+		no = pw;
 	else if (plain && body.mode == HELPER_DEVICE_CHECK &&
 	    monitor_boot_until != 0) {
 		if (!vm) {
@@ -3234,8 +3268,7 @@ handle_device(int ctl_fd)
 		if (uevent_relay_until > now)
 			uevent_relay_until = now;	/* nothing relayed */
 		no = 0;
-	} else if ((body.mode == HELPER_DEVICE_ACCEPT && gated &&
-	    now < uevent_relay_until) || (body.mode == HELPER_DEVICE_REMOVE &&
+	} else if (accept || (body.mode == HELPER_DEVICE_REMOVE &&
 	    monitor_time_init))
 		no = vm ? device_vm_accept(&body.vm, body.id, body.mode) :
 		    device_accept("/sys", body.name, body.id, body.mode);
@@ -3248,8 +3281,11 @@ handle_device(int ctl_fd)
 	    sys_usb_port_ok(body.vm.port) ? body.vm.port : "?",
 	    body.mode <= HELPER_DEVICE_KEPT ? what[body.mode] : what[0],
 	    no == 0 ? "yes" : no == HELPER_DEVICE_UNRECORDED ?
-	    "yes, for this boot only" : "no");
-	return (send_status(ctl_fd, no == 0 || no == HELPER_DEVICE_UNRECORDED ?
+	    "yes, for this boot only" : no == HELPER_DEVICE_PASS_WRONG ?
+	    "no: the password is wrong" : no == HELPER_DEVICE_PASS_WAIT ?
+	    "no: the password is wrong; wait" : "no");
+	return (send_status(ctl_fd, no == 0 || no == HELPER_DEVICE_UNRECORDED ||
+	    no == HELPER_DEVICE_PASS_WRONG || no == HELPER_DEVICE_PASS_WAIT ?
 	    no : 1));
 }
 

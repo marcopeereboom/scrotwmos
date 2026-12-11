@@ -3314,7 +3314,8 @@ devvm_check(void)
 			devvm.usbs.asked[i] = true;
 			devvm_asked = devvm.usbs.d[i];
 			privsep_async_device("", &devvm_asked,
-			    HELPER_DEVICE_CHECK, 0, devvm_check_done, NULL);
+			    HELPER_DEVICE_CHECK, 0, NULL, devvm_check_done,
+			    NULL);
 			return;
 		}
 }

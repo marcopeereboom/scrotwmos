@@ -320,7 +320,7 @@ main(void)
 	bool			ok;
 	int			i;
 
-	tally_plan(12);
+	tally_plan(13);
 	(void)snprintf(root, sizeof(root), "%s/test_f7_detail.XXXXXX",
 	    tmp != NULL && tmp[0] != '\0' ? tmp : "/var/tmp");
 	if (mkdtemp(root) == NULL) {
@@ -447,7 +447,9 @@ main(void)
 	    "vendor's own") == 0 && strcmp(a.p.body[1], "says: Disk") == 0 &&
 	    a.p.caution != NULL &&
 	    strcmp(a.p.caution, "a false keyboard can type commands") == 0 &&
-	    a.p.body[2] == NULL &&
+	    strcmp(a.p.body[2], "Type your password to accept it.") == 0 &&
+	    a.p.body[3] == NULL && strcmp(a.p.field, "Password: _") == 0 &&
+	    strcmp(a.p.key, "Enter") == 0 &&
 	    strcmp(a.p.label, "accept") == 0 && ok;
 	/* Nothing of it in use: no Stops line. */
 	ok = f7_ask_fill(&a, root, "1-3", 0x12345678, NULL, 0, false) == 0 &&
@@ -484,7 +486,8 @@ main(void)
 	ok = ok && strcmp(a.p.ask, "Accept USB device 1-1?") == 0 &&
 	    strcmp(a.p.body[0], "0627:0001  by interface  in dev.vm") == 0 &&
 	    strcmp(a.p.body[1], "says: QEMU QEMU USB Keyboard") == 0 &&
-	    a.p.body[2] == NULL && a.p.caution != NULL &&
+	    strcmp(a.p.body[2], "Type your password to accept it.") == 0 &&
+	    a.p.body[3] == NULL && a.p.caution != NULL &&
 	    strcmp(a.p.caution, "a false keyboard can type commands") == 0;
 	u.authorized = 1;
 	(void)strlcpy(u.attr[BUS_DEV_CLASS], "08", sizeof(u.attr[0]));
@@ -495,6 +498,33 @@ main(void)
 	    strcmp(a.p.caution, "unmount its disk first") == 0;
 	tally_check(ok, "dev.vm: a device's lines from its record, one gone, "
 	    "its accept a keyboard's, a disk's remove");
+
+	/*
+	 * The accept's password: typed and starred, Backspace takes one
+	 * back, Enter acts with it, the end wipes it; Enter with none, or
+	 * Esc, ends.  A remove's y acts, any other key ends.
+	 */
+	f7_ask_fill_vm(&a, &u, 0x06270001, true);
+	ok = f7_ask_key(&a, PANEL_TYPED, "x", 1) == F7_ASK_DRAW &&
+	    f7_ask_key(&a, PANEL_TYPED, "y", 1) == F7_ASK_DRAW &&
+	    strcmp(a.field, "Password: **_") == 0 &&
+	    f7_ask_key(&a, PANEL_ERASE, NULL, 0) == F7_ASK_DRAW &&
+	    strcmp(a.field, "Password: *_") == 0 &&
+	    f7_ask_key(&a, PANEL_YES, NULL, 0) == F7_ASK_ACT &&
+	    strcmp(a.pw.pass, "x") == 0;
+	f7_ask_end(&a);
+	ok = ok && a.pw.len == 0 && a.pw.pass[0] == '\0' &&
+	    strcmp(a.field, "Password: _") == 0 &&
+	    f7_ask_key(&a, PANEL_YES, NULL, 0) == F7_ASK_END &&
+	    f7_ask_key(&a, PANEL_TYPED, "z", 1) == F7_ASK_DRAW &&
+	    f7_ask_key(&a, PANEL_CANCEL, NULL, 0) == F7_ASK_END;
+	f7_ask_end(&a);
+	f7_ask_fill_vm(&a, &u, 0x06270001, false);
+	ok = ok && f7_ask_key(&a, PANEL_YES, NULL, 0) == F7_ASK_ACT &&
+	    f7_ask_key(&a, PANEL_TYPED, "q", 1) == F7_ASK_END &&
+	    a.pw.len == 0;
+	tally_check(ok, "ask keys: an accept's password typed, erased, sent "
+	    "on Enter and wiped; none, or Esc, ends; a remove's y acts");
 
 	f7_input_port(root, "event5", raw, sizeof(raw));
 	ok = strcmp(raw, "1-2") == 0;

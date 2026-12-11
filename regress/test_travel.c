@@ -74,9 +74,9 @@
  *             off it with rescue's password alone
  *   f7        allow_hotplug dropped from the first world's sealed config
  *             (an install's default); boot 14 with the place out, plugged
- *             past the boot's window: no ttvm until F7's r (scan)
- *             and Enter (accept), which writes its record; then copied,
- *             read back, the press boot 12 made in it
+ *             past the boot's window: no ttvm until F7's r (scan),
+ *             a and the password (accept), which writes its record;
+ *             then copied, read back, the press boot 12 made in it
  *   quiesce   boot 27 a minute before its hour, the place out: the hour
  *             passes with vm1's guest up, and vm1's point of it is taken
  *             with the guest's root frozen ("clean: the guest quiesced")
@@ -1769,9 +1769,9 @@ devvm_why(char *why, size_t len)
 /*
  * devnet, boot DEVNET_BOOT, dev_vm on: qemu's usb-net
  * plugged into dev.vm's xHCI, said on its bus not authorized, let in by
- * F7's scan and accept (r, a, y); dev.vm's agent redirects its frames to
- * its port.  F9 (MOD+F9), down to 00:1d.0 (DEVNET_F9_DOWNS on the proof
- * machine's table), Enter on it, Enter on its uplink, the world's
+ * F7's scan and accept (r, a, the password); dev.vm's agent redirects its
+ * frames to its port.  F9 (MOD+F9), down to 00:1d.0 (DEVNET_F9_DOWNS on
+ * the proof machine's table), Enter on it, Enter on its uplink, the world's
  * password: the consent recorded; the monitor ends the trunk, the next
  * takes dev.vm's link, the gate adds the port, the uplink stays on the
  * PCI NIC.  F5 (MOD+F5), v: dev.vm's link first, the lease on it; v
@@ -1811,8 +1811,8 @@ devnet_boot(void)
 	av[n++] = "a";
 	av[n++] = "--wait";
 	av[n++] = "2";
-	av[n++] = "--key";
-	av[n++] = "y";
+	av[n++] = "--type-env";
+	av[n++] = "SWM_TEST_PASS";
 	av[n++] = "--until";
 	av[n++] = DEVNET_AUTH;
 	av[n++] = "--key";
@@ -3696,7 +3696,7 @@ main(int argc, char *argv[])
 		    (const char *[]){ "--until", "session vm3: launched",
 		    "--wait", "10", "--plug", "--wait", "20", "--key",
 		    "meta_l f7", "--wait", "3", "--key", "r", "--wait", "3",
-		    "--key", "a", "--wait", "2", "--key", "y",
+		    "--key", "a", "--wait", "2", "--type-env", "SWM_TEST_PASS",
 		    "--until", "monitor: place: copied",
 		    "--key", "esc", "--powerdown", NULL },
 		    (const char *[]){ "monitor: points: a point taken",
@@ -3784,9 +3784,9 @@ devvm_leg:
 	 * (--usb-plug; a mouse, as qemu gives the console's keys to the
 	 * keyboard plugged last) comes to the compositor as a device not
 	 * authorized: allow_hotplug is off, and nothing binds before F7.
-	 * F7's scan and accept (r, a, y) stamp it in the monitor, and dev.vm
-	 * authorizes it; its motion (--usb-move) comes into the compositor
-	 * as a program's.  At the power off, dev.vm stopped and its
+	 * F7's scan and accept (r, a, the password) stamp it in the monitor,
+	 * and dev.vm authorizes it; its motion (--usb-move) comes into the
+	 * compositor as a program's.  At the power off, dev.vm stopped and its
 	 * controller back to the hold.  The line out again after.
 	 */
 	if (conf_edit(NULL, DEVVM_LINE, "devvm-on") != 0)
@@ -3797,9 +3797,10 @@ devvm_leg:
 		    (const char *[]){ "--usb-hcd", "--until", "dev.vm: started",
 		    "--until", "dev: on the bus", "--usb-plug", "--until",
 		    DEVVM_MOUSE, "--key", "meta_l f7", "--wait", "3", "--key",
-		    "r", "--wait", "3", "--key", "a", "--wait", "2", "--key",
-		    "y", "--until", DEVVM_AUTH, "--key", "esc", "--wait", "3",
-		    "--usb-move", "--until", DEVVM_INPUT, "--powerdown", NULL },
+		    "r", "--wait", "3", "--key", "a", "--wait", "2",
+		    "--type-env", "SWM_TEST_PASS", "--until", DEVVM_AUTH,
+		    "--key", "esc", "--wait", "3", "--usb-move", "--until",
+		    DEVVM_INPUT, "--powerdown", NULL },
 		    (const char *[]){
 		    "dev.vm: 0000:00:1d.0 held, its IOMMU group whole",
 		    "dev.vm: 0000:00:1d.0 given whole", "dev.vm: started",

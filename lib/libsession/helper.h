@@ -53,7 +53,8 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		72	/* v72: DEVVM_UPLINK, SETTINGS' devvm;
+#define HELPER_VERSION		73	/* v73: DEVICE's pass, ACCEPT's;
+					 * v72: DEVVM_UPLINK, SETTINGS' devvm;
 					 * v71: NET_STATUS's port_name
 					 * a port more, dev.vm's;
 					 * v70: DISK_STATUS's hot-plug use
@@ -784,9 +785,15 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
  * time.  The reply is a plain helper_resp, status 0 for done, 1 for no (a
  * full set, a bad body, another id, outside a window), or for an ACCEPT
  * HELPER_DEVICE_UNRECORDED: let in, its record not written, so for this
- * boot only; no fd, no error.
+ * boot only; no fd, no error.  An ACCEPT carries the world's password,
+ * pass, checked under the screen's backoff before anything is done:
+ * HELPER_DEVICE_PASS_WRONG, or HELPER_DEVICE_PASS_WAIT when the backoff
+ * holds.  Every other mode's pass is empty, or the request is refused;
+ * the monitor wipes it at once.
  */
 #define HELPER_DEVICE_UNRECORDED	2
+#define HELPER_DEVICE_PASS_WRONG	3
+#define HELPER_DEVICE_PASS_WAIT		4
 #define HELPER_DEVICE_TAKE	1
 #define HELPER_DEVICE_CHECK	2
 #define HELPER_DEVICE_SHUT	3
@@ -953,7 +960,10 @@ _Static_assert(sizeof(struct helper_tm_status) ==
 #define HELPER_TM_ASKS(m)	((m) == HELPER_TM_OFF || \
 				 (m) == HELPER_TM_DELETE || \
 				 (m) == HELPER_TM_PLACE)
-/* A password's field, TM_SET's and GPU_APPROVE's: its NUL, whole words. */
+/*
+ * A password's field, TM_SET's, GPU_APPROVE's and DEVICE's: its NUL,
+ * whole words.
+ */
 #define HELPER_PASS		(KEYS_SCREEN_PASS_MAX + 8)
 struct helper_tm_set {
 	char		session[SESSION_NAME_MAX];
@@ -1116,9 +1126,10 @@ struct helper_device {
 	uint32_t		id;	/* ACCEPT's vendor << 16 | product */
 	char			name[HELPER_DEVICE_NAME];	/* NUL-terminated */
 	struct bus_dev_usb	vm;	/* dev.vm's device; port "": none */
+	char			pass[HELPER_PASS];	/* ACCEPT's */
 };
 _Static_assert(sizeof(struct helper_device) ==
-    8 + HELPER_DEVICE_NAME + sizeof(struct bus_dev_usb),
+    8 + HELPER_DEVICE_NAME + sizeof(struct bus_dev_usb) + HELPER_PASS,
     "helper_device is packed");
 
 /*

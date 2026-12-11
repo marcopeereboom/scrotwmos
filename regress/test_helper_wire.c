@@ -3204,6 +3204,71 @@ record_cases(const char *r)
 	PASS("record_cases");
 }
 
+/* device_pass's check: "right" is the password; throttle_on says WAIT. */
+static int	pass_checks, throttle_on;
+
+static int
+pass_check(const char *pass, int *throttled)
+{
+	pass_checks++;
+	*throttled = throttle_on;
+	return (strcmp(pass, "right") == 0);
+}
+
+/* p into a DEVICE body's field, as the compositor sends it. */
+static void
+pass_put(char *f, size_t len, const char *p)
+{
+	memset(f, 0, len);
+	(void)strlcpy(f, p, len);
+}
+
+/*
+ * An ACCEPT's password (device_pass): right is 0, wrong is WRONG, wrong
+ * under the backoff is WAIT; no check (outside a window) checks nothing;
+ * a password in another mode, one past KEYS_SCREEN_PASS_MAX, or one with
+ * no NUL in its field, refused unchecked.  Each wiped after.
+ */
+static void
+pass_cases(void)
+{
+	char	f[HELPER_PASS];
+	size_t	i;
+	int	ok;
+
+	pass_put(f, sizeof(f), "right");
+	ok = device_pass(HELPER_DEVICE_ACCEPT, f, sizeof(f), pass_check) == 0;
+	pass_put(f, sizeof(f), "wrong");
+	ok = ok && device_pass(HELPER_DEVICE_ACCEPT, f, sizeof(f),
+	    pass_check) == HELPER_DEVICE_PASS_WRONG;
+	throttle_on = 1;
+	pass_put(f, sizeof(f), "wrong");
+	ok = ok && device_pass(HELPER_DEVICE_ACCEPT, f, sizeof(f),
+	    pass_check) == HELPER_DEVICE_PASS_WAIT && pass_checks == 3;
+	throttle_on = 0;
+	for (i = 0; ok && i < sizeof(f); i++)
+		ok = f[i] == '\0';
+	ASSERT(ok, "device_pass: right, wrong, wrong in the backoff; wiped");
+	pass_put(f, sizeof(f), "right");
+	ASSERT(device_pass(HELPER_DEVICE_ACCEPT, f, sizeof(f), NULL) == 0 &&
+	    pass_checks == 3 && f[0] == '\0',
+	    "device_pass: no check, nothing counted, wiped");
+	pass_put(f, sizeof(f), "right");
+	ASSERT(device_pass(HELPER_DEVICE_CHECK, f, sizeof(f), pass_check) ==
+	    1 && device_pass(HELPER_DEVICE_REMOVE, f, sizeof(f),
+	    pass_check) == 0 && pass_checks == 3,
+	    "device_pass: one in another mode refused, unchecked; none, 0");
+	memset(f, 'a', KEYS_SCREEN_PASS_MAX + 1);
+	f[KEYS_SCREEN_PASS_MAX + 1] = '\0';
+	ASSERT(device_pass(HELPER_DEVICE_ACCEPT, f, sizeof(f), pass_check) ==
+	    1 && pass_checks == 3, "device_pass: one too long refused");
+	memset(f, 'a', sizeof(f));
+	ASSERT(device_pass(HELPER_DEVICE_ACCEPT, f, sizeof(f), pass_check) ==
+	    1 && pass_checks == 3 && f[0] == '\0',
+	    "device_pass: no NUL refused, wiped");
+	PASS("pass_cases");
+}
+
 static void
 test_device(void)
 {
@@ -3299,7 +3364,7 @@ test_device_vm(void)
 int
 main(void)
 {
-	tally_plan(99);
+	tally_plan(100);
 	printf("=== helper_wire round-trip tests ===\n");
 
 	test_bus_mode_minimal();
@@ -3347,6 +3412,7 @@ main(void)
 	test_screen_scene_wire();
 	test_device_vm();	/* before test_device fills the stamps */
 	test_device();
+	pass_cases();
 	test_gpu_hold();
 
 	test_async();	/* last: its cases kill the stream on purpose */
@@ -4575,8 +4641,8 @@ async_session_cases(void)
 	t0 = sense_now();
 	privsep_async_create(&cfg, &c, async_done,
 	    (void *)(uintptr_t)HELPER_OP_CREATE);
-	privsep_async_device("1-1", NULL, HELPER_DEVICE_CHECK, 0, async_done,
-	    (void *)(uintptr_t)HELPER_OP_DEVICE);
+	privsep_async_device("1-1", NULL, HELPER_DEVICE_CHECK, 0, NULL,
+	    async_done, (void *)(uintptr_t)HELPER_OP_DEVICE);
 	privsep_async_end(async_done, (void *)(uintptr_t)HELPER_OP_END);
 	took = sense_now() - t0;
 	printf("  a monitor 1 s slow: a session's start and a device's check "

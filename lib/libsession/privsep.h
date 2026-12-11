@@ -396,9 +396,13 @@ void	privsep_async_sleep(char *why, privsep_done_fn, void *);
  */
 void	privsep_async_end(privsep_done_fn, void *);
 void	privsep_sleep_line(char *msg, size_t len, const char *err);
-/* DEVICE of name, or with vm not NULL of that dev.vm device (name ""). */
+/*
+ * DEVICE of name, or with vm not NULL of that dev.vm device (name ""); an
+ * ACCEPT's pass the world's password, NULL for every other mode.
+ */
 void	privsep_async_device(const char *name, const struct bus_dev_usb *vm,
-	    uint32_t mode, uint32_t id, privsep_done_fn, void *);
+	    uint32_t mode, uint32_t id, const char *pass, privsep_done_fn,
+	    void *);
 void	privsep_async_screen_scene(const char *const *names, size_t n,
 	    privsep_done_fn, void *);
 void	privsep_async_gpu_approve(const char *addr, uint16_t vendor,
@@ -604,6 +608,17 @@ int	uevent_wake_pass(const char *sysroot, const char *buf, size_t len,
  * not open: none held, said.
  */
 int	device_recs_open(int dirfd);
+/*
+ * A DEVICE body's password field, pass (len bytes), in the monitor
+ * (privsep.c) and its unit test's: a request the compositor does not make
+ * -- no NUL in it, longer than KEYS_SCREEN_PASS_MAX, or one in a mode not
+ * ACCEPT -- is 1, nothing checked.  An ACCEPT's checked by check, when not
+ * NULL (in a window, the request good), under its backoff: 0 right,
+ * HELPER_DEVICE_PASS_WRONG, or HELPER_DEVICE_PASS_WAIT when the backoff
+ * holds; with check NULL, 0.  pass wiped either way.
+ */
+int	device_pass(uint32_t mode, char *pass, size_t len,
+	    int (*check)(const char *, int *));
 
 /*
  * CREATE's answer (privsep.c), the monitor's, and its unit test's: on

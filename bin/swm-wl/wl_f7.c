@@ -776,9 +776,13 @@ f7_ask_words(struct f7_ask *a, const char *where, const char *cls,
 		a->p.body[n++] = a->says;
 	a->p.key = "y";
 	if (a->accept) {
+		a->p.body[n] = "Type your password to accept it.";
+		ans_pass_line(&a->pw, a->field, sizeof(a->field));
+		a->p.field = a->field;
 		a->p.caution = F7_HAS(seen, 0x03) ?
 		    "a false keyboard can type commands" :
 		    NULL;
+		a->p.key = "Enter";
 		a->p.label = "accept";
 		return;
 	}
@@ -816,4 +820,32 @@ f7_ask_fill_vm(struct f7_ask *a, const struct bus_dev_usb *u, uint32_t id,
 		f7_cut(product, F7_DSTR + 1);
 	f7_ask_words(a, "  in dev.vm", cls == 0x00 ? "by interface" :
 	    f7_class(cls), seen, maker, product, "");
+}
+
+enum f7_ask_do
+f7_ask_key(struct f7_ask *a, enum panel_answer k, const char *utf8,
+    size_t len)
+{
+	if (k == PANEL_CANCEL)
+		return (F7_ASK_END);
+	if (!a->accept)
+		return (k == PANEL_YES ? F7_ASK_ACT : F7_ASK_END);
+	switch (ans_pass_key(&a->pw, ans_pass_answer(k), utf8, len)) {
+	case ANS_PASS_DONE:
+		return (F7_ASK_ACT);
+	case ANS_PASS_EMPTY:
+		return (F7_ASK_END);
+	case ANS_PASS_DRAW:
+		ans_pass_line(&a->pw, a->field, sizeof(a->field));
+		return (F7_ASK_DRAW);
+	default:
+		return (F7_ASK_NONE);
+	}
+}
+
+void
+f7_ask_end(struct f7_ask *a)
+{
+	ans_pass_clear(&a->pw);
+	ans_pass_line(&a->pw, a->field, sizeof(a->field));
 }

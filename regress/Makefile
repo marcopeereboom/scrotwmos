@@ -1260,9 +1260,9 @@ $(B)/test_f6_io: ../bin/swm-wl/wl_f6.c ../bin/swm-wl/wl_f11.c \
 
 # F7's USB device detail on a fake sysfs.
 $(B)/test_f7_detail: ../bin/swm-wl/wl_f7.c ../bin/swm-wl/wl_fscreen.c \
-    ../lib/libswm/safe_text.c $(LIBSESSION) $(LIBKEYS) $(LIBCOMPAT) \
-    ../bin/swm-wl/wl_f7.h ../bin/swm-wl/wl_fscreen.h \
-    ../lib/libswm/safe_text.h
+    ../bin/swm-wl/wl_answer.c ../lib/libswm/safe_text.c $(LIBSESSION) \
+    $(LIBKEYS) $(LIBCOMPAT) ../bin/swm-wl/wl_f7.h ../bin/swm-wl/wl_fscreen.h \
+    ../bin/swm-wl/wl_answer.h ../lib/libswm/safe_text.h
 
 # dev.vm's bus, both ends: its agent on a fake sysfs, the compositor's table.
 $(B)/test_dev_agent: ../bin/swm-wl/wl_devvm.c $(LIBSESSION) $(LIBBUS) \

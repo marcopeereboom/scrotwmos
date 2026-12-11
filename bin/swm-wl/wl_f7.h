@@ -26,6 +26,7 @@
 #ifndef SWM_WL_F7_H
 #define SWM_WL_F7_H
 
+#include "bin/swm-wl/wl_answer.h"	/* struct ans_pass */
 #include "bin/swm-wl/wl_fscreen.h"
 #include "lib/libbus/bus_msg.h"		/* struct bus_dev_usb */
 
@@ -145,8 +146,22 @@ struct f7_ask {
 	char			what[128];	/* id and classes: the facts */
 	char			says[2 * F7_DSTR + 16];	/* its own words */
 	char			cost[F7_DCOLS];
+	struct ans_pass		pw;		/* an accept's password */
+	char			field[ANS_PASS_LINE];
 	struct panel_popup	p;
 };
+
+/*
+ * A key on a's popup: an accept's password typed into its field (Enter
+ * with one typed ACTs, with none ENDs; Backspace and a character DRAW
+ * the field again); a remove's y ACTs.  Esc, or any other key on a
+ * remove, ENDs.  F7_ASK_ACT keeps the password for the act; f7_ask_end
+ * wipes it, after the act's request has it.
+ */
+enum f7_ask_do { F7_ASK_NONE, F7_ASK_DRAW, F7_ASK_END, F7_ASK_ACT };
+enum f7_ask_do	f7_ask_key(struct f7_ask *, enum panel_answer, const char *,
+		    size_t);
+void		f7_ask_end(struct f7_ask *);
 
 /*
  * a's words for removing (accept false) or accepting port, as sysroot has

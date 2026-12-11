@@ -6772,7 +6772,8 @@ f7_detail_sample(void)
 		return;
 	f7_key_of(&f7_kept, &f7d_u);
 	(void)privsep_async_device(f7d_u.vm ? "" : f7d.port, f7d_u.vm ?
-	    &f7d_u.rec : NULL, HELPER_DEVICE_KEPT, 0, f7_kept_done, NULL);
+	    &f7d_u.rec : NULL, HELPER_DEVICE_KEPT, 0, NULL, f7_kept_done,
+	    NULL);
 }
 
 /*
@@ -6789,7 +6790,7 @@ static void
 f7_act_done(int rc, const char *err, void *arg)
 {
 	uint32_t	id = f7_act_ctx.id;
-	bool		in, told;
+	bool		in, told, wrong;
 
 	(void)err;
 	(void)arg;
@@ -6817,11 +6818,14 @@ f7_act_done(int rc, const char *err, void *arg)
 		in = rc == 0 || rc == HELPER_DEVICE_UNRECORDED;
 		told = !in || !f7_act_ctx.u.vm ||
 		    devvm_set(&f7_act_ctx.u.rec, 1) == 0;
+		wrong = rc == HELPER_DEVICE_PASS_WRONG ||
+		    rc == HELPER_DEVICE_PASS_WAIT;
 		warnx("panel 7: usb %s%s %04x:%04x: %s", f7_act_ctx.u.vm ?
 		    "dev.vm " : "", f7_act_ctx.u.port, id >> 16, id & 0xffff,
-		    !in ? "the monitor refused it" : !told ? "kept, but dev.vm "
-		    "not told: changed, or its bus gone" : rc == 0 ?
-		    "accepted" : "accepted for this boot only: not recorded");
+		    wrong ? "the password is wrong" : !in ?
+		    "the monitor refused it" : !told ? "kept, but dev.vm not "
+		    "told: changed, or its bus gone" : rc == 0 ? "accepted" :
+		    "accepted for this boot only: not recorded");
 		if (in && rc != 0)
 			(void)snprintf(f7_err, sizeof(f7_err),
 			    "accept of %.16s: this boot only, not recorded",
@@ -6830,7 +6834,12 @@ f7_act_done(int rc, const char *err, void *arg)
 			(void)snprintf(f7_err, sizeof(f7_err), "accept of %.16s:"
 			    " changed in dev.vm, or dev.vm gone",
 			    f7_act_ctx.u.port);
-		if (!in)
+		if (wrong)
+			(void)snprintf(f7_err, sizeof(f7_err),
+			    "accept of %.16s: password wrong%s",
+			    f7_act_ctx.u.port, rc == HELPER_DEVICE_PASS_WAIT ?
+			    "; wait, try again" : "");
+		else if (!in)
 			(void)snprintf(f7_err, sizeof(f7_err), "accept of %.16s"
 			    " refused: device changed or scan over",
 			    f7_act_ctx.u.port);
@@ -6870,9 +6879,12 @@ f7_end_done(int rc, const char *err, void *arg)
 		warnx("panel 7: the monitor did not end the scan");
 }
 
-/* A DEVICE act asked of u (NULL: none), never waited on; one out, refused. */
+/*
+ * A DEVICE act asked of u (NULL: none), an ACCEPT's with pass, never
+ * waited on; one out, refused.
+ */
 static void
-f7_act(uint32_t mode, const struct f7_usb *u, uint32_t id)
+f7_act(uint32_t mode, const struct f7_usb *u, uint32_t id, const char *pass)
 {
 	if (privsep_async_pending(f7_act_done)) {
 		warnx("panel 7: busy: the last act not answered yet");
@@ -6886,8 +6898,8 @@ f7_act(uint32_t mode, const struct f7_usb *u, uint32_t id)
 	if (u != NULL)
 		f7_act_ctx.u = *u;
 	privsep_async_device(f7_act_ctx.u.vm ? "" : f7_act_ctx.u.port,
-	    f7_act_ctx.u.vm ? &f7_act_ctx.u.rec : NULL, mode, id, f7_act_done,
-	    NULL);
+	    f7_act_ctx.u.vm ? &f7_act_ctx.u.rec : NULL, mode, id, pass,
+	    f7_act_done, NULL);
 }
 
 /* A scan ended by s or F7 closing: the monitor's window with it. */
@@ -6895,32 +6907,49 @@ static void
 f7_scan_end(void)
 {
 	if (session_now_ms() < f7_scan_until)
-		privsep_async_device("", NULL, HELPER_DEVICE_END, 0, f7_end_done,
-		    NULL);
+		privsep_async_device("", NULL, HELPER_DEVICE_END, 0, NULL,
+		    f7_end_done, NULL);
 	f7_scan_until = 0;
 }
 
 /*
- * F7's popup answered: y removes or accepts the device asked of, at the
- * id drawn when asked -- the monitor refuses another there -- only a real
- * keyboard's on a drawn F7 a real keyboard opened; any other key keeps it.
+ * F7's popup answered (f7_ask_key): y removes the device asked of, and
+ * the world's password typed and Enter accepts it, at the id drawn when
+ * asked -- the monitor refuses another there, and checks the password --
+ * only a real keyboard's on a drawn F7 a real keyboard opened; Esc, or an
+ * Enter with nothing typed, keeps it.  Another keyboard's Esc ends the
+ * popup too; its other keys do nothing.  The password wiped once the
+ * act's request holds it, or the popup ends.
  */
 static void
 f7_answer(enum panel_answer a, const char *utf8, size_t len,
     enum key_trust trust, void *arg)
 {
-	(void)utf8;
-	(void)len;
 	(void)arg;
-	panel_pop = NULL;
-	if (a == PANEL_YES && panel_may_act(trust, KEY_REAL, panel_real,
+	if (a != PANEL_CANCEL && !panel_may_act(trust, KEY_REAL, panel_real,
 	    panel_drawn)) {
+		warnx("panel 7: this keyboard cannot accept or remove");
+		return;
+	}
+	switch (f7_ask_key(&f7_pop, a, utf8, len)) {
+	case F7_ASK_ACT:
 		warnx("panel 7: usb %s: %s", f7_pop.port, f7_pop.accept ?
 		    "accepting" : "removing");
 		f7_act(f7_pop.accept ? HELPER_DEVICE_ACCEPT :
-		    HELPER_DEVICE_REMOVE, &f7_pop_u, f7_pop.id);
-	} else
+		    HELPER_DEVICE_REMOVE, &f7_pop_u, f7_pop.id,
+		    f7_pop.accept ? f7_pop.pw.pass : NULL);
+		break;
+	case F7_ASK_END:
 		warnx("panel 7: usb %s kept as it was", f7_pop.port);
+		break;
+	case F7_ASK_DRAW:
+		panel_draw();
+		return;
+	default:
+		return;
+	}
+	f7_ask_end(&f7_pop);
+	panel_pop = NULL;
 	panel_draw();
 }
 
@@ -7000,7 +7029,7 @@ f7_key(xkb_keysym_t sym, bool real)
 	case XKB_KEY_r:
 		if (allow_hotplug || scan || !f7_drawn())
 			return;
-		f7_act(HELPER_DEVICE_SCAN, NULL, 0);
+		f7_act(HELPER_DEVICE_SCAN, NULL, 0, NULL);
 		break;
 	case XKB_KEY_s:
 		if (!scan || !f7_drawn())
@@ -7089,6 +7118,7 @@ panel_drop(void)
 	f11_reset(&f11);	/* and F11's question, its password */
 	f5_type_end();		/* and a Wi-Fi passphrase half typed */
 	f7_scan_end();		/* and a scan, the monitor's window with it */
+	f7_ask_end(&f7_pop);	/* and F7's question, its password */
 	f7d.port[0] = '\0';	/* and a USB device opened */
 	ans_f9_cancel(&f9_ans);	/* and a y waiting on F9 */
 	ans_pass_clear(&f9d.pw);	/* and a ROM's password half typed */
@@ -7665,6 +7695,7 @@ panel_setup(struct wlr_scene_tree *root)
 		f2_arm(true);	/* the graphs' rings, from the start */
 	/* The screens' password buffers pinned before they hold a byte. */
 	ans_pin(f6q.pw.pass, sizeof(f6q.pw.pass), "panel 6");
+	ans_pin(f7_pop.pw.pass, sizeof(f7_pop.pw.pass), "panel 7");
 	ans_pin(f9d.pw.pass, sizeof(f9d.pw.pass), "panel 9");
 	ans_pin(f9_ans.pass, sizeof(f9_ans.pass), "panel 9");
 	ans_pin(f11.pw.pass, sizeof(f11.pw.pass), "panel 11");
