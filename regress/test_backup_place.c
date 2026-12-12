@@ -507,7 +507,8 @@ test_copies(void)
 	struct backup_range	bad;
 	struct runs		s;
 	char			m[8], part[BACKUP_PART_LEN], lst[256];
-	static char		rb[MIB];
+	/* Aligned as serve.c's: O_DIRECT reads into nothing else. */
+	static char		rb[MIB] __attribute__((aligned(4096)));
 	size_t			ml, ll;
 	unsigned int		p;
 	uint32_t		got;
