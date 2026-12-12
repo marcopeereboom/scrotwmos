@@ -1111,14 +1111,15 @@ run_step(const char *qmpsock, const struct step *s, int serial_fd,
 	if (s->kind == STEP_WAIT)
 		return (drain_serial(serial_fd, s->secs, NULL, 0));
 	/*
-	 * The place's disk slowed, put in or pulled: the next step at once,
-	 * as a hand does; a pull after a slow lands inside the copy the slow
-	 * stretched, not after it.
+	 * The place's disk slowed, put in or pulled, a USB device's, or the
+	 * cable's: the next step at once, as a hand does; a pull after a slow
+	 * lands inside the copy the slow stretched, not after it, and a
+	 * --until-next after a cable sees the line it brings.
 	 */
 	if (s->kind == STEP_SLOW || s->kind == STEP_PLUG ||
 	    s->kind == STEP_UNPLUG || s->kind == STEP_USB ||
 	    s->kind == STEP_USB_MOVE || s->kind == STEP_USB_NET ||
-	    s->kind == STEP_USB_NET_OUT)
+	    s->kind == STEP_USB_NET_OUT || s->kind == STEP_LINK)
 		return (0);
 	if (s->kind == STEP_UNTIL) {
 		from = s->next ? loglen : 0;
