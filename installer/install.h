@@ -147,6 +147,7 @@ struct install_shape_def {
 	const char	*program;
 	const char	*net;	/* its session_net: the owner's caps it */
 	const char	*gpu;	/* its session_gpu; NULL none	*/
+	const char	*opens;	/* the types it opens (viewer[]); NULL none */
 };
 
 /*

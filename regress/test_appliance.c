@@ -7359,7 +7359,8 @@ session_add_legs(char *espdev, const char *efi, const char *store,
 		    NULL && strstr(c[s], "session_disposable[box]") == NULL &&
 		    strstr(c[s], "session_class[viewer]\t= disposable\n") !=
 		    NULL && strstr(c[s], "program[viewer]\t= gvim -f\n") !=
-		    NULL && strstr(c[s], "session_uid[viewer]") == NULL &&
+		    NULL && strstr(c[s], "viewer[*]\t\t= viewer\n") != NULL &&
+		    strstr(c[s], "session_uid[viewer]") == NULL &&
 		    in_store(store, c[s], "session_image", "viewer", shp[s],
 		    sizeof(shp[s]));
 	ok = ok && strcmp(shp[0], shp[1]) == 0;
@@ -12296,7 +12297,8 @@ byol_fill(struct built *b)
 		    "session_daemon[viewer]\t= "
 		    "/usr/lib/scrotwmos/build/vmm/swm-vmm\n"
 		    "program[viewer]\t= gvim -f\n"
-		    "session_program[viewer]\t= viewer\n",
+		    "session_program[viewer]\t= viewer\n"
+		    "viewer[*]\t\t= viewer\n",
 		    "session_net[browser]\t= full\n",
 		    "session_gpu[browser]\t= graphics\n",
 		    "program[browser]\t= chromium\n" };

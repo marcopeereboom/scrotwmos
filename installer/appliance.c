@@ -351,6 +351,9 @@ appliance_shape_lines(FILE *f, const struct install_shape_def *d,
 	fprintf(f, "program[%s]\t= %s\n"
 	    "session_program[%s]\t= %s\n", d->name, sh->program, d->name,
 	    d->name);
+	/* The files it opens: each session's that lists it (viewer[]). */
+	if (d->opens != NULL)
+		fprintf(f, "viewer[%s]\t\t= %s\n", d->opens, d->name);
 }
 
 void

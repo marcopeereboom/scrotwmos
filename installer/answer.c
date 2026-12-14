@@ -548,9 +548,9 @@ v_dns(const char *s)
  */
 static const struct install_shape_def	shape_defs[INSTALL_SHAPES] = {
 	{ "viewer",	"shell,documents",	"",		"gvim -f",
-	    "none",	NULL },
+	    "none",	NULL,		"*" },
 	{ "browser",	"shell,firefox",	"",		"firefox",
-	    "full",	"graphics" },
+	    "full",	"graphics",	NULL },
 };
 
 const struct install_shape_def *
