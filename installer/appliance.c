@@ -483,7 +483,11 @@ slot_conf(const struct install_answer *ans, const struct install_world *w,
 	 * every session's into its home.  And its MOD+Shift+F2: the hot-plug
 	 * disk as the session has it -- its mount, a line added to its
 	 * hot.log, that file, the owner and mode of its top -- added to
-	 * /share/hot.dlog, and that into its home as hot.probe.
+	 * /share/hot.dlog, and that into its home as hot.probe.  Its
+	 * MOD+Shift+F1: a file of its home opened through its MIME handler,
+	 * scrotwmd -o, so in a disposable when it lists the viewer; and its
+	 * MOD+Shift+End: its clipboard and its ~/Downloads, what a disposable
+	 * copied and saved out to it, added to /share/hot.dlog.
 	 */
 	fprintf(f,
 	    "boot_log\t\t= 1\n"
@@ -491,6 +495,9 @@ slot_conf(const struct install_answer *ans, const struct install_world *w,
 	    "\"$HOME/mnt.probe\"; if touch /.probe 2>/dev/null; then echo "
 	    "root-rw; else echo root-ro; fi >> \"$HOME/mnt.probe\"'\n"
 	    "bind[probe]\t\t= MOD+Shift+F9\n"
+	    "program[openprobe]\t= sh -c 'echo disp open >~/o.txt;"
+	    "$XDG_RUNTIME_DIR/scrotwm/scrotwmd -o ~/o.txt'\n"
+	    "bind[openprobe]\t\t= MOD+Shift+F1\n"
 	    "program[netprobe]\t= sh -c '{ cat /etc/resolv.conf "
 	    "/proc/net/route; ping -c1 -W3 10.0.2.2; for i in 1 2 3 4 5 6 7 8 "
 	    "9 10; do curl -s -m 3 http://10.0.2.100/ && break; sleep 1; "
@@ -538,7 +545,11 @@ slot_conf(const struct install_answer *ans, const struct install_world *w,
 		    "/proc/mounts&&echo hot>>$d/hot.log;cat $d/hot.log;"
 		    "stat -c\"%%u %%a\" $d;}>>hot.dlog 2>&1;"
 		    "cp hot.dlog ~/hot.probe'\n"
-		    "bind[hotprobe]\t\t= MOD+Shift+F2\n", APPLIANCE_SHARE_GID);
+		    "bind[hotprobe]\t\t= MOD+Shift+F2\n"
+		    "program[dispprobe]\t= sh -c 'cd /share;umask 7;{ echo == "
+		    "disp;wl-paste -n;echo;ls ~/Downloads;cat ~/Downloads/*;}"
+		    ">>hot.dlog 2>&1'\n"
+		    "bind[dispprobe]\t\t= MOD+Shift+End\n", APPLIANCE_SHARE_GID);
 #endif
 	if (strcmp(ans->allow_hotplug, "yes") == 0)
 		fprintf(f, "allow_hotplug\t\t= 1\n");

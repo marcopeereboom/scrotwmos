@@ -124,7 +124,15 @@
  *             a disposable with no network, its root read-only, its
  *             writes in memory; its window on vm1's workspace with the
  *             mark, dashes of vm1's color over black; MOD+x closes it,
- *             and the start ends
+ *             and the start ends.  Then vm1's MOD+Shift+F1 opens a file
+ *             of its home through its MIME handler: viewer-2 starts
+ *             with it; its text copied in gvim, MOD+Shift+c copies it
+ *             out to vm1 and MOD+Shift+g saves it into vm1's
+ *             ~/Downloads; vm1's MOD+Shift+End puts its clipboard and
+ *             ~/Downloads on the share, ab's MOD+Shift+F2 into ab's
+ *             home; the world's job record on swmdata holds the open,
+ *             the save and the copy, each with the file's bytes; at
+ *             power-down every disk of dom0's unmounts, swmdata too
  *   container boot 35, a blank USB disk made ours by F6 and the password,
  *             g, 4: the container ab's disk VM started, "given to ab,
  *             mounted there"; ab's MOD+Shift+F2 sees /run/disk as FUSE,
@@ -227,7 +235,7 @@
 #define NFS_PLAN	6		/* TRAVEL_ONLY=nfs: its checks */
 #define HOT_PLAN	4		/* TRAVEL_ONLY=hotdisk: its checks */
 #define DEVVM_PLAN	2		/* TRAVEL_ONLY=devvm: its checks */
-#define DISP_PLAN	3		/* TRAVEL_ONLY=disposable: its checks */
+#define DISP_PLAN	6		/* TRAVEL_ONLY=disposable: its checks */
 #define BOOTS		37
 #define QZ_BOOT		27		/* the quiesce's: an hour passes in it */
 #define ROOT_BOOT	28		/* the root's copy to the place */
@@ -282,6 +290,8 @@
  * check reads, as test_vm_session.sh's.
  */
 #define DISP_NAME	"viewer-1"
+#define DISP_OPEN	"viewer-2"	/* the start the open makes */
+#define DISP_TEXT	"disp open"	/* the file vm1 opens: its text */
 #define DISP_COLOR	"2e9e6b"
 #define DISP_RUN	64
 #define SMB_END		24		/* past its last */
@@ -2991,6 +3001,70 @@ disp_mark_why(const char *shot, char *why, size_t len)
 		    "disp-mark.out)", x, y);
 }
 
+/* How many times needle is in hay. */
+static int
+occurs(const char *hay, const char *needle)
+{
+	const char	*p;
+	int		 n = 0;
+
+	for (p = hay; (p = strstr(p, needle)) != NULL; p += strlen(needle))
+		n++;
+	return (n);
+}
+
+/*
+ * Why vm1's probe, off ab's home after the boot, did not show the
+ * disposable's text in vm1's clipboard and in a file of its ~/Downloads
+ * named for the start.
+ */
+static void
+disp_out_why(char *why, size_t len)
+{
+	const char	*b;
+	char		*t;
+
+	if ((t = hot_probe(DISP_BOOT)) == NULL) {
+		(void)snprintf(why, len, "ab's home did not open");
+		return;
+	}
+	if ((b = strstr(t, "== disp\n")) == NULL)
+		(void)snprintf(why, len, "no probe of vm1's: %.120s", t);
+	else if (strncmp(b + 8, DISP_TEXT "\n", sizeof(DISP_TEXT)) != 0)
+		(void)snprintf(why, len, "vm1's clipboard is not the file's "
+		    "text: %.120s", b + 8);
+	else if (strstr(b, DISP_OPEN) == NULL ||
+	    occurs(b, DISP_TEXT "\n") < 2)
+		(void)snprintf(why, len, "vm1's ~/Downloads has no saved file "
+		    "of " DISP_OPEN "'s with the text: %.160s", b + 8);
+	free(t);
+}
+
+/*
+ * Why the world's job record, off swmdata after the boot, does not hold
+ * the open of vm1's file in the viewer and the file's bytes three times:
+ * in, copied out, saved out.
+ */
+static void
+disp_record_why(char *why, size_t len)
+{
+	char	f[PATH_MAX + 48], *t;
+
+	(void)snprintf(f, sizeof(f), "%s/bootlog-%d/jobs.record", outdir,
+	    DISP_BOOT);
+	if ((t = slurp(f)) == NULL) {
+		(void)snprintf(why, len, "no job record on swmdata");
+		return;
+	}
+	if (strstr(t, "open session vm1 type text/plain shape viewer") ==
+	    NULL)
+		(void)snprintf(why, len, "no open of vm1's file in it");
+	else if (occurs(t, DISP_TEXT) < 3)
+		(void)snprintf(why, len, "the file's bytes %d times, not 3",
+		    occurs(t, DISP_TEXT));
+	free(t);
+}
+
 /*
  * disposable: boot 36, vm1's viewer started from MOD+Shift+p's list,
  * its window marked, closed; see the header.
@@ -3000,8 +3074,22 @@ disp_legs(void)
 {
 	const char	*was = bplace;
 	char		 shot[PATH_MAX + 32], blank[PATH_MAX + 32], why[512];
+	char		 keys[PATH_MAX + 32];
+	char		*log;
+	FILE		*f;
 
 	(void)snprintf(shot, sizeof(shot), "%s/disp.ppm", outdir);
+	/*
+	 * gvim's keys: the whole file selected (typed), then into the
+	 * clipboard, "+y, as chords: a typed file takes no quote or plus.
+	 */
+	(void)snprintf(keys, sizeof(keys), "%s/disp-copy.keys", outdir);
+	if ((f = fopen(keys, "w")) == NULL || fputs("ggVG", f) == EOF ||
+	    fclose(f) != 0) {
+		tally_fail("disposable: %s not written", keys);
+		tally_skip_note(DISP_PLAN - 1, "no boot");
+		return;
+	}
 	/* The boot's place: a blank disk, out (no place is this leg's). */
 	(void)snprintf(blank, sizeof(blank), "%s/disp-place.img", w);
 	if (blank_disk(blank, HOT_SIZE) != 0) {
@@ -3018,11 +3106,30 @@ disp_legs(void)
 	    "--within", "180", "--until", "session " DISP_NAME ": surface",
 	    "--wait", "10", "--keyshot", shot, "--key", "meta_l x",
 	    "--within", "120", "--until", "session " DISP_NAME
-	    ": destroying", "--powerdown", NULL }, (const char *[]){
+	    ": destroying",
+	    "--key", "meta_l shift f1",
+	    "--within", "180", "--until", "session " DISP_OPEN ": surface",
+	    "--wait", "10", "--type-file", keys,
+	    "--key", "shift apostrophe", "--key", "shift equal", "--key", "y",
+	    "--wait", "3",
+	    "--key", "meta_l shift c",
+	    "--within", "60", "--until", "copy_out: " DISP_OPEN " into vm1",
+	    "--wait", "10", "--key", "meta_l shift g",
+	    "--within", "60", "--until", "save_out: " DISP_OPEN " into vm1",
+	    "--wait", "15", "--key", "meta_l x",
+	    "--within", "120", "--until", "session " DISP_OPEN ": destroying",
+	    "--key", "meta_l shift end", "--wait", "5",
+	    "--key", "meta_l 1", "--wait", "3",
+	    "--key", "meta_l shift f2", "--wait", "5",
+	    "--powerdown", NULL }, (const char *[]){
 	    "panel 14: disposable viewer to start",
 	    "session " DISP_NAME ": launched",
 	    "session " DISP_NAME ": surface",
-	    "session " DISP_NAME ": destroying", NULL },
+	    "session " DISP_NAME ": destroying",
+	    "open: vm1, type text/plain",
+	    "session " DISP_OPEN ": surface",
+	    "copy_out: " DISP_OPEN " into vm1",
+	    "save_out: " DISP_OPEN " into vm1", NULL },
 	    (const char *[]){ "launch failed", "did not start",
 	    "disposable: session vm1 lists no", "is not a disposable",
 	    "program is gone", NULL });
@@ -3048,6 +3155,28 @@ disp_legs(void)
 	tally_check(why[0] == '\0', "disposable: its window marked, dashes "
 	    "of vm1's color over black on its border%s%s",
 	    why[0] != '\0' ? ": " : "", why);
+	why[0] = '\0';
+	if (boots[DISP_BOOT].ok)
+		disp_out_why(why, sizeof(why));
+	else
+		(void)snprintf(why, sizeof(why), "not started");
+	tally_check(why[0] == '\0', "disposable: vm1's file opened in "
+	    DISP_OPEN ", copied out to vm1's clipboard and saved into its "
+	    "~/Downloads%s%s", why[0] != '\0' ? ": " : "", why);
+	why[0] = '\0';
+	if (boots[DISP_BOOT].ok)
+		disp_record_why(why, sizeof(why));
+	else
+		(void)snprintf(why, sizeof(why), "not started");
+	tally_check(why[0] == '\0', "disposable: the world's job record holds "
+	    "the open, the copy and the save, each with the file's bytes%s%s",
+	    why[0] != '\0' ? ": " : "", why);
+	log = boots[DISP_BOOT].ok ? slurp(boots[DISP_BOOT].log) : NULL;
+	tally_check(log != NULL && !log_has(log, "monitor: umount"),
+	    "disposable: at power-down, every disk of dom0's unmounted%s",
+	    log == NULL ? ": not started" : log_has(log, "monitor: umount") ?
+	    ": a disk busy" : "");
+	free(log);
 }
 
 int

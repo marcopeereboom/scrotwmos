@@ -18,7 +18,8 @@
 # image.  Opens its ESP read-only, recovers the swmdata disk key with a world's
 # credential the stub's way (keys_open_disk), opens swmdata read-only, and
 # copies the regular files in /swmdata/log (no link, no directory: any world
-# holding the disk key can plant one) to <outdir>.  swmdata, the home and
+# holding the disk key can plant one) and the world's job record,
+# /swmdata/jobs/record, as jobs.record, to <outdir>.  swmdata, the home and
 # the kernel store mount ro,nosymfollow,nodev,nosuid,noexec, each over a
 # copy-on-write snapshot so its log is replayed and the disk is never
 # written (ov_mount); a point is read as it was taken.  Everything is
@@ -199,6 +200,12 @@ if [ -d "$W/swm/log" ] && [ -n "$(ls -A "$W/swm/log")" ]; then
 	ls -la "$W/swm/log"
 else
 	echo "read-boot-log: no boot logs on swmdata (no boot of this world's dom0 yet)"
+fi
+# The world's job record (scrotwmctl(1)): a regular file, never a link.
+if [ -f "$W/swm/jobs/record" ] && [ ! -L "$W/swm/jobs/record" ]; then
+	cp "$W/swm/jobs/record" "$OUTDIR/jobs.record"
+	chown "${SUDO_USER:-root}" "$OUTDIR/jobs.record" 2>/dev/null || true
+	chmod 0644 "$OUTDIR/jobs.record"
 fi
 if [ -n "${READ_HOME:-}" ]; then
 	cryptsetup open --readonly --type luks2 --volume-key-file "$W/home.key" \
