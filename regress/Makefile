@@ -55,7 +55,8 @@ COMPAT = -L$(BUILDDIR)/lib/libcompat -lcompat
 TESTS = $(B)/test_libswm $(B)/test_e2elib $(B)/test_safe_text $(B)/test_panel_gate $(B)/test_f11_screen $(B)/test_f2_engine $(B)/test_fscreen $(B)/test_f6_io $(B)/test_f7_detail $(B)/test_f9_table $(B)/test_wl_answer $(B)/test_dev_agent $(B)/test_nl_redirect $(B)/test_uplink_bench \
 	$(B)/test_alert $(B)/test_mon_hang $(B)/test_mon_scrub $(B)/test_mon_warm \
 	$(B)/test_gpu_rom \
-	$(B)/test_frame_copy $(B)/test_chromium_flags $(B)/test_chromium_lock \
+	$(B)/test_frame_copy $(B)/test_wipe $(B)/test_chromium_flags \
+	$(B)/test_chromium_lock \
 	$(B)/test_spawn_cmd \
 	$(B)/test_web_listen \
 	$(B)/test_vm_d0 \
@@ -149,6 +150,13 @@ $(B)/test_alert: private CFLAGS += $(UBSAN)
 $(B)/test_frame_copy: ../bin/scrotwmd/frame_copy.c \
     ../bin/scrotwmd/frame_copy.h
 $(B)/test_frame_copy: private CFLAGS += $(UBSAN)
+
+# The eGPU wipe's fill, check, proof and -w argument (kernel/wipe.c), on
+# memory: no card, no DRM.
+$(B)/test_wipe: ../kernel/wipe.c ../kernel/wipe.h ../lib/libdigest/sha256.c \
+    ../lib/libcompat/hex.c ../lib/libcompat/hex.h \
+    ../lib/libdigest/sha256.h
+$(B)/test_wipe: private CFLAGS += $(UBSAN)
 
 # A session's programs stopped in order (lib/libsession/stop_order.c),
 # a reaper's under its own filter (lib/libsession/seccomp_relay.c).
@@ -1077,10 +1085,10 @@ $(B)/test_virtio_fs: private LDFLAGS += -pthread
 
 $(B)/test_vmm_halt: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -pthread -Wl,--wrap=pthread_kill -o $@ \
 	    test_vmm_halt.c $(RO)/tally.o \
-		../vmm/kvm.c ../vmm/serial.c ../vmm/arch_x86_64.c ../vmm/pci.c ../vmm/acpi.c ../lib/libdigest/sha256.c ../vmm/virtio_console.c ../vmm/vgfx_trunk.c ../vmm/virtio_blk.c ../vmm/virtio_fs.c ../vmm/virtio_balloon.c ../vmm/virtio_gpu.c ../vmm/virtio_net.c ../vmm/fuse_srv.c $(RO)/virtqueue.o \
+		../vmm/kvm.c ../vmm/serial.c ../vmm/arch_x86_64.c ../kernel/wipe.c ../lib/libcompat/hex.c ../vmm/pci.c ../vmm/acpi.c ../lib/libdigest/sha256.c ../vmm/virtio_console.c ../vmm/vgfx_trunk.c ../vmm/virtio_blk.c ../vmm/virtio_fs.c ../vmm/virtio_balloon.c ../vmm/virtio_gpu.c ../vmm/virtio_net.c ../vmm/fuse_srv.c $(RO)/virtqueue.o \
 		../lib/libsession/net_switch.c ../lib/libsession/net_rec.c ../vmm/seccomp_vmm.c \
 		../lib/libsession/seccomp.c
-$(B)/test_vmm_halt: test_vmm_halt.c $(RO)/tally.o ../vmm/seccomp_vmm.c ../vmm/kvm.c ../vmm/serial.c ../vmm/arch_x86_64.c ../vmm/pci.c ../vmm/acpi.c ../lib/libdigest/sha256.c ../vmm/virtio_console.c ../vmm/vgfx_trunk.c ../vmm/virtio_blk.c ../vmm/virtio_fs.c ../vmm/virtio_balloon.c ../vmm/virtio_gpu.c ../vmm/virtio_net.c ../vmm/fuse_srv.c $(RO)/virtqueue.o ../lib/libsession/net_switch.c ../lib/libsession/net_rec.c ../vmm/vmm.h ../vmm/pci.h ../lib/libsession/net_switch.h ../lib/libdigest/sha256.h $(MKDEPS) | $(B)
+$(B)/test_vmm_halt: test_vmm_halt.c $(RO)/tally.o ../vmm/seccomp_vmm.c ../vmm/kvm.c ../vmm/serial.c ../vmm/arch_x86_64.c ../kernel/wipe.c ../lib/libcompat/hex.c ../vmm/pci.c ../vmm/acpi.c ../lib/libdigest/sha256.c ../vmm/virtio_console.c ../vmm/vgfx_trunk.c ../vmm/virtio_blk.c ../vmm/virtio_fs.c ../vmm/virtio_balloon.c ../vmm/virtio_gpu.c ../vmm/virtio_net.c ../vmm/fuse_srv.c $(RO)/virtqueue.o ../lib/libsession/net_switch.c ../lib/libsession/net_rec.c ../vmm/vmm.h ../vmm/pci.h ../lib/libsession/net_switch.h ../lib/libdigest/sha256.h $(MKDEPS) | $(B)
 	$(cmd_cc)
 
 # The in-process signify verifier over the real signed index; links the
@@ -1102,9 +1110,10 @@ $(B)/test_seat_live: private LDLIBS += $(SEAT_LIBS)
 
 $(B)/test_resolv: ../kernel/resolv.c ../kernel/resolv.h
 
-$(B)/test_fb_cmdline: ../kernel/fb_cmdline.c \
-    ../lib/libsession/session_uid.c ../kernel/fb_cmdline.h \
-    ../lib/libbus/bus_msg.h ../lib/libsession/session_uid.h
+$(B)/test_fb_cmdline: ../kernel/fb_cmdline.c ../kernel/wipe.c ../lib/libcompat/hex.c \
+    ../lib/libdigest/sha256.c ../lib/libsession/session_uid.c \
+    ../kernel/fb_cmdline.h ../kernel/wipe.h ../lib/libbus/bus_msg.h \
+    ../lib/libsession/session_uid.h
 
 $(B)/test_count: ../kernel/count.c ../kernel/count.h
 
@@ -1318,6 +1327,7 @@ $(B)/test_vfio: $(VFIO_SRCS) ../vmm/vmm.h ../vmm/vmm_exit.h ../vmm/pci.h \
 	$(cmd_cc)
 
 $(B)/test_vmm_load: ../vmm/kvm.c ../vmm/serial.c ../vmm/arch_x86_64.c \
+    ../kernel/wipe.c ../lib/libcompat/hex.c \
     ../vmm/pci.c ../vmm/acpi.c ../lib/libdigest/sha256.c \
     ../vmm/virtio_console.c ../vmm/vgfx_trunk.c ../vmm/virtio_blk.c \
     ../vmm/virtio_fs.c ../vmm/virtio_balloon.c ../vmm/virtio_gpu.c \
@@ -2287,6 +2297,7 @@ SUITES = test_tally \
 	test_mon_warm \
 	test_gpu_rom \
 	test_frame_copy \
+	test_wipe \
 	test_chromium_flags \
 	test_spawn_cmd \
 	test_web_listen \
@@ -2535,6 +2546,12 @@ $(OK)/test_mon_hang: $(B)/test_mon_hang $(wildcard mon_hang/*.kmsg) | $(OK)
 $(OK)/test_frame_copy: $(B)/test_frame_copy | $(OK)
 	@echo "=== Running copy mode's read that never waits (fake GL) ==="
 	@$(B)/test_frame_copy
+	@echo ""
+	@touch $@
+
+$(OK)/test_wipe: $(B)/test_wipe | $(OK)
+	@echo "=== Running the eGPU wipe's fill, check and proof (on memory) ==="
+	@$(B)/test_wipe
 	@echo ""
 	@touch $@
 

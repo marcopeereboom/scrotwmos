@@ -19,6 +19,7 @@
 
 #include "lib/libbus/bus_msg.h"
 #include "lib/libsession/session_uid.h"
+#include "kernel/wipe.h"	/* WIPE_SEED */
 
 #include <stddef.h>
 #include <stdint.h>
@@ -135,6 +136,20 @@ int	dev_role_cmdline(const char *line);
 #define DISK_ROLE_NONE	0
 #define DISK_ROLE_FUSE	1
 int	disk_role_cmdline(const char *line);
+
+/*
+ * The eGPU's wipe VM's role, from swm_wipe=<seed>, which only its VMM
+ * (-w) writes: its seed, in lowercase hex (hex_decode), into seed.
+ * WIPE_ROLE_NONE when absent, WIPE_ROLE_WIPE with the seed, -1 for
+ * anything else -- a seed of another length or not hex, a tail, a
+ * second token, or beside a word only another machine is given
+ * (swm_net, swm_dns, swm_ntp, swm_gfx, swm_dev, swm_disk, swm_share,
+ * swm_user, swm_fb): the guest powers off.
+ */
+#define WIPE_ROLE_KEY		"swm_wipe="
+#define WIPE_ROLE_NONE	0
+#define WIPE_ROLE_WIPE	1
+int	wipe_role_cmdline(const char *line, uint8_t seed[WIPE_SEED]);
 
 /*
  * The clients' resolver the operator named (net_dns), from

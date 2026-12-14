@@ -162,6 +162,12 @@ struct gpu_row {
 	 * VM is given whole.
 	 */
 	const char		*fw;
+	/*
+	 * The least an eGPU's wipe (mon_wipe) must fill on this card, in
+	 * bytes: its memory less what the driver and its GSP keep, as
+	 * measured on it; 0, none measured, no wipe and no give.
+	 */
+	uint64_t		 wipe_least;
 };
 extern const struct gpu_row	gpu_rows[];
 extern const size_t		gpu_nrows;
@@ -472,6 +478,7 @@ struct gpu_attach {
 #define GPU_ROLE_GFX		3
 #define GPU_ROLE_DEV		4
 #define GPU_ROLE_EGPU		5
+#define GPU_ROLE_WIPE		6	/* mon_wipe: an eGPU not wiped */
 
 /* One GPU or network function of the box. */
 struct dev_one {
@@ -505,6 +512,9 @@ struct dev_one {
 	uint8_t			 named;	/* come on a Thunderbolt path the
 					 * owner approved: check 6 allows it */
 	uint8_t			 gone;	/* pulled (dev_box_gone) */
+	uint8_t			 wiped;	/* an eGPU's memory wiped since its last
+					 * guest (mon_wipe): an egpu
+					 * disposable may take it */
 };
 
 /* The box's GPUs and network functions. */
@@ -764,17 +774,25 @@ void	gpu_tree(const struct dev_box *box, const struct gpu_vm *vm,
  * a VM is named a whole GPU: for a guest the first "ready" GPU by its
  * place in the box, never one on Thunderbolt; for an egpu disposable the
  * first "ready" GPU on Thunderbolt that is named (dev_one's named: its
- * device approved); for the net VM the first "ready" network function,
- * for dev.vm its xHCI; for any other role none.  Its index, or -1.  No
- * I/O.
+ * device approved) and wiped (mon_wipe); for mon_wipe the first such
+ * not wiped; for the net VM the first "ready" network function, for
+ * dev.vm its xHCI; for any other role none.  Its index, or -1.  No I/O.
  */
 int	gpu_name(const struct dev_box *box, int role);
 /*
  * Whether unit g goes to a VM of role, gpu_name's rule with its state
- * aside: a GPU on Thunderbolt an egpu disposable's when named, never a
- * guest's; any other unit the role of its function.  1 or 0.  Pure.
+ * and the wipe aside: a GPU on Thunderbolt an egpu disposable's and
+ * mon_wipe's when named, never a guest's; any other unit the role of
+ * its function.  1 or 0.  Pure.
  */
 int	gpu_for_role(const struct dev_box *box, size_t g, int role);
+/* Whether unit g is a GPU on Thunderbolt, an eGPU.  1 or 0.  Pure. */
+int	dev_one_egpu(const struct dev_box *box, size_t g);
+/*
+ * The least an eGPU's wipe must fill: its VFIO row's wipe_least, 0 for
+ * none.  XXX: no eGPU row is measured yet.
+ */
+uint64_t	gpu_wipe_floor(const struct dev_box *box, size_t g);
 
 /*
  * The DMAR table's flags byte (ACPI's DMA remapping table, offset 37),

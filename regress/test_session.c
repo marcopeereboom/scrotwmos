@@ -958,6 +958,91 @@ test_devvm_config(void)
 }
 
 /*
+ * The eGPU's wipe VM's config (session_wipe_config): its name, uid and
+ * seed fixed, its kernel disposable-gpu-nonet's, refused with no card;
+ * with its card, -w and the seed in its argv, no -u or -G; refused with
+ * anything a guest could reach, and its name, uid or seed without it.
+ */
+static void
+test_wipe_config(void)
+{
+	struct session_config	cfg, c;
+	char			*argv[SESSION_ARGV_MAX];
+	char			buf[SESSION_ARGBUF_MAX];
+	char			errbuf[256];
+	uint8_t			seed[WIPE_SEED];
+	size_t			i;
+	int			k, w = -1, u = -1, g = -1;
+
+	tests_run++;
+	for (i = 0; i < sizeof(seed); i++)
+		seed[i] = (uint8_t)(0xa0 + i);
+	ASSERT(session_wipe_config(&cfg, "/usr/bin/swm-vmm", seed, 1ULL << 30,
+	    errbuf, sizeof(errbuf)) == 0, "wipe: the config");
+	ASSERT(strcmp(cfg.name, WIPE_NAME) == 0 && cfg.wipe &&
+	    cfg.kind == SESSION_KIND_VM && cfg.net == SESSION_NET_NONE &&
+	    cfg.session_uid == WIPE_UID && cfg.run_uid == WIPE_UID &&
+	    cfg.run_gid == WIPE_UID && cfg.vm_ram == WIPE_RAM &&
+	    cfg.cg_mem_max == WIPE_RAM + WIPE_VMM_MEM &&
+	    strncmp(cfg.wipe_arg, "a0a1a2", 6) == 0 && cfg.vm_vcpus == 1 &&
+	    strcmp(cfg.wipe_arg + 2 * WIPE_SEED, ":1073741824") == 0 &&
+	    strcmp(session_flavor(&cfg), "disposable-gpu-nonet") == 0,
+	    "wipe: its fields as fixed, its seed and least, its kernel");
+	ASSERT(session_config_validate(&cfg, errbuf, sizeof(errbuf)) != 0,
+	    "wipe: refused with no card");
+	cfg.vfio_container = 20;
+	cfg.vfio_group[0] = 21;
+	cfg.vfio_fns = "0000:20:00.0";
+	ASSERT(session_config_validate(&cfg, errbuf, sizeof(errbuf)) == 0,
+	    errbuf);
+
+	c = cfg;
+	c.bus_fd = 5;
+	c.kernel_fd = 6;
+	memset(c.kernel_hash, 'a', 64);
+	c.kvm_fd = 9;
+	ASSERT(session_bus_argv(&c, argv, buf, sizeof(buf)) == 0,
+	    "wipe: the argv fits");
+	for (k = 0; argv[k] != NULL; k++) {
+		if (strcmp(argv[k], "-w") == 0)
+			w = k;
+		else if (strcmp(argv[k], "-u") == 0)
+			u = k;
+		else if (strcmp(argv[k], "-G") == 0)
+			g = k;
+	}
+	ASSERT(w > 0 && strcmp(argv[w + 1], cfg.wipe_arg) == 0 &&
+	    u == -1 && g == -1, "wipe: -w and its seed, no -u, no -G");
+
+#define WIPE_REFUSED(what, mut) do {					\
+		c = cfg;						\
+		mut;							\
+		ASSERT(session_config_validate(&c, errbuf,		\
+		    sizeof(errbuf)) != 0, "wipe: refused " what);	\
+	} while (0)
+	WIPE_REFUSED("with a NIC", c.net = SESSION_NET_NAT);
+	WIPE_REFUSED("with a share", (c.share = 1, c.share_dir = "/srv"));
+	WIPE_REFUSED("with its own kernel", c.kernel_path = "/boot/k");
+	WIPE_REFUSED("with a disk path", c.disk_path = "/srv/d");
+	WIPE_REFUSED("with a GPU device", c.vm_gpu = "none");
+	WIPE_REFUSED("as dev.vm", c.devvm = 1);
+	WIPE_REFUSED("with a short seed", c.wipe_arg[10] = ':');
+	WIPE_REFUSED("with an uppercase seed", c.wipe_arg[0] = 'A');
+	WIPE_REFUSED("with no least", c.wipe_arg[2 * WIPE_SEED] = '\0');
+	WIPE_REFUSED("with two vcpus", c.vm_vcpus = 2);
+	WIPE_REFUSED("under another name", c.name = "wiper");
+	WIPE_REFUSED("under another uid",
+	    c.session_uid = c.run_uid = c.run_gid = 500100);
+	WIPE_REFUSED("its uid without it", c.wipe = 0);
+	WIPE_REFUSED("its seed without it",
+	    (c.wipe = 0, c.name = "w1",
+	    c.session_uid = c.run_uid = c.run_gid = 500100));
+#undef WIPE_REFUSED
+	tests_passed++;
+	printf("PASS: wipe: its config fixed, its argv, its refusals\n");
+}
+
+/*
  * ttvm's config: fixed in code, valid as it is; its argv the blob, -p, the
  * place's disk on -b and the point on -r, its RAM and one vCPU, no -u; the
  * idle I/O class; and the refusals: on another kind, with a NIC, a share, a
@@ -10940,6 +11025,7 @@ main(int argc, char *argv[])
 	test_gpufw_open();
 	test_backup_config();
 	test_devvm_config();
+	test_wipe_config();
 	test_launcher_tree();
 	test_tree_file_ok();
 	test_launcher_tree_self();

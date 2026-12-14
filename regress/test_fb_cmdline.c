@@ -29,10 +29,14 @@
 #include <stdio.h>
 #include <string.h>
 
+/* A wipe VM's seed as -w writes it: its bytes 0x01 .. 0xef. */
+#define WTS	"0123456789abcdef0123456789abcdef" \
+		"0123456789abcdef0123456789abcdef"
 
 int
 main(void)
 {
+	uint8_t	seed[WIPE_SEED];
 	static const struct {
 		const char	*line;
 		const char	*why;
@@ -102,7 +106,7 @@ main(void)
 	size_t		i;
 	int		ok = 1;
 
-	tally_plan(46);
+	tally_plan(50);
 	printf("--- test_fb_cmdline ---\n");
 
 	for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
@@ -339,6 +343,30 @@ main(void)
 	    dev_role_cmdline("swm_dev=usb swm_user=a:500000:500000") == -1 &&
 	    dev_role_cmdline("swm_fb=8192K@0x100000000 swm_dev=usb") == -1,
 	    "the device role beside another machine's word is refused");
+
+	/* The wipe VM's role: only -w writes it, its seed whole. */
+	seed[0] = seed[WIPE_SEED - 1] = 0;
+	tally_check(wipe_role_cmdline("console=hvc0 swm_wipe=" WTS, seed) ==
+	    WIPE_ROLE_WIPE && seed[0] == 0x01 &&
+	    seed[WIPE_SEED - 1] == 0xef &&
+	    wipe_role_cmdline("swm_wipe=" WTS "\n", seed) == WIPE_ROLE_WIPE,
+	    "swm_wipe=<seed> is the wipe VM, its seed read");
+	tally_check(wipe_role_cmdline("console=hvc0", seed) ==
+	    WIPE_ROLE_NONE && wipe_role_cmdline("noswm_wipe=" WTS, seed) ==
+	    WIPE_ROLE_NONE && wipe_role_cmdline(NULL, seed) == WIPE_ROLE_NONE,
+	    "no swm_wipe token is no wipe role");
+	tally_check(wipe_role_cmdline("swm_wipe=0123", seed) == -1 &&
+	    wipe_role_cmdline("swm_wipe=" WTS "0", seed) == -1 &&
+	    wipe_role_cmdline("swm_wipe=0123456789ABCDEF"
+	    "0123456789abcdef0123456789abcdef0123456789abcdef", seed) == -1 &&
+	    wipe_role_cmdline("swm_wipe=" WTS " swm_wipe=" WTS, seed) == -1,
+	    "a short, long, uppercase or repeated seed is refused");
+	tally_check(wipe_role_cmdline("swm_wipe=" WTS " swm_dev=usb", seed) ==
+	    -1 && wipe_role_cmdline("swm_fb=8192K@0x100000000 swm_wipe=" WTS,
+	    seed) == -1 && wipe_role_cmdline("swm_wipe=" WTS
+	    " swm_user=a:500000:500000", seed) == -1 &&
+	    dev_role_cmdline("swm_dev=usb swm_wipe=" WTS) == -1,
+	    "the wipe role beside another machine's word is refused");
 
 	/* The disk VM's role: only -x writes it, with its user's word. */
 	tally_check(disk_role_cmdline("console=hvc0 swm_user=a:500000:500000 "

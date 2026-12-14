@@ -55,6 +55,7 @@
 #include "bin/scrotwmd/guest_mesa.h"
 #include "bin/scrotwmd/guest_nv.h"
 #include "bin/scrotwmd/guest_wifi.h"
+#include "bin/scrotwmd/guest_wipe.h"
 #include "bin/swm-ntp/swm_ntp.h"
 
 #include "kernel/count.h"
@@ -4260,6 +4261,7 @@ guest_init(void)
 	int			oldroot, switched, logp[2], fd, mesa, dri, gfx;
 	int			fw, fwkept = 0, newroot, gnv, nv = 1, compute;
 	int			probe = -1, mkfs, dsk;
+	uint8_t			seed[WIPE_SEED];
 
 	(void)mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
 	/*
@@ -4306,6 +4308,21 @@ guest_init(void)
 		/* NOTREACHED */
 	default:
 		guest_say("dev: a bad swm_dev, or beside another's word\n");
+		guest_halt(RB_POWER_OFF);
+	}
+	/*
+	 * The eGPU's wipe VM has no root either: its card's memory, its
+	 * proof to its VMM, which ends the VM wiped, then a power off.
+	 */
+	switch (wipe_role_cmdline(cmdline, seed)) {
+	case WIPE_ROLE_NONE:
+		break;
+	case WIPE_ROLE_WIPE:
+		(void)guest_wipe(seed);
+		guest_halt(RB_POWER_OFF);
+		/* NOTREACHED */
+	default:
+		guest_say("wipe: a bad swm_wipe, or beside another's word\n");
 		guest_halt(RB_POWER_OFF);
 	}
 	/* The disk VM has no root of its own: its disk is the hot-plug one. */

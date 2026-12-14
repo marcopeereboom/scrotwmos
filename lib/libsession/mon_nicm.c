@@ -49,14 +49,14 @@ mon_nicm_init(struct mon_nicm *m, const struct mon_nicm_ops *ops)
 	memset(m, 0, sizeof(*m));
 	m->ops = ops;
 	m->g = -1;
-	m->pid = -1;
+	mon_scratch_init(&m->vm);
 	m->group = -1;
 }
 
 int
 mon_nicm_busy(const struct mon_nicm *m)
 {
-	return (m->phase != MON_NICM_IDLE || m->pid != -1);
+	return (m->phase != MON_NICM_IDLE || m->vm.pid != -1);
 }
 
 uint32_t
@@ -111,10 +111,8 @@ fail(struct mon_nicm *m, struct dev_box *box, uint32_t step)
 	m->fail = step;
 	m->phase = MON_NICM_DRAIN;
 	(void)dev_box_here(box, (size_t)m->g, 0);
-	if (m->pid != -1 && !m->killed && m->ops->kill != NULL) {
-		m->ops->kill(m->pid);
-		m->killed = 1;
-	}
+	if (m->ops->kill != NULL)
+		session_kill_once(m->vm.pid, &m->vm.killed, m->ops->kill);
 	say(m, m->id.addr, "FAILED: %s", mon_nicm_words(step));
 }
 
@@ -158,7 +156,6 @@ mon_nicm_start(struct mon_nicm *m, struct dev_box *box, const char *addr)
 	m->phase = MON_NICM_READY1;
 	m->step = HELPER_NICM_STEP_START;
 	m->fail = 0;
-	m->killed = 0;
 	m->start = m->ops->now();
 	memset(&m->id, 0, sizeof(m->id));
 	(void)strlcpy(m->id.addr, addr, sizeof(m->id.addr));
@@ -177,9 +174,8 @@ launch(struct mon_nicm *m, struct dev_box *box, int phase, uint32_t step)
 	uint8_t	k[GPU_ROM_SHA];
 
 	memset(k, 0, sizeof(k));
-	m->killed = 0;
-	m->pid = m->ops->launch != NULL ? m->ops->launch((size_t)m->g, k) : -1;
-	if (m->pid == -1) {
+	if (mon_scratch_start(&m->vm, m->ops->launch != NULL ?
+	    m->ops->launch((size_t)m->g, k) : -1, m->ops->now()) != 0) {
 		fail(m, box, step);
 		return;
 	}
@@ -190,16 +186,15 @@ launch(struct mon_nicm *m, struct dev_box *box, int phase, uint32_t step)
 		fail(m, box, step);
 		return;
 	}
-	m->at = m->ops->now();
 	m->phase = phase;
-	say(m, m->id.addr, "scratch VM pid %d", (int)m->pid);
+	say(m, m->id.addr, "scratch VM pid %d", (int)m->vm.pid);
 }
 
 int
 mon_nicm_tick(struct mon_nicm *m, struct dev_box *box)
 {
 	struct dev_one	*o;
-	uint64_t	 now;
+	int		 wait;
 
 	if (m->phase == MON_NICM_IDLE || m->g < 0 || (size_t)m->g >= box->ng)
 		return (1000);
@@ -244,18 +239,13 @@ mon_nicm_tick(struct mon_nicm *m, struct dev_box *box)
 		break;
 	case MON_NICM_VM1:
 	case MON_NICM_VM2:
-		now = m->ops->now();
-		if (m->killed)
-			break;
-		if (now - m->at < MON_NICM_SETTLE_MS)
-			return (MON_NICM_SETTLE_MS - (now - m->at) < 1000 ?
-			    (int)(MON_NICM_SETTLE_MS - (now - m->at)) :
-			    1000);
+		if (!mon_scratch_due(&m->vm, m->ops->now(), MON_NICM_SETTLE_MS,
+		    &wait))
+			return (wait);
 		m->step = m->phase == MON_NICM_VM1 ? HELPER_NICM_STEP_GIVEN :
 		    HELPER_NICM_STEP_AGAIN;
 		say(m, m->id.addr, "%s", mon_nicm_words(m->step));
-		m->ops->kill(m->pid);
-		m->killed = 1;
+		session_kill_once(m->vm.pid, &m->vm.killed, m->ops->kill);
 		break;
 	case MON_NICM_BACK:
 		if (o->hand == GPU_HAND_HELD) {
@@ -280,13 +270,12 @@ mon_nicm_reaped(struct mon_nicm *m, struct dev_box *box, pid_t pid,
     int status)
 {
 	uint32_t	alert;
-	int		why, check, early;
+	int		why, check, early, killed;
 
-	if (pid <= 0 || pid != m->pid)
+	if (!mon_scratch_reaped(&m->vm, pid, &killed))
 		return (0);
-	m->pid = -1;
 	why = mon_scrub_end_why(status, &check, &alert);
-	early = !m->killed;
+	early = !killed;
 	/* The card to the hold, as any VM's at its end. */
 	mon_scrub_end(box, (size_t)m->g, why, check, alert);
 	if (m->phase != MON_NICM_VM1 && m->phase != MON_NICM_VM2)

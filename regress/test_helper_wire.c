@@ -6648,9 +6648,12 @@ box_cases(void)
 		/* Ready on Thunderbolt: an egpu disposable's, no guest's. */
 		b.g[1].where = GPU_EXTERNAL;
 		b.g[1].hand = GPU_HAND_READY;
+		ASSERT(gpu_name(&b, GPU_ROLE_EGPU) == -1,
+		    "an eGPU named, not wiped: no VM's");
+		b.g[1].wiped = 1;
 		ASSERT(gpu_name(&b, GPU_ROLE_GUEST) == -1 &&
 		    gpu_name(&b, GPU_ROLE_EGPU) == 1,
-		    "an eGPU named: an egpu disposable's, no guest's");
+		    "an eGPU named and wiped: an egpu disposable's alone");
 		b.g[1].named = 0;
 		ASSERT(gpu_name(&b, GPU_ROLE_EGPU) == -1 &&
 		    gpu_name(&b, GPU_ROLE_GUEST) == -1,

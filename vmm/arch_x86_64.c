@@ -821,7 +821,6 @@ com1_tx_irq(struct vm *vm)
 static void
 io_out(struct vm *vm, uint16_t port, const uint8_t *data, uint32_t size)
 {
-	(void)size;
 	switch (port) {
 	case 0x3f8:
 		/*
@@ -848,6 +847,24 @@ io_out(struct vm *vm, uint16_t port, const uint8_t *data, uint32_t size)
 		 */
 		if ((data[0] & ACPI_SLP_EN) != 0)
 			vm_halt(vm, VMM_HALT_GUEST);
+		break;
+	case WIPE_PORT:
+		/*
+		 * The wipe VM's proof (kernel/wipe.h), a byte at a time, on
+		 * its one vcpu: checked once whole against the seed and the
+		 * least it must fill.  On any other VM, a write of more than
+		 * a byte, one past its length, or a proof that does not
+		 * hold: the guest lied.
+		 */
+		if (!vm->wipe || size != 1 || vm->wipe_n == WIPE_PROOF) {
+			vm_halt(vm, VMM_HALT_HOSTILE);
+			break;
+		}
+		vm->wipe_proof[vm->wipe_n++] = data[0];
+		if (vm->wipe_n == WIPE_PROOF)
+			vm_halt(vm, wipe_proof_ok(vm->wipe_seed, vm->wipe_least,
+			    vm->wipe_proof) ? VMM_HALT_WIPED :
+			    VMM_HALT_HOSTILE);
 		break;
 	case ACPI_RESET_PORT:
 		/*

@@ -264,7 +264,7 @@ mon_gfx_launch(struct mon_gfx *g, struct session_config *vm, int slot,
 void
 mon_gfx_kill(struct mon_gfx *g)
 {
-	session_kill_once(g->pid, &g->killed);
+	session_kill_once(g->pid, &g->killed, session_sigkill);
 	close_if(&g->end);
 }
 

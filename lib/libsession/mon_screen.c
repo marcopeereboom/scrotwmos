@@ -185,7 +185,7 @@ mon_screen_running(const struct mon_screen *s)
 void
 mon_screen_kill(struct mon_screen *s)
 {
-	session_kill_once(s->pid, &s->killed);
+	session_kill_once(s->pid, &s->killed, session_sigkill);
 	mon_gfx_kill(&s->gfx);
 }
 
@@ -219,7 +219,7 @@ mon_screen_gfx_reaped(struct mon_screen *s, pid_t pid, uint64_t now)
 {
 	if (!mon_gfx_reaped(&s->gfx, pid, now))
 		return (0);
-	session_kill_once(s->pid, &s->killed);
+	session_kill_once(s->pid, &s->killed, session_sigkill);
 	return (1);
 }
 

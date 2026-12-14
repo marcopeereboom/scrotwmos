@@ -23,6 +23,7 @@
 #include "lib/libsession/vfio_place.h"	/* VFIO_FN_MAX */
 #include "vmm/acpi.h"
 #include "vmm/vmm_exit.h"
+#include "kernel/wipe.h"	/* the wipe VM's proof */
 
 #include <limits.h>
 #include <pthread.h>
@@ -95,6 +96,15 @@ struct vm {
 	int		 gfx;		/* a 3D GPU path: two KVM quirks off */
 	int		 vfio;		/* a GPU passed through (vfio.c) */
 	uint64_t	 mem64_end;	/* the 64-bit PCI window's, 0 none */
+	/*
+	 * The wipe VM's (-w): its seed, the least it must fill, and the
+	 * proof the guest wrote so far (WIPE_PORT), one vcpu's.
+	 */
+	int		 wipe;
+	uint8_t		 wipe_seed[WIPE_SEED];
+	uint64_t	 wipe_least;
+	uint8_t		 wipe_proof[WIPE_PROOF];
+	size_t		 wipe_n;
 };
 
 extern volatile sig_atomic_t vmm_stop;	/* the signal that ends the guest */
@@ -167,12 +177,17 @@ close_fd(int *fd)
 #define VMM_HALT_PEER		1	/* a peer hung up: bus, trunk control */
 #define VMM_HALT_GUEST		2	/* the guest powered off */
 #define VMM_HALT_REBOOT		3	/* the guest asked to reboot */
-#define VMM_HALT_GPU_TAKEN	4	/* the host asked for its GPU back */
-#define VMM_HALT_BROKEN		5	/* a host peer broke protocol */
-#define VMM_HALT_FAILURE	6	/* the VMM itself failed: KVM_RUN */
-#define VMM_HALT_CRASH		7	/* a vcpu triple-faulted, or worse */
-#define VMM_HALT_GPU_ERROR	8	/* its passed-through GPU's error */
-#define VMM_HALT_HOSTILE	9	/* the guest lied to a device */
+/*
+ * The wipe VM proved its wipe (WIPE_PORT): over a power off after it,
+ * under any failure, a crash or a lie, which leave the card not wiped.
+ */
+#define VMM_HALT_WIPED		4
+#define VMM_HALT_GPU_TAKEN	5	/* the host asked for its GPU back */
+#define VMM_HALT_BROKEN		6	/* a host peer broke protocol */
+#define VMM_HALT_FAILURE	7	/* the VMM itself failed: KVM_RUN */
+#define VMM_HALT_CRASH		8	/* a vcpu triple-faulted, or worse */
+#define VMM_HALT_GPU_ERROR	9	/* its passed-through GPU's error */
+#define VMM_HALT_HOSTILE	10	/* the guest lied to a device */
 extern int vmm_halt;
 
 /*

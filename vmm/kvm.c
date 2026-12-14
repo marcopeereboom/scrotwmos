@@ -444,6 +444,10 @@ vm_stopped(int *result, int say)
 		if (say)
 			warnx("guest asked to reboot");
 		*result = VMM_EXIT_REBOOT;
+	} else if (halt == VMM_HALT_WIPED) {
+		if (say)
+			warnx("the guest proved its wipe");
+		*result = VMM_EXIT_WIPED;
 	} else if (halt == VMM_HALT_GPU_TAKEN) {
 		if (say)
 			warnx("the host asked for the GPU back, stopping "

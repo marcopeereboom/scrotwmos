@@ -39,7 +39,8 @@ SRCS += ../lib/libsession/seccomp.c ../lib/libsession/net_switch.c \
 SRCS += ../lib/libsession/vfio_place.c
 # The guest's command-line grammar and the session uid fold: the VMM
 # forwards a user only in the exact form the guest will accept.
-SRCS += ../kernel/fb_cmdline.c ../lib/libsession/session_uid.c
+SRCS += ../kernel/fb_cmdline.c ../kernel/wipe.c ../lib/libcompat/hex.c \
+	../lib/libsession/session_uid.c
 # The signed-blob resolver, shared with the launcher so both verify the
 # same way; the VMM uses it only when run standalone (no monitor -k).
 SRCS += ../lib/libsession/kernel_blob.c ../lib/libsession/beneath.c

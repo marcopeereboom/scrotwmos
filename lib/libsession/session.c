@@ -18,6 +18,7 @@
 
 #include "lib/libsession/beneath.h"
 #include "lib/libsession/session.h"
+#include "lib/libcompat/hex.h"
 #include "vmm/vmm_exit.h"
 #include "lib/libsession/session_caps.h"
 #include "lib/libsession/session_uid.h"
@@ -1103,12 +1104,18 @@ session_monitor_vm_config(struct session_config *cfg, const char *name,
 }
 
 void
-session_kill_once(pid_t pid, int *killed)
+session_kill_once(pid_t pid, int *killed, void (*killer)(pid_t))
 {
 	if (pid > 0 && !*killed) {
-		(void)kill(pid, SIGKILL);
 		*killed = 1;
+		killer(pid);
 	}
+}
+
+void
+session_sigkill(pid_t pid)
+{
+	(void)kill(pid, SIGKILL);
 }
 
 /*
@@ -1421,6 +1428,19 @@ session_share_peers(struct session_config *cfg, const struct session_pins *p,
 }
 
 /*
+ * Whether cfg reaches what no VM of the monitor's own may: a kernel,
+ * an initramfs, a disk or an image of its own, a share, a GPU path.
+ * 1 or 0.
+ */
+static int
+monitor_vm_reaches(const struct session_config *cfg)
+{
+	return (cfg->kernel_path != NULL || cfg->initrd_path != NULL ||
+	    cfg->disk_path != NULL || cfg->image != NULL || cfg->share ||
+	    cfg->vm_gpu != NULL);
+}
+
+/*
  * A VM the monitor makes for itself: the trunk, the gfx VM, the screen
  * VM.  Its uid is below the floor, kept for it; it boots its own
  * signed image; its guest has no user.  1 or 0.
@@ -1429,7 +1449,7 @@ static int
 monitor_vm(const struct session_config *cfg)
 {
 	return (cfg->net == SESSION_NET_TRUNK || cfg->gfxvm || cfg->backup ||
-	    cfg->devvm || cfg->diskvm ||
+	    cfg->devvm || cfg->diskvm || cfg->wipe ||
 	    (cfg->screen && cfg->kind == SESSION_KIND_VM));
 }
 
@@ -1500,12 +1520,10 @@ gfxvm_role_bad(const struct session_config *cfg)
 	    cfg->run_uid != GFXVM_VMM_UID || cfg->run_gid != GFXVM_VMM_UID ||
 	    cfg->gfxvm_ctl <= STDERR_FILENO ||
 	    (ny != 0 && ny != GFXVM_GFX_UIDS) ||
-	    cfg->net != SESSION_NET_NONE || cfg->kernel_path != NULL ||
-	    cfg->initrd_path != NULL || cfg->disk_path != NULL ||
-	    cfg->image != NULL || cfg->share || cfg->vm_gpu != NULL ||
+	    cfg->net != SESSION_NET_NONE || monitor_vm_reaches(cfg) ||
 	    cfg->gfx_fd != 0 || cfg->gfx_end != 0 || cfg->vfio_group[0] != 0 ||
 	    cfg->vfio_container != 0 || cfg->backup || cfg->rescue ||
-	    cfg->devvm);
+	    cfg->devvm || cfg->wipe);
 }
 
 /*
@@ -1538,7 +1556,8 @@ screen_role_bad(const struct session_config *cfg)
 		    strcmp(cfg->name, SCREEN_GFX_NAME) == 0 ||
 		    cfg->session_uid == SCREEN_UID ||
 		    cfg->session_uid == SCREEN_GFX_UID);
-	if (cfg->gfxvm || cfg->backup || cfg->rescue || cfg->devvm)
+	if (cfg->gfxvm || cfg->backup || cfg->rescue || cfg->devvm ||
+	    cfg->wipe)
 		return (1);
 	if (cfg->kind == SESSION_KIND_GFX)
 		return (strcmp(cfg->name, SCREEN_GFX_NAME) != 0 ||
@@ -1592,6 +1611,8 @@ session_config_validate(const struct session_config *cfg,
     char *errbuf, size_t errlen)
 {
 	struct group	*gr;
+	uint64_t	 least;
+	uint8_t		 seed[WIPE_SEED];
 	int		 rm, image, ng;
 
 	if (cfg == NULL) {
@@ -2165,9 +2186,7 @@ session_config_validate(const struct session_config *cfg,
 	 */
 	if ((cfg->backup && (cfg->kind != SESSION_KIND_VM ||
 	    (cfg->net != SESSION_NET_NONE && (cfg->net != SESSION_NET_SWITCH ||
-	    cfg->net_tag != NET_TAG_BACKUP)) || cfg->kernel_path != NULL ||
-	    cfg->initrd_path != NULL || cfg->disk_path != NULL ||
-	    cfg->image != NULL || cfg->share || cfg->vm_gpu != NULL ||
+	    cfg->net_tag != NET_TAG_BACKUP)) || monitor_vm_reaches(cfg) ||
 	    cfg->vfio_group[0] != 0 || cfg->vfio_container != 0 ||
 	    cfg->rescue || cfg->backup_place < 0 || cfg->backup_point < 0 ||
 	    (cfg->backup_place > 0 && cfg->backup_place <= STDERR_FILENO) ||
@@ -2199,12 +2218,10 @@ session_config_validate(const struct session_config *cfg,
 	if ((cfg->devvm && (cfg->kind != SESSION_KIND_VM ||
 	    (cfg->net != SESSION_NET_NONE && (cfg->net != SESSION_NET_SWITCH ||
 	    cfg->net_tag != NET_TAG_UPLINK ||
-	    cfg->reach != SESSION_REACH_GUEST)) || cfg->kernel_path != NULL ||
-	    cfg->initrd_path != NULL || cfg->disk_path != NULL ||
-	    cfg->image != NULL || cfg->share || cfg->vm_gpu != NULL ||
+	    cfg->reach != SESSION_REACH_GUEST)) || monitor_vm_reaches(cfg) ||
 	    cfg->vfio_group[0] <= 0 || cfg->vfio_container <= 0 ||
 	    cfg->backup || cfg->rescue || cfg->gfxvm || cfg->screen ||
-	    strcmp(cfg->name, DEVVM_NAME) != 0 ||
+	    cfg->wipe || strcmp(cfg->name, DEVVM_NAME) != 0 ||
 	    cfg->session_uid != DEVVM_UID || cfg->run_uid != DEVVM_UID ||
 	    cfg->run_gid != DEVVM_UID)) ||
 	    (!cfg->devvm && (cfg->session_uid == DEVVM_UID ||
@@ -2219,6 +2236,31 @@ session_config_validate(const struct session_config *cfg,
 	}
 
 	/*
+	 * The eGPU's wipe VM is the monitor's own, as dev.vm is: a VM with its
+	 * name and uid, the tree's signed disposable-gpu-nonet image, its
+	 * card's groups, its seed, and nothing else a guest could reach -- no
+	 * network, share, disk, image, kernel or initramfs of its own, no GPU
+	 * path.  Its name and uid, given without it, are refused too.
+	 */
+	if ((cfg->wipe && (cfg->kind != SESSION_KIND_VM ||
+	    cfg->net != SESSION_NET_NONE || monitor_vm_reaches(cfg) ||
+	    cfg->vfio_group[0] <= 0 || cfg->vfio_container <= 0 ||
+	    cfg->backup || cfg->rescue || cfg->gfxvm || cfg->screen ||
+	    wipe_arg(cfg->wipe_arg, seed, &least) != 0 ||
+	    cfg->vm_vcpus != 1 ||
+	    strcmp(cfg->name, WIPE_NAME) != 0 ||
+	    cfg->session_uid != WIPE_UID || cfg->run_uid != WIPE_UID ||
+	    cfg->run_gid != WIPE_UID)) ||
+	    (!cfg->wipe && (cfg->session_uid == WIPE_UID ||
+	    cfg->wipe_arg[0] != '\0' || strcmp(cfg->name, WIPE_NAME) == 0))) {
+		if (errbuf != NULL)
+			snprintf(errbuf, errlen, "egpu.wipe is the monitor's: "
+			    "a VM with its own name and uid, its kernel, its "
+			    "card, its seed, and nothing else");
+		return (-1);
+	}
+
+	/*
 	 * A disk VM is the monitor's own, as dev.vm is: a VM with a name and
 	 * uid of a slot's, the signed guest-std image, its /dev/fuse, the
 	 * container's user and the hot-plug slot, and nothing else a guest
@@ -2227,12 +2269,10 @@ session_config_validate(const struct session_config *cfg,
 	 * /dev/fuse, given without it, are refused too.
 	 */
 	if ((cfg->diskvm && (cfg->kind != SESSION_KIND_VM ||
-	    cfg->net != SESSION_NET_NONE || cfg->kernel_path != NULL ||
-	    cfg->initrd_path != NULL || cfg->disk_path != NULL ||
-	    cfg->image != NULL || cfg->share || cfg->vm_gpu != NULL ||
+	    cfg->net != SESSION_NET_NONE || monitor_vm_reaches(cfg) ||
 	    cfg->vfio_group[0] != 0 || cfg->vfio_container != 0 ||
 	    cfg->backup || cfg->rescue || cfg->gfxvm || cfg->screen ||
-	    cfg->devvm || cfg->fuse_fd <= STDERR_FILENO ||
+	    cfg->devvm || cfg->wipe || cfg->fuse_fd <= STDERR_FILENO ||
 	    cfg->disk_user == NULL || !session_user_ok(cfg->disk_user) ||
 	    cfg->disk_uid < SESSION_UID_FLOOR || !diskvm_name_ok(cfg))) ||
 	    (!cfg->diskvm && (cfg->fuse_fd != 0 || cfg->disk_user != NULL ||
@@ -2673,6 +2713,8 @@ session_flavor(const struct session_config *cfg)
 		return ("ttvm");
 	if (cfg->devvm)
 		return ("devvm");
+	if (cfg->wipe)
+		return ("disposable-gpu-nonet");
 	if (cfg->sclass != SESSION_CLASS_DISPOSABLE)
 		return ("guest-std");
 	/*
@@ -2754,15 +2796,18 @@ vm_archive_open(const char *root, struct session_config *cfg,
 }
 
 /*
- * A VM that may take an archive: the tree's guest-std, a plain VM's, no
- * initramfs of its own yet.  A config's own kernel is not ours to vouch
- * for, and the net VM and the gfx VM boot other flavors.
+ * A VM that may take an archive, on the tree's kernel with no initramfs
+ * of its own yet: a user's VM, or of the monitor's own VMs (monitor_vm)
+ * the wipe VM alone, given a card whole and so its family's firmware.
+ * The others (the net, gfx, screen, ttvm, dev and disk VMs) take none.
+ * A config's own kernel is not ours to vouch for.
  */
 static int
 vm_archive_may(const struct session_config *cfg)
 {
 	return (cfg->kind == SESSION_KIND_VM && cfg->kernel_path == NULL &&
-	    !monitor_vm(cfg) && cfg->kernel_fd > 0 && cfg->initrd_fd <= 0);
+	    (!monitor_vm(cfg) || cfg->wipe) && cfg->kernel_fd > 0 &&
+	    cfg->initrd_fd <= 0);
 }
 
 int
@@ -2834,6 +2879,23 @@ session_devvm_config(struct session_config *cfg, const char *daemon,
 		cfg->net_tag = NET_TAG_UPLINK;
 		cfg->reach = SESSION_REACH_GUEST;
 	}
+	return (0);
+}
+
+int
+session_wipe_config(struct session_config *cfg, const char *daemon,
+    const uint8_t seed[WIPE_SEED], uint64_t least, char *errbuf,
+    size_t errlen)
+{
+	if (session_monitor_vm_config(cfg, WIPE_NAME, daemon, WIPE_UID,
+	    "egpu.wipe", WIPE_RAM, WIPE_VMM_MEM, errbuf, errlen) != 0)
+		return (-1);
+	cfg->wipe = 1;
+	cfg->vm_vcpus = 1;
+	hex_encode(seed, WIPE_SEED, cfg->wipe_arg);
+	(void)snprintf(cfg->wipe_arg + 2 * WIPE_SEED,
+	    sizeof(cfg->wipe_arg) - 2 * WIPE_SEED, ":%llu",
+	    (unsigned long long)least);
 	return (0);
 }
 
@@ -4127,7 +4189,8 @@ argnum(int fd, char *buf, size_t len, size_t *off)
  * a group, -A) as a whole GPU's, with up to SESSION_VFIO_GROUPS -V.
  * A disk VM's /dev/fuse and user (-x -u), four, come where -f, -b, -G
  * and -s never do.
- * -S, -G and -A are the config's own text, not buf's.  The trunk's
+ * The wipe VM's seed (-w), two, comes where -b, -G, -s and -n never do.
+ * -S, -G, -A and -w are the config's own text, not buf's.  The trunk's
  * text, each number at its longest: eleven descriptors (-f -k -i -b -M
  * -T -C and four -V), 12 bytes each with the NUL; the resolver, 16;
  * four time servers, 64; its RAM (-m), 21 -- 233 bytes.
@@ -4318,11 +4381,16 @@ session_bus_argv(const struct session_config *cfg, char **argv, char *buf,
 	/*
 	 * Whole devices, the monitor's after the gate: the container, each
 	 * group and the devices' functions -- a plain VM's GPU, the net
-	 * VM's NICs, or the device VM's controllers, -O its role.
+	 * VM's NICs, or the device VM's controllers, -O its role; the wipe
+	 * VM's card, -w its role and seed.
 	 */
 	if (cfg->kind == SESSION_KIND_VM && cfg->vfio_group[0] > 0) {
 		if (cfg->devvm)
 			argv[ac++] = (char *)"-O";
+		if (cfg->wipe) {
+			argv[ac++] = (char *)"-w";
+			argv[ac++] = (char *)cfg->wipe_arg;
+		}
 		argv[ac++] = (char *)"-C";
 		if ((argv[ac++] = argnum(cfg->vfio_container, buf, len,
 		    &off)) == NULL)
@@ -6650,7 +6718,8 @@ session_bus_pair(const struct session_config *cfg, int sv[2])
 	 * checks.  A container's or a daemon's end takes the frame buffers
 	 * dom0 gives it, each beside its BUF_GIVE; dom0 sends no other.
 	 */
-	if (cfg->net == SESSION_NET_TRUNK || cfg->backup || cfg->devvm)
+	if (cfg->net == SESSION_NET_TRUNK || cfg->backup || cfg->devvm ||
+	    cfg->wipe)
 		return (net_rights_pair(SOCK_STREAM, NET_RIGHTS_OFF_BOTH, sv));
 	return (net_rights_pair(SOCK_STREAM, cfg->kind == SESSION_KIND_VM ?
 	    NET_RIGHTS_OFF_1 : 0, sv));

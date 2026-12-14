@@ -27,9 +27,11 @@
  * triple-faults: a crash, 3, with no halt recorded.  And a hostile
  * verdict once recorded is not lowered by a power-off or a hang-up
  * after it, nor by a crash.  The exit codes are the numbers the
- * launcher reads, and are pinned as numbers.  And guest RAM is a
- * memfd: another process maps what the guest wrote.  Needs /dev/kvm
- * and x86_64; the run sits under a watchdog.
+ * launcher reads, and are pinned as numbers.  The wipe VM's proof
+ * (kernel/wipe.h) ends it 11, and nothing else does: a proof short of
+ * its least, not its seed's, on another VM or written wide is a lie.
+ * And guest RAM is a memfd: another process maps what the guest wrote.
+ * Needs /dev/kvm and x86_64; the run sits under a watchdog.
  */
 
 #define _GNU_SOURCE	/* F_GET_SEALS, F_SEAL_* */
@@ -131,6 +133,55 @@ spinning_vm(struct vm *vm)
 	vm_at(vm);
 	vm->ram[SPIN_GPA] = 0xeb;	/* jmp $ */
 	vm->ram[SPIN_GPA + 1] = 0xfe;
+}
+
+/*
+ * A VM whose one vcpu writes proof, n bytes, to the wipe port, each by
+ * out %al (or, wide, the first by out %ax), then spins: the wipe VM's
+ * guest's last deed.  With wipe, the VMM holds seed and least, as -w
+ * gives them.
+ */
+static void
+proving_vm(struct vm *vm, const uint8_t *proof, size_t n, int wide,
+    int wipe, const uint8_t seed[WIPE_SEED], uint64_t least)
+{
+	uint8_t	*p;
+	size_t	 i;
+
+	vm_at(vm);
+	p = vm->ram + SPIN_GPA;
+	*p++ = 0xba;			/* mov $WIPE_PORT, %edx */
+	*p++ = WIPE_PORT & 0xff;
+	*p++ = WIPE_PORT >> 8;
+	*p++ = 0;
+	*p++ = 0;
+	for (i = 0; i < n; i++) {
+		*p++ = 0xb0;		/* mov $byte, %al */
+		*p++ = proof[i];
+		if (wide && i == 0)
+			*p++ = 0x66;	/* out %ax, %dx */
+		*p++ = wide && i == 0 ? 0xef : 0xee;	/* out %al, %dx */
+	}
+	*p++ = 0xeb;			/* jmp $ */
+	*p = 0xfe;
+	vm->wipe = wipe;
+	memcpy(vm->wipe_seed, seed, WIPE_SEED);
+	vm->wipe_least = least;
+	vm->wipe_n = 0;
+}
+
+/* The proving guest run: vm_run's verdict. */
+static int
+run_proof(const uint8_t *proof, int wide, int wipe,
+    const uint8_t seed[WIPE_SEED], uint64_t least)
+{
+	struct vm	vm;
+
+	proving_vm(&vm, proof, WIPE_PROOF, wide, wipe, seed, least);
+	vmm_halt = 0;
+	vmm_stop = 0;
+	(void)alarm(WATCHDOG_S);
+	return (vm_run(&vm));
 }
 
 /*
@@ -548,6 +599,32 @@ main(void)
 	    VMM_EXIT_REBOOT == 4,
 	    "the exit codes are 0, 1, 2, 3 and 4, as the launcher reads them");
 
+	/*
+	 * The wipe VM's proof (kernel/wipe.h): its seed's for at least
+	 * the least, written a byte at a time, the one way to exit 11; a
+	 * proof short of the least, not the seed's, on another VM, or
+	 * written wide, is a lie.
+	 */
+	{
+		uint8_t	seed[WIPE_SEED], proof[WIPE_PROOF];
+
+		memset(seed, 0x42, sizeof(seed));
+		wipe_proof(seed, 1 << 20, proof);
+		tally_check(VMM_EXIT_WIPED == 11 &&
+		    run_proof(proof, 0, 1, seed, 1 << 20) == VMM_EXIT_WIPED,
+		    "wipe: a proof of the seed and the least, exit 11");
+		tally_check(run_proof(proof, 0, 1, seed, (1 << 20) + 1) ==
+		    VMM_EXIT_HOSTILE, "wipe: a proof short of the least");
+		proof[WIPE_PROOF - 1] ^= 1;
+		tally_check(run_proof(proof, 0, 1, seed, 1 << 20) ==
+		    VMM_EXIT_HOSTILE, "wipe: a digest not the seed's: hostile");
+		proof[WIPE_PROOF - 1] ^= 1;
+		tally_check(run_proof(proof, 0, 0, seed, 1 << 20) ==
+		    VMM_EXIT_HOSTILE, "wipe: the port on another VM: hostile");
+		tally_check(run_proof(proof, 1, 1, seed, 1 << 20) ==
+		    VMM_EXIT_HOSTILE, "wipe: a write wider than a byte");
+	}
+	(void)alarm(WATCHDOG_S);
 	tally_check(run_kicked(VMM_HALT_HOSTILE) == 2,
 	    "halt: hostile reaches a spinning guest, verdict 2");
 	tally_check(last_ms < KICK_DEADLINE_MS,
@@ -656,6 +733,15 @@ main(void)
 		tally_check(vmm_halt == VMM_HALT_REBOOT,
 		    "halt: a hang-up or a power-off after a reboot does not "
 		    "lower it");
+		vmm_halt = 0;
+		vm_halt(&vm4, VMM_HALT_REBOOT);
+		vm_halt(&vm4, VMM_HALT_WIPED);
+		vm_halt(&vm4, VMM_HALT_GUEST);
+		tally_check(vmm_halt == VMM_HALT_WIPED,
+		    "halt: a proved wipe outranks a reboot and a power-off");
+		vm_halt(&vm4, VMM_HALT_CRASH);
+		tally_check(vmm_halt == VMM_HALT_CRASH,
+		    "halt: a crash after a proved wipe outranks it");
 		vm_halt(&vm4, VMM_HALT_HOSTILE);
 		tally_check(vmm_halt == VMM_HALT_HOSTILE,
 		    "halt: hostile outranks a reboot");

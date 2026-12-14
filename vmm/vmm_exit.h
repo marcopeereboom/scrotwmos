@@ -43,5 +43,10 @@
 #define VMM_EXIT_GPU_ATS	8	/* ATS on after the attach */
 #define VMM_EXIT_GPU_ERROR	9	/* the error eventfd fired */
 #define VMM_EXIT_GPU_TAKEN	10	/* the request eventfd fired */
+/*
+ * The wipe VM's guest proved its wipe of the card (kernel/wipe.h): the
+ * one end the monitor counts as wiped (mon_wipe).
+ */
+#define VMM_EXIT_WIPED		11
 
 #endif

@@ -50,6 +50,8 @@
 .Fl W Ar fd Op Fl Y Ar n : Ns Ar rfd : Ns Ar ffd : Ns Ar efd ...
 |
 .Fl O Op Fl n Ar fd
+|
+.Fl w Ar seed : Ns Ar least
 .Oc
 .Sh DESCRIPTION
 .Nm
@@ -356,6 +358,46 @@ or
 Its bus takes no descriptor and has no pixel window.
 Standalone, the flavor is
 .Cm gfxvm .
+.It Fl w Ar seed : Ns Ar least
+The eGPU's wipe VM: the guest fills the memory of the card given whole by
+.Fl C ,
+.Fl V
+and
+.Fl A
+through its driver with blocks that
+.Ar seed ,
+64 lowercase hex digits, makes, reads them back, and writes the proof
+of the bytes it filled to its port.
+.Nm
+checks the proof against
+.Ar seed
+and the
+.Ar least
+bytes it must fill, and only then ends with exit 11.
+The guest is told its role and seed on its command line, never
+.Ar least .
+It needs
+.Fl V
+and one vcpu,
+and takes no
+.Fl G ,
+.Fl R ,
+.Fl E ,
+.Fl U ,
+.Fl n ,
+.Fl N ,
+.Fl s ,
+.Fl g ,
+.Fl S ,
+.Fl b ,
+.Fl r ,
+.Fl u ,
+.Fl T ,
+.Fl W ,
+.Fl p ,
+.Fl O
+or
+.Fl x .
 .It Fl x Ar fd
 Make the guest a disk VM.
 .Ar fd
@@ -460,6 +502,9 @@ The GPU had ATS turned on after it was attached.
 The host reported an error of the GPU while the guest ran.
 .It 10
 The host asked for the GPU back while the guest ran.
+.It 11
+The wipe VM's guest proved its wipe
+.Pq Fl w .
 .El
 .Pp
 The worst of these wins: once a guest is stopped as hostile, the exit

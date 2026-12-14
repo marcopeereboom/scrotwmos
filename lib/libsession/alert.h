@@ -243,6 +243,7 @@
 #define ALERT_GPU_WEDGED	ALERT_GPU_HAND(10)
 #define ALERT_GPU_HANDOFF_FAILED ALERT_GPU_HAND(11)	/* take or probe */
 #define ALERT_GPU_LEFT		ALERT_GPU_HAND(12)	/* on vfio-pci */
+#define ALERT_GPU_NOT_WIPED	ALERT_GPU_HAND(13)	/* an eGPU (mon_wipe) */
 /*
  * A VM started with no GPU: the tree picked a path this build cannot give
  * and it got -G none.  Its object is the session's slot, as a session's

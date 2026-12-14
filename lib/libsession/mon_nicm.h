@@ -36,6 +36,7 @@
 
 #include "lib/libsession/gpu.h"
 #include "lib/libsession/gpu_rom.h"
+#include "lib/libsession/mon_scratch.h"
 
 /* A scratch VM's run with the card, before its kill. */
 #define MON_NICM_SETTLE_MS	10000
@@ -79,9 +80,7 @@ struct mon_nicm {
 	uint32_t		 fail;		/* FAILED: the step short */
 	struct gpu_rom_id	 id;		/* its address and ids */
 	int			 group;
-	pid_t			 pid;		/* the scratch VM's, or -1 */
-	int			 killed;	/* the settle's kill sent */
-	uint64_t		 at;		/* its launch, ms */
+	struct mon_scratch	 vm;		/* the scratch VM */
 	uint64_t		 start;		/* the start, ms */
 	uint8_t			 kernel[GPU_ROM_SHA];	/* both VMs' */
 };

@@ -1256,6 +1256,8 @@ mon_scrub_job_of(const struct dev_box *box, size_t g, struct mon_scrub_job *job)
 		    sizeof(job->root));
 	job->alone = o->alone;
 	job->net = gpu_is_net(gf);
+	/* An eGPU goes to its wipe before its next give (mon_wipe). */
+	job->again = job->net || dev_one_egpu(box, g);
 	return (0);
 }
 
@@ -1462,10 +1464,10 @@ hold_done(struct mon_scrub *s)
 	 * After its guest, the card held for the rest of the boot: its
 	 * memory holds what the guest left there, which a reset does not
 	 * clear, and nothing wipes it.  A NIC goes only to the net VM and
-	 * keeps no guest's data past its reset: to check again, for the
-	 * trunk's next start.
+	 * keeps no guest's data past its reset, and an eGPU's memory is
+	 * wiped before its next give (mon_wipe): to check again.
 	 */
-	if (s->held == GPU_HELD_NONE && s->job.net) {
+	if (s->held == GPU_HELD_NONE && s->job.again) {
 		o->hand = GPU_HAND_CHECK;
 		o->hand_why = GPU_HELD_NONE;
 		say(s, "the hold after its guest: to check again");
@@ -1996,6 +1998,7 @@ mon_scrub_give(struct mon_scrub *s, struct dev_box *box, size_t g,
 	o->ready[0] = o->ready[1] = -1;
 	o->hand = GPU_HAND_IN_USE;
 	o->hand_why = GPU_HELD_NONE;
+	o->wiped = 0;	/* its guest's data now in its memory */
 	(void)strlcpy(o->user, vm, sizeof(o->user));
 	memset(&note, 0, sizeof(note));
 	note.id = o->rom.id;

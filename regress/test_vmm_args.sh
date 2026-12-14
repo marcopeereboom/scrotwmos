@@ -34,7 +34,7 @@
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/regress/tally.sh"
-PLAN=45
+PLAN=51
 
 [ $# -eq 1 ] || { echo "usage: test_vmm_args.sh swm-vmm" >&2; exit 1; }
 VMM=$1
@@ -124,6 +124,17 @@ refused "-O with -T" "-O takes no -T, -W or -p" -O -T 9
 refused "-O with -G" "-O takes no -G, -R, -E or -U" -O -G none
 refused "-O with -N" "-O takes no -N, -s, -g or -S" -O -N ip=1
 refused "-O with -b" "-O takes no -b or -u" -O -b 8
+# The wipe VM: its seed whole, its card's groups and a bus, none of
+# another VM's devices.
+WS=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+refused "-w with a short seed" "-w: not a seed of 64" -w 0123:4096
+refused "-w with no least" "-w: not a seed of 64" -w $WS
+refused "-w without -V" "-w needs -V" -w $WS:4096
+refused "-w with -T" "-w takes no -T, -W, -p, -O or -x" -w $WS:4096 -T 9
+refused "-w with -G" "-w takes no -G, -R, -E, -U, -n, -N, -s" \
+    -w $WS:4096 -G none
+refused "-w with two vcpus" "-w takes one vcpu" -w $WS:4096 -C 8 -V 9 \
+    -A "$FN" -c 2
 # dev.vm's link: the net VM's alone.
 refused "-L without -T" "-L needs -T" -L
 

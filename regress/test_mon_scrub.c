@@ -26,6 +26,7 @@
 
 #include "lib/libsession/mon_scrub.h"
 #include "lib/libsession/mon_nicm.h"
+#include "lib/libsession/mon_wipe.h"
 #include "lib/libsession/session.h"
 #include "lib/libsession/alert.h"
 #include "lib/libsession/helper.h"
@@ -2739,7 +2740,7 @@ test_nicm(void)
 	box.g[1].rom.id.subdevice = 0x0000;
 	(void)mon_nicm_tick(&m, &box);
 	check(ok && m.step == HELPER_NICM_STEP_HELD && nicm_launches == 1 &&
-	    m.pid == 4242 && m.phase == MON_NICM_VM1 &&
+	    m.vm.pid == 4242 && m.phase == MON_NICM_VM1 &&
 	    m.id.subvendor == 0x8086, "nicm: \"ready\": held; a scratch VM "
 	    "given it");
 	nicm_ms += MON_NICM_SETTLE_MS - 1;
@@ -2991,6 +2992,190 @@ test_nicm(void)
 	    "nicm at boot: a release row excluded wins over a record");
 }
 
+
+/*
+ * An eGPU's wipe (mon_wipe.c), a fake wipe VM and clock: only an approved
+ * eGPU, ready and not wiped, is given one, its seed fresh and its
+ * family's floor its least; VMM_EXIT_WIPED alone marks it wiped, never a
+ * reboot; a power off, a kill at its deadline, a launch that fails or a
+ * family with no floor holds it for the boot (GPU_HELD_SETUP), but never
+ * over the reason a give's gate held it for; no seed, no launch; after
+ * its guest an eGPU goes to the cycle again, as a NIC does.
+ */
+static uint64_t		wipe_ms;
+static pid_t		wipe_pid;	/* the next launch's, -1 none */
+static pid_t		wipe_killed;
+static int		wipe_launches;
+static int		wipe_seed_rc;
+static int		wipe_gate;	/* the launch's give: the gate holds */
+static uint64_t		wipe_floor_v;
+static uint64_t		wipe_least;
+static uint8_t		wipe_seen[WIPE_SEED];
+static struct dev_box	*wipe_on;
+
+static uint64_t
+wipe_now(void)
+{
+	return (wipe_ms);
+}
+
+static int
+wipe_seed(uint8_t seed[WIPE_SEED])
+{
+	memset(seed, 0x5a, WIPE_SEED);
+	return (wipe_seed_rc);
+}
+
+static uint64_t
+wipe_floor(const struct dev_box *box, size_t g)
+{
+	(void)box;
+	(void)g;
+	return (wipe_floor_v);
+}
+
+static pid_t
+wipe_launch(size_t g, const uint8_t seed[WIPE_SEED], uint64_t least)
+{
+	wipe_launches++;
+	memcpy(wipe_seen, seed, sizeof(wipe_seen));
+	wipe_least = least;
+	if (wipe_gate) {
+		wipe_on->g[g].hand = GPU_HAND_HELD;
+		wipe_on->g[g].hand_why = GPU_HELD_GATE;
+		return (-1);
+	}
+	return (wipe_pid);
+}
+
+static void
+wipe_kill(pid_t pid)
+{
+	wipe_killed = pid;
+}
+
+static const struct mon_wipe_ops	wipe_ops = {
+	.now = wipe_now,
+	.seed = wipe_seed,
+	.floor = wipe_floor,
+	.launch = wipe_launch,
+	.kill = wipe_kill,
+	.say = nicm_say,
+};
+
+/* A held GPU, and an eGPU approved and ready, not wiped. */
+static void
+wipe_box(struct dev_box *box, struct gpu_fn *fn)
+{
+	box_of(box, fn, 2);
+	box->g[0].hand = GPU_HAND_HELD;
+	box->g[1].where = GPU_EXTERNAL;
+	box->g[1].named = 1;
+	box->g[1].hand = GPU_HAND_READY;
+	box->g[1].ready[0] = box->g[1].ready[1] = -1;
+	wipe_on = box;
+	wipe_pid = 5151;
+	wipe_killed = -1;
+	wipe_launches = 0;
+	wipe_seed_rc = 0;
+	wipe_gate = 0;
+	wipe_floor_v = 1ULL << 30;
+	wipe_least = 0;
+	wipe_ms = 1000;
+}
+
+/* A wipe started, its VM ended with status: the card's end. */
+static void
+wipe_end(struct mon_wipe *w, struct dev_box *box, int status)
+{
+	(void)mon_wipe_tick(w, box);
+	(void)mon_wipe_reaped(w, box, wipe_pid, status);
+}
+
+static void
+test_wipe(void)
+{
+	struct mon_wipe		w;
+	struct mon_scrub_job	j;
+	struct dev_box		box;
+	struct gpu_fn		fn[2];
+	uint8_t			s[WIPE_SEED];
+
+	printf("an eGPU's memory wiped:\n");
+	memset(s, 0x5a, sizeof(s));
+	wipe_box(&box, fn);
+	mon_wipe_init(&w, &wipe_ops);
+	box.g[1].named = 0;
+	(void)mon_wipe_tick(&w, &box);
+	box.g[1].named = 1;
+	box.g[1].wiped = 1;
+	(void)mon_wipe_tick(&w, &box);
+	box.g[1].wiped = 0;
+	check(wipe_launches == 0 && w.vm.pid == -1,
+	    "not approved, or wiped already: no wipe VM");
+	(void)mon_wipe_tick(&w, &box);
+	(void)mon_wipe_tick(&w, &box);
+	check(wipe_launches == 1 && w.vm.pid == wipe_pid && w.g == 1 &&
+	    memcmp(wipe_seen, s, sizeof(s)) == 0 &&
+	    wipe_least == wipe_floor_v && wipe_killed == -1,
+	    "approved, ready, not wiped: one wipe VM, its seed, its floor");
+	check(mon_wipe_reaped(&w, &box, 4242, W_EXITCODE(VMM_EXIT_WIPED, 0))
+	    == 0 && mon_wipe_reaped(&w, &box, wipe_pid,
+	    W_EXITCODE(VMM_EXIT_WIPED, 0)) == 1 && box.g[1].wiped &&
+	    box.g[1].hand == GPU_HAND_ENDED &&
+	    box.g[1].hand_why == GPU_HELD_NONE && w.vm.pid == -1,
+	    "VMM_EXIT_WIPED: wiped, to the hold");
+
+	wipe_box(&box, fn);
+	wipe_end(&w, &box, W_EXITCODE(VMM_EXIT_REBOOT, 0));
+	check(!box.g[1].wiped && box.g[1].hand == GPU_HAND_ENDED &&
+	    box.g[1].hand_why == GPU_HELD_SETUP,
+	    "a reboot, a guest's panic: not wiped, held for the boot");
+	wipe_box(&box, fn);
+	wipe_end(&w, &box, W_EXITCODE(VMM_EXIT_CLEAN, 0));
+	check(!box.g[1].wiped && box.g[1].hand_why == GPU_HELD_SETUP,
+	    "a power off: not wiped, held");
+
+	wipe_box(&box, fn);
+	(void)mon_wipe_tick(&w, &box);
+	wipe_ms += MON_WIPE_DEADLINE_MS;
+	(void)mon_wipe_tick(&w, &box);
+	check(wipe_killed == wipe_pid &&
+	    mon_wipe_reaped(&w, &box, wipe_pid,
+	    W_EXITCODE(VMM_EXIT_WIPED, 0)) == 1 && !box.g[1].wiped &&
+	    box.g[1].hand_why == GPU_HELD_SETUP,
+	    "past its deadline, killed: even a proof after it not counted");
+
+	wipe_box(&box, fn);
+	wipe_pid = -1;
+	(void)mon_wipe_tick(&w, &box);
+	check(wipe_launches == 1 && w.vm.pid == -1 &&
+	    box.g[1].hand == GPU_HAND_ENDED &&
+	    box.g[1].hand_why == GPU_HELD_SETUP,
+	    "a launch that fails: held for the boot");
+	wipe_box(&box, fn);
+	wipe_gate = 1;
+	(void)mon_wipe_tick(&w, &box);
+	check(box.g[1].hand == GPU_HAND_HELD &&
+	    box.g[1].hand_why == GPU_HELD_GATE,
+	    "a give the gate refused: its reason kept, not SETUP's");
+	wipe_box(&box, fn);
+	wipe_floor_v = 0;
+	(void)mon_wipe_tick(&w, &box);
+	check(wipe_launches == 0 && box.g[1].hand == GPU_HAND_ENDED &&
+	    box.g[1].hand_why == GPU_HELD_SETUP,
+	    "no floor for its family: no wipe VM, held");
+	wipe_box(&box, fn);
+	wipe_seed_rc = -1;
+	(void)mon_wipe_tick(&w, &box);
+	check(wipe_launches == 0 && box.g[1].hand == GPU_HAND_READY,
+	    "no seed: no wipe VM, the card as it was");
+
+	wipe_box(&box, fn);
+	check(mon_scrub_job_of(&box, 1, &j) == 0 && j.again &&
+	    mon_scrub_job_of(&box, 0, &j) == 0 && !j.again,
+	    "after its guest an eGPU to the cycle again, a GPU not");
+}
 /*
  * The seam: the real hand-off (mon_scrub_tick, its take, probe and hold
  * children on the fake world) under mon_nicm_tick, the card the fake
@@ -3201,7 +3386,7 @@ test_nicm_seam(void)
 		    hbox.g[0].hand_why == GPU_HELD_USED)
 			held_used = 1;
 		/* The scratch VM killed: its end, as the loop reaps it. */
-		if (nicm_killed != -1 && nicm_killed == m.pid) {
+		if (nicm_killed != -1 && nicm_killed == m.vm.pid) {
 			(void)mon_nicm_reaped(&m, &hbox, nicm_killed, SIGKILL);
 			nicm_killed = -1;
 		}
@@ -3255,7 +3440,7 @@ test_nicm_seam(void)
 int
 main(void)
 {
-	tally_plan(225);
+	tally_plan(236);
 	printf("the monitor's GPU hand-off:\n");
 	test_routine();
 	test_probe();
@@ -3265,6 +3450,7 @@ main(void)
 	test_sleep_why();
 	test_sleep_wake();
 	test_nicm();
+	test_wipe();
 	test_nicm_seam();
 	return (tally_done());
 }

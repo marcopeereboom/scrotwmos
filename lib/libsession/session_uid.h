@@ -180,6 +180,16 @@ _Static_assert(DISKVM_UID(0) < DEVVM_UID &&
     "the disk VMs' uids are their own");
 
 /*
+ * The eGPU's wipe VM's: its VMM's uid, the monitor's alone, so no
+ * session's config names one, and a card that took the VM over owns
+ * nothing of any world's.
+ */
+#define WIPE_UID		(SESSION_UID_FLOOR - 26U)
+_Static_assert(WIPE_UID < DISKVM_UID(DISKVM_UIDS - 1) &&
+    WIPE_UID > SESSION_GFX_UID_BASE + SESSION_GFX_LOW,
+    "the wipe VM's uid is its own");
+
+/*
  * A disposable's uids: one for each of the monitor's slots, at the top of
  * the range, the monitor's alone to give (privsep.c handle_create).  At
  * the top, not below the floor: the guest runs its userland as the uid

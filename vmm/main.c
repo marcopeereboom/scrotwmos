@@ -528,8 +528,8 @@ parse_user(const char *s, const char *what, struct guest_user *u)
 static void
 build_cmdline(char *buf, size_t len, int fb, int share, unsigned share_gid,
     const char *peers, const struct guest_user *user, const char *ipcfg,
-    int trunk, int devlink, int gfx, int dev, int dsk, uint32_t dns,
-    const uint32_t *ntp, int nntp, int hvc, int compute)
+    int trunk, int devlink, int gfx, int dev, int dsk, const char *wipe,
+    uint32_t dns, const uint32_t *ntp, int nntp, int hvc, int compute)
 {
 	struct in_addr	in;
 	char		a[INET_ADDRSTRLEN];
@@ -542,6 +542,7 @@ build_cmdline(char *buf, size_t len, int fb, int share, unsigned share_gid,
 			    sizeof(" swm_share_peers=") +
 			    SESSION_SHARE_PEERS_MAX];
 	char		iparg[80];
+	char		wipearg[sizeof(" " WIPE_ROLE_KEY) + 2 * WIPE_SEED];
 	int		n, i;
 
 	/*
@@ -671,16 +672,22 @@ build_cmdline(char *buf, size_t len, int fb, int share, unsigned share_gid,
 	 * none of the words above but the console's goes beside it.  The
 	 * disk VM is told its role by -x alone, its user's word beside it.
 	 * swm_gpu=compute (-U, with the whole GPU): the guest inserts
-	 * nvidia-uvm and makes its nodes.
+	 * nvidia-uvm and makes its nodes.  The wipe VM is told its role and
+	 * its seed by -w alone, never the least it must fill: that is the
+	 * VMM's to hold the guest to.
 	 */
+	wipearg[0] = '\0';
+	if (wipe != NULL && snprintf(wipearg, sizeof(wipearg), " " WIPE_ROLE_KEY
+	    "%.*s", 2 * WIPE_SEED, wipe) >= (int)sizeof(wipearg))
+		errx(VMM_EXIT_FAILURE, "wipe cmdline too long");
 	n = snprintf(buf, len,
-	    "console=%s panic=-1 reboot=acpi%s%s%s%s%s%s%s%s%s%s%s%s",
+	    "console=%s panic=-1 reboot=acpi%s%s%s%s%s%s%s%s%s%s%s%s%s",
 	    hvc ? "hvc0" : "ttyS0", fbarg, usrarg, sharearg, iparg, trunk ?
 	    " quiet clocksource=kvm-clock initramfs_options=size=100% "
 	    NET_ROLE_KEY NET_ROLE_TRUNK_WORD :
 	    "", gfx ? " " GFX_ROLE_KEY GFX_ROLE_TRUNK_WORD : "",
 	    dev ? " " DEV_ROLE_KEY DEV_ROLE_USB_WORD : "",
-	    dsk ? " " DISK_ROLE_KEY DISK_ROLE_FUSE_WORD : "", dnsarg,
+	    dsk ? " " DISK_ROLE_KEY DISK_ROLE_FUSE_WORD : "", wipearg, dnsarg,
 	    ntparg, devlink ? " " NET_DEVVM_KEY NET_DEVVM_WORD : "",
 	    compute ? " swm_gpu=compute" : "");
 	if (n < 0 || n >= (int)len)
@@ -729,6 +736,9 @@ main(int argc, char **argv)
 	int			 nvfg = 0;
 	int			 compute = 0;	/* -U: and for computing */
 	int			 devvm = 0;	/* -O: the device VM */
+	const char		*wipe = NULL;	/* -w: seed:least */
+	uint8_t			 wipe_seed[WIPE_SEED];
+	uint64_t		 wipe_least = 0;
 	int			 devlink = 0;	/* -L: dev.vm's link */
 	int			 place = 0;	/* -p: ttvm */
 	const char		*vfa = NULL;	/* -A: its functions */
@@ -784,7 +794,7 @@ main(int argc, char **argv)
 		yrfd[i] = yffd[i] = yefd[i] = -1;
 	while ((ch = getopt(argc, argv,
 	    "A:Bb:C:c:D:d:E:F:f:G:g:H:I:i:K:k:LM:m:N:n:OP:pQ:R:r:S:s:T:t:"
-	    "Uu:V:W:Y:x:"))
+	    "Uu:V:W:w:Y:x:"))
 	    != -1) {
 		switch (ch) {
 		case 'A':
@@ -810,6 +820,13 @@ main(int argc, char **argv)
 			break;
 		case 'O':
 			devvm = 1;
+			break;
+		case 'w':
+			if (wipe_arg(optarg, wipe_seed, &wipe_least) != 0)
+				errx(VMM_EXIT_FAILURE, "-w: not a seed of %d "
+				    "lowercase hex digits, a colon and the "
+				    "least bytes to fill", 2 * WIPE_SEED);
+			wipe = optarg;
 			break;
 		case 'D':
 			if (inet_pton(AF_INET, optarg, &dns) != 1 ||
@@ -1103,6 +1120,23 @@ main(int argc, char **argv)
 	if (devvm && nvfg == 0)
 		errx(VMM_EXIT_FAILURE,
 		    "-O needs -V: the device VM's devices are its groups");
+	/* The wipe VM's: its card's groups, a bus, no more. */
+	if (wipe != NULL && (ctl >= 0 || wct >= 0 || place || devvm ||
+	    fuse >= 0))
+		errx(VMM_EXIT_FAILURE, "-w takes no -T, -W, -p, -O or -x: the "
+		    "wipe VM is none of them");
+	if (wipe != NULL && (gpath != NULL || gfx >= 0 || efd >= 0 ||
+	    compute || net >= 0 || netip != NULL || share >= 0 ||
+	    share_gid != 0 || peers != NULL || disk >= 0 || rodisk >= 0 ||
+	    user != NULL))
+		errx(VMM_EXIT_FAILURE, "-w takes no -G, -R, -E, -U, -n, -N, "
+		    "-s, -g, -S, -b, -r or -u: the wipe VM has its card alone");
+	if (wipe != NULL && nvfg == 0)
+		errx(VMM_EXIT_FAILURE,
+		    "-w needs -V: the wipe VM's card is its group");
+	if (wipe != NULL && ncpu != 1)
+		errx(VMM_EXIT_FAILURE,
+		    "-w takes one vcpu: its proof is one vcpu's writes");
 	if (ny > 0 && wct < 0)
 		errx(VMM_EXIT_FAILURE,
 		    "-Y needs -W: the slots' devices are the gfx VM's");
@@ -1122,7 +1156,8 @@ main(int argc, char **argv)
 		err(VMM_EXIT_FAILURE, "PR_SET_TIMERSLACK");
 	if (flavor == NULL)
 		flavor = ctl >= 0 ? "netvm" : wct >= 0 ? "gfxvm" :
-		    place ? "ttvm" : devvm ? "devvm" : "guest-std";
+		    place ? "ttvm" : devvm ? "devvm" : wipe != NULL ?
+		    "disposable-gpu-nonet" : "guest-std";
 	as_is = kernel >= 0;
 
 	/* Every descriptor option, before anything is opened. */
@@ -1210,6 +1245,11 @@ main(int argc, char **argv)
 	}
 	if (vm_create(&vm, ram, kvm, ncpu, g3d || ny > 0) != 0)
 		errx(VMM_EXIT_FAILURE, "vm setup failed");
+	if (wipe != NULL) {
+		vm.wipe = 1;
+		memcpy(vm.wipe_seed, wipe_seed, sizeof(vm.wipe_seed));
+		vm.wipe_least = wipe_least;
+	}
 
 	/* A disk that is not a disk is refused before the guest exists. */
 	/*
@@ -1297,7 +1337,8 @@ main(int argc, char **argv)
 		if (vcon_check_fd(bus, 0) != 0)
 			errx(VMM_EXIT_FAILURE, "wire setup failed");
 	}
-	if (bus >= 0 && ctl < 0 && wct < 0 && !place && !devvm) {
+	if (bus >= 0 && ctl < 0 && wct < 0 && !place && !devvm &&
+	    wipe == NULL) {
 		if (vm_fb(&vm) != 0 || fb_announce(bus, &vm) != 0)
 			errx(VMM_EXIT_FAILURE,
 			    "pixel window: refusing to boot a blind guest");
@@ -1317,7 +1358,7 @@ main(int argc, char **argv)
 	if (ny > 0 && vgpu_slots_start(&vm, yrfd, yffd, yefd) != 0)
 		errx(VMM_EXIT_FAILURE, "GPU device setup failed");
 	build_cmdline(cmdline, sizeof(cmdline), fb, share, share_gid, peers,
-	    user, netip, ctl >= 0, devlink, wct >= 0, devvm, fuse >= 0,
+	    user, netip, ctl >= 0, devlink, wct >= 0, devvm, fuse >= 0, wipe,
 	    ntohl(dns.s_addr), ntp, nntp, !as_is || signed_blob, compute);
 	/* Part of the record: what the guest was told, on our stream. */
 	warnx("cmdline: %s", cmdline);

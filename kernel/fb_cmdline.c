@@ -15,6 +15,7 @@
  */
 
 #include "kernel/fb_cmdline.h"
+#include "lib/libcompat/hex.h"
 
 #include <errno.h>
 #include <stdint.h>
@@ -302,23 +303,33 @@ net_devvm_cmdline(const char *line)
 }
 
 /*
+ * Whether line holds none of the words in other, which only other
+ * machines are given: 1 or 0.
+ */
+static int
+role_beside_none(const char *line, const char *const *other, size_t nother)
+{
+	size_t	i;
+
+	for (i = 0; i < nother; i++)
+		if (cmdline_token(line, other[i]) != NULL)
+			return (0);
+	return (1);
+}
+
+/*
  * A role's token key + word in line, whole and once, and none of the
- * words in other, which only other machines are given, beside it: 1.
- * Absent: 0.  Anything else: -1.
+ * words in other beside it: 1.  Absent: 0.  Anything else: -1.
  */
 static int
 role_alone(const char *line, const char *key, const char *word,
     const char *const *other, size_t nother)
 {
-	size_t	i;
 	int	r;
 
 	if ((r = role_word(line, key, word)) <= 0)
 		return (r);
-	for (i = 0; i < nother; i++)
-		if (cmdline_token(line, other[i]) != NULL)
-			return (-1);
-	return (1);
+	return (role_beside_none(line, other, nother) ? 1 : -1);
 }
 
 /*
@@ -332,7 +343,7 @@ gfx_role_cmdline(const char *line)
 	static const char *const	 other[] = {
 		NET_ROLE_KEY, NET_DNS_KEY, NET_NTP_KEY, NET_DEVVM_KEY,
 		DEV_ROLE_KEY, DISK_ROLE_KEY, "swm_share=", "swm_user=",
-		"swm_fb="
+		"swm_fb=", WIPE_ROLE_KEY
 	};
 
 	switch (role_alone(line, GFX_ROLE_KEY, GFX_ROLE_TRUNK_WORD, other,
@@ -357,7 +368,7 @@ dev_role_cmdline(const char *line)
 	static const char *const	 other[] = {
 		NET_ROLE_KEY, NET_DNS_KEY, NET_NTP_KEY, NET_DEVVM_KEY,
 		GFX_ROLE_KEY, DISK_ROLE_KEY, "swm_share=", "swm_user=",
-		"swm_fb="
+		"swm_fb=", WIPE_ROLE_KEY
 	};
 
 	switch (role_alone(line, DEV_ROLE_KEY, DEV_ROLE_USB_WORD, other,
@@ -372,6 +383,30 @@ dev_role_cmdline(const char *line)
 }
 
 /*
+ * The wipe VM's role: the token "swm_wipe=<seed>", once, which only its
+ * VMM writes (-w), and none of the words it never writes beside it.
+ */
+int
+wipe_role_cmdline(const char *line, uint8_t seed[WIPE_SEED])
+{
+	static const char *const	 other[] = {
+		NET_ROLE_KEY, NET_DNS_KEY, NET_NTP_KEY, NET_DEVVM_KEY,
+		GFX_ROLE_KEY, DEV_ROLE_KEY, DISK_ROLE_KEY, "swm_share=",
+		"swm_user=", "swm_fb="
+	};
+	const char	*p, *end;
+
+	if (line == NULL || (p = cmdline_token(line, WIPE_ROLE_KEY)) == NULL)
+		return (WIPE_ROLE_NONE);
+	if ((end = hex_decode(p, seed, WIPE_SEED)) == NULL ||
+	    (*end != '\0' && *end != ' ' && *end != '\n') ||
+	    cmdline_token(p, WIPE_ROLE_KEY) != NULL ||
+	    !role_beside_none(line, other, sizeof(other) / sizeof(other[0])))
+		return (-1);
+	return (WIPE_ROLE_WIPE);
+}
+
+/*
  * The disk VM's role: the token "swm_disk=fuse", whole, once, which only
  * its VMM writes (-x), and none of the words it never writes beside it;
  * its user's swm_user is.  Absent is DISK_ROLE_NONE; anything else -1.
@@ -381,7 +416,8 @@ disk_role_cmdline(const char *line)
 {
 	static const char *const	 other[] = {
 		NET_ROLE_KEY, NET_DNS_KEY, NET_NTP_KEY, NET_DEVVM_KEY,
-		GFX_ROLE_KEY, DEV_ROLE_KEY, "swm_share=", "swm_fb="
+		GFX_ROLE_KEY, DEV_ROLE_KEY, "swm_share=", "swm_fb=",
+		WIPE_ROLE_KEY
 	};
 
 	switch (role_alone(line, DISK_ROLE_KEY, DISK_ROLE_FUSE_WORD, other,

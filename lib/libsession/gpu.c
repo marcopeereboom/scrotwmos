@@ -389,9 +389,9 @@ const struct gpu_row	gpu_rows[] = {
 	 * build (the Makefile builds none with GPU_TEST_ROWS).
 	 */
 	{ 0x1234, IDS(ids_test_bochs), GPU_SECOND, GPU_DRV_HELD, GPU_VFIO,
-	    GPU_ALLOWED, "test: bochs-display", "check-handoff only", NULL },
+	    GPU_ALLOWED, "test: bochs-display", "check-handoff only", NULL, 0 },
 	{ 0x1af4, IDS(ids_test_virtio), GPU_SECOND, GPU_DRV_HELD, GPU_VFIO,
-	    GPU_ALLOWED, "test: virtio-gpu-pci", "check-handoff only", NULL },
+	    GPU_ALLOWED, "test: virtio-gpu-pci", "check-handoff only", NULL, 0 },
 #endif
 #if defined(GPU_TEST_ROWS) || defined(GPU_TEST_NIC)
 	/*
@@ -401,98 +401,98 @@ const struct gpu_row	gpu_rows[] = {
 	 */
 	{ PCI_VENDOR_INTEL, IDS(ids_test_e1000e), GPU_NET, GPU_DRV_HELD,
 	    GPU_VFIO, GPU_ALLOWED, "test: e1000e", "the net VM's proof only",
-	    NULL },
+	    NULL, 0 },
 #endif
 	{ PCI_VENDOR_INTEL, IDS(ids_tgl), GPU_DISPLAY, drv_i915, GPU_NCTX,
 	    GPU_ALLOWED, "Intel Gen12 Tiger Lake, display GPU",
-	    "one VM with dom0, 1080p and 4K; hang test", NULL },
+	    "one VM with dom0, 1080p and 4K; hang test", NULL, 0 },
 	{ PCI_VENDOR_INTEL, IDS(ids_tgl), GPU_DISPLAY, drv_i915, GPU_GFXVM,
 	    GPU_ALLOWED, "Intel Gen12 Tiger Lake, display GPU",
-	    "not measured", NULL },
+	    "not measured", NULL, 0 },
 	{ PCI_VENDOR_INTEL, IDS(ids_rkl), GPU_DISPLAY, drv_i915, GPU_NCTX,
 	    GPU_ALLOWED, "Intel Gen12 Rocket Lake, display GPU",
-	    "one VM with dom0; three VMs; two screens; hang test", NULL },
+	    "one VM with dom0; three VMs; two screens; hang test", NULL, 0 },
 	{ PCI_VENDOR_INTEL, IDS(ids_rkl), GPU_DISPLAY, drv_i915, GPU_GFXVM,
 	    GPU_ALLOWED, "Intel Gen12 Rocket Lake, display GPU",
 	    "one client and up to four, rendering only: frame rates meet the "
 	    "bar; Chromium's canvas p99 misses it at three and four clients "
-	    "(below)", NULL },
+	    "(below)", NULL, 0 },
 	{ PCI_VENDOR_INTEL, IDS(ids_mtl), GPU_DISPLAY, drv_i915, GPU_NCTX,
 	    GPU_ALLOWED, "Intel Meteor Lake, display GPU",
-	    "one VM, rendering only, 30 min a browser (below)", NULL },
+	    "one VM, rendering only, 30 min a browser (below)", NULL, 0 },
 	{ PCI_VENDOR_INTEL, IDS(ids_mtl), GPU_DISPLAY, drv_i915, GPU_GFXVM,
 	    GPU_ALLOWED, "Intel Meteor Lake, display GPU",
-	    "not measured", NULL },
+	    "not measured", NULL, 0 },
 	{ PCI_VENDOR_INTEL, ANYID, GPU_DISPLAY, drv_intel, GPU_SRIOV,
 	    GPU_IMPOSSIBLE, "Any Intel, SR-IOV",
 	    "`PCI_IOV` is off in the kernel; on Tiger Lake it also failed "
-	    "(below)", NULL },
+	    "(below)", NULL, 0 },
 	{ PCI_VENDOR_INTEL, IDS(ids_xe2), GPU_DISPLAY, drv_xe, GPU_NCTX,
 	    GPU_EXCLUDED, "Intel Xe2 and later (Lunar Lake, Battlemage), "
-	    "display GPU", "not in Mesa or virglrenderer", NULL },
+	    "display GPU", "not in Mesa or virglrenderer", NULL, 0 },
 	{ PCI_VENDOR_INTEL, IDS(ids_xe2), GPU_DISPLAY, drv_xe, GPU_GFXVM,
 	    GPU_UNMEASURED, "Intel Xe2 and later (Lunar Lake, Battlemage), "
-	    "display GPU", "not measured", NULL },
+	    "display GPU", "not measured", NULL, 0 },
 	{ PCI_VENDOR_NVIDIA, ANYID, GPU_DISPLAY, drv_nvidia,
 	    GPU_NCTX | GPU_VENUS, GPU_EXCLUDED, "Nvidia, display GPU",
-	    "no native context; Venus refused (below)", NULL },
+	    "no native context; Venus refused (below)", NULL, 0 },
 	{ PCI_VENDOR_AMD, ANYID, GPU_DISPLAY, drv_amd,
 	    GPU_NCTX | GPU_VENUS | GPU_VFIO, GPU_DEFERRED,
-	    "AMD, display GPU", "", NULL },
+	    "AMD, display GPU", "", NULL, 0 },
 	{ PCI_VENDOR_NVIDIA, IDS(ids_ada), GPU_SECOND, GPU_DRV_HELD, GPU_VFIO,
 	    GPU_ALLOWED, "Nvidia RTX 2000 Ada (AD107), discrete, PCIe, not "
 	    "the display GPU", "rendering only and with dom0, 1080p and 4K; "
-	    "hang test on the 5060 Ti only", "ga10x" },
+	    "hang test on the 5060 Ti only", "ga10x", 0 },
 	{ PCI_VENDOR_NVIDIA, IDS(ids_ada), GPU_SECOND, GPU_DRV_HELD, GPU_GFXVM,
 	    GPU_UNMEASURED, "Nvidia RTX 2000 Ada (AD107), discrete, PCIe, not "
-	    "the display GPU", "not measured", NULL },
+	    "the display GPU", "not measured", NULL, 0 },
 	{ PCI_VENDOR_NVIDIA, RANGE(GPU_NV_TURING_FIRST, 0xffff), GPU_SECOND,
 	    GPU_DRV_HELD, GPU_VFIO, GPU_UNMEASURED,
 	    "Other Nvidia Turing and later, discrete, PCIe",
-	    "not measured on PCIe; a row per measured card", NULL },
+	    "not measured on PCIe; a row per measured card", NULL, 0 },
 	{ GPU_VENDOR_ANY, ANYID, GPU_EXTERNAL, GPU_DRV_HELD, GPU_VFIO,
 	    GPU_DEFERRED, "Any GPU on Thunderbolt",
-	    "not supported; the RTX 5060 Ti rows are evidence only", NULL },
+	    "not supported; the RTX 5060 Ti rows are evidence only", NULL, 0 },
 	{ PCI_VENDOR_INTEL, IDS(ids_npu), GPU_ONBOARD, GPU_DRV_HELD, GPU_VFIO,
 	    GPU_UNMEASURED, "Intel NPU, onboard, an AI accelerator, not a GPU",
-	    "not measured; no VM is given one", NULL },
+	    "not measured; no VM is given one", NULL, 0 },
 	{ GPU_VENDOR_ANY, ANYID, GPU_ONBOARD, GPU_DRV_HELD, GPU_VFIO,
 	    GPU_UNMEASURED, "Any onboard GPU, not the display GPU",
 	    "not measured; an Intel onboard GPU always fails the gate "
-	    "(relaxable reserved region)", NULL },
+	    "(relaxable reserved region)", NULL, 0 },
 	{ PCI_VENDOR_NVIDIA, RANGE(0, GPU_NV_TURING_FIRST - 1), GPU_SECOND,
 	    GPU_DRV_HELD, GPU_VFIO, GPU_EXCLUDED,
 	    "Nvidia before Turing, discrete",
-	    "its firmware updates are not signed (below)", NULL },
+	    "its firmware updates are not signed (below)", NULL, 0 },
 	{ GPU_VENDOR_ANY, ANYID, GPU_SECOND, GPU_DRV_HELD, GPU_VFIO,
 	    GPU_UNMEASURED, "Any other discrete GPU (AMD, Intel Arc)",
-	    "not measured; firmware signing not checked", NULL },
+	    "not measured; firmware signing not checked", NULL, 0 },
 	{ 0x10ec, IDS(ids_rtl8168), GPU_NET, GPU_DRV_HELD, GPU_VFIO,
 	    GPU_ALLOWED, "Realtek RTL8111/8168, PCIe (r8169)",
 	    "on a Rocket Lake desktop: held, gated, given whole, reset by its "
 	    "bridge, given again (check-handoff hostnic); the net VM's lease "
-	    "not measured", NULL },
+	    "not measured", NULL, 0 },
 	{ 0x168c, IDS(ids_qca9377), GPU_NET, GPU_DRV_HELD, GPU_VFIO,
 	    GPU_ALLOWED, "Qualcomm Atheros QCA9377 Wi-Fi, PCIe (ath10k)",
 	    "on a Rocket Lake desktop: held, gated, given whole, reset by its "
 	    "bridge, given again (check-handoff hostnic); joined "
-	    "(verify-appliance-wifi.sh)", NULL },
+	    "(verify-appliance-wifi.sh)", NULL, 0 },
 	{ 0x8086, IDS(ids_be200), GPU_NET, GPU_DRV_HELD, GPU_VFIO,
 	    GPU_ALLOWED, "Intel BE200 Wi-Fi 7, PCIe (iwlwifi)",
 	    "on a Meteor Lake laptop: held, gated, given whole, given back after "
 	    "each run; joined, on the stick and in the net VM "
-	    "(verify-appliance-wifi.sh)", NULL },
+	    "(verify-appliance-wifi.sh)", NULL, 0 },
 	{ GPU_VENDOR_ANY, ANYID, GPU_NET, GPU_DRV_HELD, GPU_VFIO, GPU_UNMEASURED,
 	    "Any PCI network function", "not measured; the net VM's, its "
-	    "IOMMU group whole", NULL },
+	    "IOMMU group whole", NULL, 0 },
 	/* By its class: no option ROM, a defined reset (HCRST). */
 	{ GPU_VENDOR_ANY, ANYID, GPU_USB, GPU_DRV_HELD, GPU_VFIO, GPU_ALLOWED,
 	    "Any xHCI controller", "by its class: dev.vm's, its IOMMU group "
-	    "whole, reset by its bridge or HCRST", NULL },
+	    "whole, reset by its bridge or HCRST", NULL, 0 },
 	/* dev_box_here's alone: the last, matching no device. */
 	{ GPU_VENDOR_ANY, ANYID, GPU_HERE, GPU_DRV_HELD, GPU_VFIO, GPU_ALLOWED,
 	    "Network card measured on this box", "held, gated, given whole, "
-	    "reset, given again, on its box; approved there", NULL },
+	    "reset, given again, on its box; approved there", NULL, 0 },
 };
 const size_t	gpu_nrows = sizeof(gpu_rows) / sizeof(gpu_rows[0]);
 const struct gpu_row *const	gpu_row_here =
@@ -1289,19 +1289,35 @@ gpu_dmar_flags(const char *sysroot)
 	return (hdr[37]);
 }
 
+uint64_t
+gpu_wipe_floor(const struct dev_box *box, size_t g)
+{
+	const struct gpu_row	*r;
+
+	if (g >= box->ng)
+		return (0);
+	r = box->g[g].row[gpu_path_slot(GPU_VFIO)];
+	return (r != NULL ? r->wipe_least : 0);
+}
+
+int
+dev_one_egpu(const struct dev_box *box, size_t g)
+{
+	return (box->g[g].where == GPU_EXTERNAL &&
+	    gpu_role_of(&box->fn[box->g[g].fi]) == GPU_ROLE_GUEST);
+}
+
 int
 gpu_for_role(const struct dev_box *box, size_t g, int role)
 {
 	const struct dev_one	*o = &box->g[g];
-	const struct gpu_fn	*f = &box->fn[o->fi];
-	int			 egpu = o->where == GPU_EXTERNAL &&
-				    gpu_role_of(f) == GPU_ROLE_GUEST;
 
-	if (role == GPU_ROLE_EGPU)
-		return (egpu && o->named);
+	if (role == GPU_ROLE_EGPU || role == GPU_ROLE_WIPE)
+		return (dev_one_egpu(box, g) && o->named);
 	if (role == GPU_ROLE_GUEST)
-		return (!egpu && gpu_role_of(f) == GPU_ROLE_GUEST);
-	return (gpu_role_of(f) == role);
+		return (!dev_one_egpu(box, g) &&
+		    gpu_role_of(&box->fn[o->fi]) == GPU_ROLE_GUEST);
+	return (gpu_role_of(&box->fn[o->fi]) == role);
 }
 
 int
@@ -1311,7 +1327,9 @@ gpu_name(const struct dev_box *box, int role)
 
 	for (g = 0; g < box->ng; g++)
 		if (dev_box_usable(box, g) && box->g[g].hand == GPU_HAND_READY &&
-		    gpu_for_role(box, g, role))
+		    gpu_for_role(box, g, role) &&
+		    (role != GPU_ROLE_EGPU || box->g[g].wiped) &&
+		    (role != GPU_ROLE_WIPE || !box->g[g].wiped))
 			return ((int)g);
 	return (-1);
 }

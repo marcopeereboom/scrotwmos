@@ -41,6 +41,7 @@
 
 #include "lib/libsession/session_uid.h"	/* SESSION_SHARE_PEERS_MAX */
 #include "lib/libcompat/rw.h"	/* read_exact, write_exact */
+#include "kernel/wipe.h"	/* WIPE_SEED */
 
 /*
  * Where a session's network comes from, the monitor's to pick.  0 is
@@ -82,6 +83,14 @@
 #define DEVVM_NAME		"dev.vm"
 #define DEVVM_RAM		(384ULL << 20)
 #define DEVVM_VMM_MEM		(64ULL << 20)
+/*
+ * The eGPU's wipe VM's: its name, outside the wire's grammar as dev.vm's;
+ * its RAM (the kernel with NVIDIA's driver, and one buffer mapped at a
+ * time), and its VMM's own over it.  Its seed, the dom0's, in hex.
+ */
+#define WIPE_NAME		"egpu.wipe"
+#define WIPE_RAM		(512ULL << 20)
+#define WIPE_VMM_MEM		(64ULL << 20)
 /*
  * A disk VM's: its name, DISKVM_NAME and its slot ("disk.vm0" to
  * "disk.vm15"), refused to any session; its RAM (the kernel, the
@@ -710,6 +719,14 @@ struct session_config {
 	 */
 	int			 devvm;
 	/*
+	 * The eGPU's wipe VM: the monitor's own, as dev.vm is,
+	 * session_wipe_config's, wipe_arg its -w (kernel/wipe.h's wipe_arg:
+	 * the seed in hex, the least bytes to fill); no file, command line
+	 * or bus message sets them.
+	 */
+	int			 wipe;
+	char			 wipe_arg[2 * WIPE_SEED + 1 + 21];
+	/*
 	 * A disk VM: the monitor's own, session_diskvm_config's: fuse_fd
 	 * the /dev/fuse of a container's mount (-x), and the container's
 	 * user it serves the disk as (-u).  No file, command line or bus
@@ -1080,6 +1097,18 @@ int	session_backup_config(struct session_config *cfg, const char *daemon,
 int	session_devvm_config(struct session_config *cfg, const char *daemon,
 	    int uplink, char *errbuf, size_t errlen);
 /*
+ * The eGPU's wipe VM's config, fixed in code as dev.vm's: WIPE_NAME, a VM,
+ * uid and gid WIPE_UID, WIPE_RAM, memory.max WIPE_RAM + WIPE_VMM_MEM, the
+ * "disposable-gpu-nonet" blob, one vcpu, and -w with seed and least,
+ * the bytes the wipe must fill at least; no network, share or disk; its
+ * card's groups (-C, -V, -A) and its gpu-fw archive the caller's, given
+ * before the launch.  0, or -1 with
+ * errbuf: the uid is a real user's or group's.
+ */
+int	session_wipe_config(struct session_config *cfg, const char *daemon,
+	    const uint8_t seed[WIPE_SEED], uint64_t least, char *errbuf,
+	    size_t errlen);
+/*
  * A disk VM's config, fixed in code as the device VM's: name (cap
  * DISKVM_NAME_MAX) DISKVM_NAME and slot, a VM, uid and gid
  * DISKVM_UID(slot), DISKVM_RAM, memory.max DISKVM_RAM + DISKVM_VMM_MEM,
@@ -1180,8 +1209,13 @@ int	session_monitor_vm_config(struct session_config *cfg, const char *name,
 /* The clock: CLOCK_MONOTONIC, milliseconds (session_rw.c). */
 uint64_t	session_now_ms(void);
 
-/* SIGKILL to pid, once: *killed says it was sent, and it is not again. */
-void	session_kill_once(pid_t pid, int *killed);
+/*
+ * pid killed by killer, once: *killed says it was sent, and it is not
+ * again.  None when pid is not one (-1, 0).
+ */
+void	session_kill_once(pid_t pid, int *killed, void (*killer)(pid_t));
+/* SIGKILL to pid: session_kill_once's kill, the monitor's. */
+void	session_sigkill(pid_t pid);
 
 /*
  * One more end in a row: *fails grows (to SESSION_BACKOFF_FAILS_MAX, so

@@ -19,6 +19,6 @@
 include ../../mk/cc.mk
 CFLAGS += $(TREE_CFLAGS)
 LIB = compat
-SRCS = strl.c timingsafe.c closefrom.c mount_api.c fparseln.c rw.c \
+SRCS = strl.c timingsafe.c closefrom.c mount_api.c fparseln.c rw.c hex.c \
     humanize_number.c
 include ../../mk/bsd.lib.mk

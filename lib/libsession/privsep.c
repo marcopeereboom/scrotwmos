@@ -57,6 +57,8 @@
 #include "lib/libsession/mon_tm.h"
 #include "lib/libsession/mon_scrub.h"
 #include "lib/libsession/mon_nicm.h"
+#include "lib/libsession/mon_wipe.h"
+#include "lib/libcompat/hex.h"
 #include "lib/libsession/mon_netfw.h"
 #include "lib/libsession/mon_wifi.h"
 #include "lib/libsession/mon_warm.h"
@@ -93,6 +95,7 @@
 #include <sched.h>		/* setns */
 #include <signal.h>
 #include <sys/prctl.h>
+#include <sys/random.h>
 #include <sys/resource.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -412,10 +415,12 @@ static struct mon_scrub		monitor_scrub = { .phase = MON_SCRUB_IDLE,
  * the trunk's; the net VM's kernel digest, which a record binds (ok 0:
  * none read).
  */
-static struct mon_nicm		monitor_nicm = { .g = -1, .pid = -1,
+static struct mon_nicm		monitor_nicm = { .g = -1, .vm.pid = -1,
 				    .group = -1 };
 static int			monitor_nicm_ctl = -1;
+static struct mon_wipe		monitor_wipe = { .g = -1, .vm.pid = -1 };
 static struct mon_log		monitor_nicm_out;
+static struct mon_log		monitor_wipe_out;
 static uint8_t			monitor_netvm_kernel[GPU_ROM_SHA];
 static int			monitor_netvm_kernel_ok;
 /*
@@ -2436,6 +2441,10 @@ handle_net_status(int ctl_fd)
 static int		uevent_fd = -1;
 static void		device_pci_come(const char *);
 static void		monitor_unit_kill(size_t, const char *);
+static void		monitor_scratch_gone(struct mon_log *, const char *);
+static int		monitor_scratch_stop(struct mon_scratch *);
+static void		monitor_scratch_pulled(struct mon_scratch *,
+		    const char *, const char *);
 static void		device_pci_named(const char *);
 static void		device_pci_gone(const char *);
 static int		monitor_pci_held;	/* device_pci_hold took */
@@ -6334,6 +6343,11 @@ reap_sessions(void)
 			monitor_nicm_gone();
 			continue;
 		}
+		/* An eGPU's wipe VM: the hold next, the card wiped or held. */
+		if (mon_wipe_reaped(&monitor_wipe, &devs, pid, status)) {
+			monitor_scratch_gone(&monitor_wipe_out, WIPE_NAME);
+			continue;
+		}
 		if ((code = net_trunk_reaped(&monitor_trunk, pid, status,
 		    (uint64_t)monitor_now_ms())) != 0) {
 			monitor_trunk_gone(status, code, 1);
@@ -6429,12 +6443,11 @@ kill_all_sessions(void)
 		if (monitor_diskvms[i].ms != NULL)
 			monitor_diskvm_end(monitor_diskvms[i].ms, 0);
 	monitor_held_free_all();
-	/* A NIC's measurement's scratch VM, for good. */
-	if (monitor_nicm.pid != -1) {
-		(void)session_kill(monitor_nicm.pid, 0, 5000, NULL);
-		monitor_nicm.pid = -1;
+	/* A NIC measure's and an eGPU wipe's scratch VM, for good. */
+	if (monitor_scratch_stop(&monitor_nicm.vm))
 		monitor_nicm_gone();
-	}
+	if (monitor_scratch_stop(&monitor_wipe.vm))
+		monitor_scratch_gone(&monitor_wipe_out, WIPE_NAME);
 	/* The gfx VM and its slots' vmm-gfx, for good. */
 	monitor_gfxvm_stop();
 	/* The screen VM and its vmm-gfx, for good. */
@@ -7605,6 +7618,12 @@ monitor_vm_no_gpu(const char *vm, int role)
 		if (o->hand == GPU_HAND_HELD)
 			continue;
 		gpu_hand_line(o, w, sizeof(w));
+		/* An eGPU that waits for its wipe, or is in the wipe VM. */
+		if (role == GPU_ROLE_EGPU && !o->wiped) {
+			warnx("gpu: %s: %s not wiped yet (%s)", vm,
+			    devs.fn[o->fi].addr, w);
+			return;
+		}
 		warnx("gpu: %s: %s %s%s%s", vm, devs.fn[o->fi].addr,
 		    o->hand == GPU_HAND_IN_USE ? "" : "not ready (", w,
 		    o->hand == GPU_HAND_IN_USE ? "" : ")");
@@ -8075,19 +8094,8 @@ static char	monitor_nicm_fns[MON_SCRUB_FNS * MON_SCRUB_ADDR];
 static int
 monitor_hex32(const char *hex, uint8_t out[GPU_ROM_SHA])
 {
-	unsigned int	v;
-	size_t		i;
-
-	if (strlen(hex) != 2 * GPU_ROM_SHA)
-		return (-1);
-	for (i = 0; i < GPU_ROM_SHA; i++) {
-		if (!isxdigit((unsigned char)hex[2 * i]) ||
-		    !isxdigit((unsigned char)hex[2 * i + 1]) ||
-		    sscanf(hex + 2 * i, "%2x", &v) != 1)
-			return (-1);
-		out[i] = (uint8_t)v;
-	}
-	return (0);
+	return (strlen(hex) == 2 * GPU_ROM_SHA &&
+	    hex_decode(hex, out, GPU_ROM_SHA) != NULL ? 0 : -1);
 }
 
 /*
@@ -8162,15 +8170,9 @@ monitor_nicm_launch(size_t g, uint8_t kernel[GPU_ROM_SHA])
 }
 
 static uint64_t
-monitor_nicm_now(void)
+monitor_ms_now(void)
 {
 	return ((uint64_t)monitor_now_ms());
-}
-
-static void
-monitor_nicm_kill(pid_t pid)
-{
-	(void)kill(pid, SIGKILL);
 }
 
 /*
@@ -8206,11 +8208,10 @@ monitor_unit_kill(size_t g, const char *why)
 			(void)kill(monitor_devvm_pid, SIGKILL);
 		}
 	}
-	if (monitor_nicm.g == (int)g && monitor_nicm.pid > 0) {
-		warnx("nicm: pid %d %s, killing it", (int)monitor_nicm.pid,
-		    why);
-		monitor_nicm_kill(monitor_nicm.pid);
-	}
+	if (monitor_nicm.g == (int)g)
+		monitor_scratch_pulled(&monitor_nicm.vm, "nicm", why);
+	if (monitor_wipe.g == (int)g)
+		monitor_scratch_pulled(&monitor_wipe.vm, "wipe", why);
 }
 
 /*
@@ -8247,9 +8248,9 @@ monitor_nicm_box(uint8_t out[GPU_ROM_SHA])
 }
 
 static const struct mon_nicm_ops	monitor_nicm_ops = {
-	.now = monitor_nicm_now,
+	.now = monitor_ms_now,
 	.launch = monitor_nicm_launch,
-	.kill = monitor_nicm_kill,
+	.kill = session_sigkill,
 	.say = monitor_scrub_say,
 	.record = monitor_nicm_record,
 	.box = monitor_nicm_box,
@@ -8262,9 +8263,113 @@ monitor_nicm_gone(void)
 	if (monitor_nicm_ctl >= 0)
 		(void)close(monitor_nicm_ctl);
 	monitor_nicm_ctl = -1;
-	monitor_out_close(&monitor_nicm_out);
-	(void)session_cleanup(NET_NICM_NAME);
+	monitor_scratch_gone(&monitor_nicm_out, NET_NICM_NAME);
 }
+
+/* A scratch VM's end (mon_scratch.h): its output closed, its cgroup gone. */
+static void
+monitor_scratch_gone(struct mon_log *out, const char *name)
+{
+	monitor_out_close(out);
+	(void)session_cleanup(name);
+}
+
+/* A scratch VM at the monitor's end, killed and reaped: 1, or 0 none. */
+static int
+monitor_scratch_stop(struct mon_scratch *vm)
+{
+	if (vm->pid == -1)
+		return (0);
+	(void)session_kill(vm->pid, 0, 5000, NULL);
+	vm->pid = -1;
+	return (1);
+}
+
+/*
+ * A scratch VM that has the unit pulled or revoked, killed, why said
+ * (monitor_unit_kill): its end its own, never its caller's kill.
+ */
+static void
+monitor_scratch_pulled(struct mon_scratch *vm, const char *tag, const char *why)
+{
+	if (vm->pid <= 0)
+		return;
+	warnx("%s: pid %d %s, killing it", tag, (int)vm->pid, why);
+	session_sigkill(vm->pid);
+}
+
+/*
+ * The eGPU's wipe (mon_wipe.h): its VM given card g whole with seed, the
+ * tree's swm-vmm and disposable-gpu-nonet kernel, the card's family's
+ * gpu-fw archive (session_wipe_config).  Its pid, or -1, every descriptor
+ * closed, the card's end mon_wipe's.
+ */
+static char		monitor_wipe_fns[MON_SCRUB_FNS * MON_SCRUB_ADDR];
+
+static pid_t
+monitor_wipe_launch(size_t g, const uint8_t seed[WIPE_SEED],
+    uint64_t least)
+{
+	struct session_config	cfg;
+	struct gpu_pick		pick;
+	char			errbuf[256], root[SESSION_PATH_MAX];
+	char			bad[SESSION_PATH_MAX] = "";
+	pid_t			pid;
+	int			c, gr;
+
+	if (!monitor_tree_bin_ok(monitor_trunk_vmm, bad, sizeof(bad))) {
+		warnx("wipe: no swm-vmm it may run%s%s",
+		    bad[0] != '\0' ? ": " : "", bad);
+		return (-1);
+	}
+	if (session_wipe_config(&cfg, monitor_trunk_vmm, seed, least, errbuf,
+	    sizeof(errbuf)) != 0 ||
+	    session_vm_files_open(&cfg, errbuf, sizeof(errbuf)) != 0) {
+		warnx("wipe: %s", errbuf);
+		return (-1);
+	}
+	if (monitor_give_whole(g, "wipe", WIPE_NAME, &pick, &c, &gr,
+	    monitor_wipe_fns, sizeof(monitor_wipe_fns)) != 0) {
+		session_vm_files_close(&cfg);
+		return (-1);
+	}
+	cfg.vfio_container = c;
+	cfg.vfio_group[0] = gr;
+	cfg.vfio_fns = monitor_wipe_fns;
+	errbuf[0] = '\0';
+	if (session_launcher_tree(root, sizeof(root), NULL, errbuf,
+	    sizeof(errbuf)) != 0 || session_gpufw_open(root, &cfg,
+	    gpu_fw_family(&devs, g), errbuf, sizeof(errbuf)) != 1) {
+		warnx("wipe: %s", errbuf[0] != '\0' ? errbuf :
+		    "no firmware");
+		session_vm_files_close(&cfg);
+		return (-1);
+	}
+	pid = monitor_launch(&cfg);
+	session_vm_files_close(&cfg);
+	if (pid < 0) {
+		(void)session_cleanup(WIPE_NAME);
+		warnx("wipe: the wipe VM's launch failed");
+		return (-1);
+	}
+	monitor_out_take(&monitor_wipe_out, &monitor_out_main, "wipe");
+	return (pid);
+}
+
+static int
+monitor_wipe_seed(uint8_t seed[WIPE_SEED])
+{
+	return (getrandom(seed, WIPE_SEED, 0) == WIPE_SEED ? 0 : -1);
+}
+
+static const struct mon_wipe_ops	monitor_wipe_ops = {
+	.now = monitor_ms_now,
+	.seed = monitor_wipe_seed,
+	.floor = gpu_wipe_floor,
+	.launch = monitor_wipe_launch,
+	.kill = session_sigkill,
+	.say = monitor_scrub_say,
+};
 
 /* NIC g's identity: its address, its ids and its subsystem's (sysfs). */
 static void
@@ -11505,7 +11610,8 @@ monitor_hang_pass(void)
 #define MONITOR_PFD_PLACE	(MONITOR_PFD_SCREEN + 3)	/* its VMM's */
 #define MONITOR_PFD_NICM	(MONITOR_PFD_PLACE + 1)	/* a measure's VMM's */
 #define MONITOR_PFD_DEVVM	(MONITOR_PFD_NICM + 1)	/* dev.vm's VMM's */
-#define MONITOR_PFD_DISKVM	(MONITOR_PFD_DEVVM + 1)	/* each disk VM's */
+#define MONITOR_PFD_WIPE	(MONITOR_PFD_DEVVM + 1)	/* the wipe VM's */
+#define MONITOR_PFD_DISKVM	(MONITOR_PFD_WIPE + 1)	/* each disk VM's */
 #define MONITOR_PFD_N		(MONITOR_PFD_DISKVM + DISKVM_UIDS)
 
 /*
@@ -11553,6 +11659,10 @@ monitor_out_pass(const struct pollfd *pfd)
 	k = MONITOR_PFD_DEVVM;
 	if (pfd[k].fd >= 0 && pfd[k].revents != 0)
 		(void)mon_log_read(&monitor_devvm_out, now, &pass,
+		    monitor_out_line, NULL);
+	k = MONITOR_PFD_WIPE;
+	if (pfd[k].fd >= 0 && pfd[k].revents != 0)
+		(void)mon_log_read(&monitor_wipe_out, now, &pass,
 		    monitor_out_line, NULL);
 	for (i = 0; i < (int)DISKVM_UIDS; i++)
 		if (pfd[MONITOR_PFD_DISKVM + i].fd >= 0 &&
@@ -11777,7 +11887,9 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 	(void)strlcpy(monitor_disk.node_dir, MONITOR_IMAGE_NODE_DIR,
 	    sizeof(monitor_disk.node_dir));
 	mon_nicm_init(&monitor_nicm, &monitor_nicm_ops);
+	mon_wipe_init(&monitor_wipe, &monitor_wipe_ops);
 	mon_log_init(&monitor_nicm_out);
+	mon_log_init(&monitor_wipe_out);
 	mon_log_init(&monitor_place_out);
 	mon_log_init(&monitor_devvm_out);
 	for (i = 0; i < (int)DISKVM_UIDS; i++) {
@@ -11912,6 +12024,10 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 		 */
 		if (!monitor_quit) {
 			hand_wait = mon_nicm_tick(&monitor_nicm, &devs);
+			if (hand_wait < trunk_wait)
+				trunk_wait = hand_wait;
+			/* An eGPU's wipe, after the hand-off's. */
+			hand_wait = mon_wipe_tick(&monitor_wipe, &devs);
 			if (hand_wait < trunk_wait)
 				trunk_wait = hand_wait;
 		}
@@ -12071,6 +12187,12 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 		k = MONITOR_PFD_DEVVM;
 		pfd[k].fd = mon_log_wants(&monitor_devvm_out, lnow) ?
 		    monitor_devvm_out.fd : -1;
+		pfd[k].events = POLLIN;
+		pfd[k].revents = 0;
+		/* The wipe VM's VMM's stderr. */
+		k = MONITOR_PFD_WIPE;
+		pfd[k].fd = mon_log_wants(&monitor_wipe_out, lnow) ?
+		    monitor_wipe_out.fd : -1;
 		pfd[k].events = POLLIN;
 		pfd[k].revents = 0;
 		/* Each disk VM's VMM's stderr. */
