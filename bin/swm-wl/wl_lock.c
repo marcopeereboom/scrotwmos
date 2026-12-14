@@ -185,6 +185,17 @@ session_locked(void)
 }
 
 /*
+ * Locked, by any of its ways (a lock client, the start, the native
+ * locker): each egpu disposable ended (session_bus_lock_egpu).
+ */
+static void
+lock_on(void)
+{
+	locked = true;
+	session_bus_lock_egpu();
+}
+
+/*
  * Hide the desktop tree, every session's surface and the bar in it;
  * show the lock in dom0's tree, on every output.
  */
@@ -774,7 +785,7 @@ new_lock_handler(struct wl_listener *listener, void *data)
 	}
 
 	current_lock = lock;
-	locked = true;
+	lock_on();
 	/* Its password typed as the stub reads it (keyboards_lock_keymap). */
 	keyboards_lock_keymap(true);
 
@@ -926,7 +937,7 @@ lock_new_output(struct wlr_output *output)
 void
 lock_at_start(void)
 {
-	locked = true;
+	lock_on();
 	cover = true;
 	lock_hide_normal();
 	lock_cover_all_outputs();
@@ -1363,7 +1374,7 @@ dom0_lock_activate(void)
 		dom0_pinned = true;
 	}
 
-	locked = true;
+	lock_on();
 	warnx("lock: the screen is locked");
 	dom0_active = true;
 	ans_lock_new(&dom0_ans);	/* a verdict out before: not this one's */

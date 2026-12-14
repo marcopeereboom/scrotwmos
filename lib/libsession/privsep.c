@@ -8738,9 +8738,9 @@ monitor_vm_gpu(struct session_config *cfg, char *line, size_t len,
 	why[0] = '\0';
 	*given = -1;
 	/*
-	 * XXX: an eGPU's own outputs show its VM with no mark: the dom0's
-	 * lock is to kill the egpu disposable and leave them dark, and F7's
-	 * approval of a card with outputs to say so.
+	 * An eGPU's own outputs show its VM with no mark: the dom0's lock
+	 * ends its VM (session_bus_lock_egpu) and the wipe leaves them dark;
+	 * F7's Thunderbolt accept says so (f7_ask_fill_tb).
 	 */
 	if (cfg->gpu_use == SESSION_GPU_EGPU)
 		monitor_vm_whole(cfg, GPU_ROLE_EGPU, &pick, given);

@@ -182,6 +182,7 @@ struct bus_session {
 	 */
 	char			 owner[BUS_SESSION_NAME_MAX];
 	const char		*end_why;
+	bool			 hurry;		/* no grace: the lock's end */
 	bool			 prog_over;	/* its SPAWN_DONE came */
 	bool			 mapped;	/* it had a window */
 	struct wl_event_source	*timeout_timer;	/* its session_timeout */
@@ -4526,11 +4527,13 @@ bus_session_destroy(struct bus_session *bs)
 	 * already reaped it; the driver still runs for the name-keyed
 	 * cleanup (the cgroup), it just has nothing left to signal.  A
 	 * session that never came up was told nothing and has nothing to
-	 * save: no grace for its own end, which would not come.
+	 * save: no grace for its own end, which would not come.  Nor one the
+	 * lock ends (hurry): an egpu disposable's outputs, unmarked.
 	 */
 	if (bs->driver != NULL)
 		bus_driver_destroy(bs->driver, bs->pid, bs->name,
-		    bs->ready ? destroy_ms : BUS_HURRY_TIMEOUT_MS);
+		    bs->ready && !bs->hurry ? destroy_ms :
+		    BUS_HURRY_TIMEOUT_MS);
 
 	/* Its frame channel, then its buffers; the scene may keep one. */
 	bus_fchan_close(bs);
@@ -5210,6 +5213,16 @@ session_bus_dispose(struct swm_session *shape, struct swm_session *owner)
 	struct bus_session	*bs;
 	char			 name[BUS_SESSION_NAME_MAX];
 
+	/*
+	 * An eGPU's screens show its VM unmarked: none starts locked.  XXX:
+	 * no test starts one under the lock (a session's OPEN); no eGPU is
+	 * ready until its row and wipe floor are measured.
+	 */
+	if (shape->gpu == SWM_SESSION_GPU_EGPU && session_locked()) {
+		warnx("disposable %s: an eGPU's, not started under the lock",
+		    shape->name);
+		return (NULL);
+	}
 	if (snprintf(name, sizeof(name), "%s-%u", shape->name, ++count) >=
 	    (int)sizeof(name)) {
 		warnx("disposable %s: name too long", shape->name);
@@ -5221,6 +5234,35 @@ session_bus_dispose(struct swm_session *shape, struct swm_session *owner)
 	if ((bs = bus_session_for_name(name)) == NULL)
 		bs = bus_session_starting(name);
 	return (bs);
+}
+
+/* bs ended by the lock, an egpu disposable's: at once, no grace. */
+static void
+bus_session_lock_end(struct bus_session *bs)
+{
+	if (bs->cfg.gpu_use != SESSION_GPU_EGPU)
+		return;
+	bs->hurry = true;
+	session_bus_dispose_end(bs, "the screen locked");
+}
+
+/*
+ * The dom0's lock: each egpu disposable ended, one up or one whose
+ * start is out (session_bus_dispose_end), its destroy's grace none
+ * (BUS_HURRY_TIMEOUT_MS).  The eGPU's own outputs show its VM with no
+ * mark, so none stays to draw a lock screen beside the real one; its
+ * card goes to the wipe, which leaves them dark.  XXX: proved on no
+ * card; no eGPU is ready until its row and wipe floor are measured.
+ */
+void
+session_bus_lock_egpu(void)
+{
+	struct bus_session	*bs;
+
+	wl_list_for_each(bs, &bus_sessions, link)
+		bus_session_lock_end(bs);
+	wl_list_for_each(bs, &bus_creating, clink)
+		bus_session_lock_end(bs);
 }
 
 void

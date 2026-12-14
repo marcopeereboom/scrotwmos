@@ -663,6 +663,8 @@ int	disposable_run(struct bus_session *, struct swm_session *,
 	    struct swm_workspace *, const char *path);
 /* End a disposable started for a job; any other session: nothing. */
 void	session_bus_dispose_end(struct bus_session *, const char *why);
+/* The lock: each egpu disposable ended, at once (wl_lock.c's lock_on). */
+void	session_bus_lock_egpu(void);
 bool	wl_win_is_bus(struct wl_win *);
 /* A window of a disposable: no fullscreen, a mark on its border. */
 bool	wl_win_is_disposable(struct wl_win *);

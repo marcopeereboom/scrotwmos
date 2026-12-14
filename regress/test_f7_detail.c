@@ -320,7 +320,7 @@ main(void)
 	bool			ok;
 	int			i;
 
-	tally_plan(13);
+	tally_plan(14);
 	(void)snprintf(root, sizeof(root), "%s/test_f7_detail.XXXXXX",
 	    tmp != NULL && tmp[0] != '\0' ? tmp : "/var/tmp");
 	if (mkdtemp(root) == NULL) {
@@ -525,6 +525,22 @@ main(void)
 	    a.pw.len == 0;
 	tally_check(ok, "ask keys: an accept's password typed, erased, sent "
 	    "on Enter and wiped; none, or Esc, ends; a remove's y acts");
+
+	/*
+	 * A Thunderbolt accept: its CAUTION the eGPU's unmarked screens,
+	 * for any (its PCIe functions unseen before it); its remove none.
+	 */
+	f7_ask_fill_tb(&a, "0-1", 0x01330007, "Sonnet", "eGFX", true);
+	ok = a.accept && a.p.caution != NULL &&
+	    strcmp(a.p.caution, F7_CAUTION_TB) == 0 &&
+	    strcmp(a.p.ask, "Accept Thunderbolt device 0-1?") == 0;
+	f7_ask_end(&a);
+	f7_ask_fill_tb(&a, "0-1", 0x01330007, "Sonnet", "eGFX", false);
+	ok = ok && !a.accept && a.p.caution == NULL &&
+	    strcmp(a.p.ask, "Remove Thunderbolt device 0-1?") == 0;
+	f7_ask_end(&a);
+	tally_check(ok, "thunderbolt: asked as one, an accept warns of a "
+	    "card's unmarked screens, a remove does not");
 
 	f7_input_port(root, "event5", raw, sizeof(raw));
 	ok = strcmp(raw, "1-2") == 0;

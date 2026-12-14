@@ -185,8 +185,16 @@ void	f7_ask_fill_vm(struct f7_ask *, const struct bus_dev_usb *, uint32_t,
 /*
  * a's words for the Thunderbolt device name, the id id drawn (vendor <<
  * 16 | device), its vendor's and its own names as its firmware says them:
- * an accept builds its PCIe link.
+ * an accept builds its PCIe link.  An accept's CAUTION, F7_CAUTION_TB.
  */
+/*
+ * A Thunderbolt accept's CAUTION: an eGPU's own outputs show its VM
+ * with no mark.  Its PCIe functions show only once it is accepted, so a
+ * card with outputs is not known before: said for any.
+ */
+#define F7_CAUTION_TB							\
+	"screens on a graphics card in it show the card's VM, with no "	\
+	"mark; dom0 never asks a password there"
 void	f7_ask_fill_tb(struct f7_ask *, const char *, uint32_t, const char *,
 	    const char *, bool);
 

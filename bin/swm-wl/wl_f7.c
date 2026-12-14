@@ -729,7 +729,7 @@ f7_classes(const char *sysroot, const char *port, char *buf, size_t len,
 		(void)strlcpy(buf, "unknown", len);
 }
 
-static void	f7_ask_words(struct f7_ask *, const char *, const char *,
+static void	f7_ask_words(struct f7_ask *, bool, const char *, const char *,
 		    const unsigned char [F7_SEEN], const char *, const char *,
 		    const char *);
 
@@ -767,18 +767,19 @@ f7_ask_fill(struct f7_ask *a, const char *sysroot, const char *port,
 		(void)strlcpy(tmp.port, port, sizeof(tmp.port));
 		(void)f7_ifaces(&tmp, dev, take, ntake, hold, sizeof(hold));
 	}
-	f7_ask_words(a, "", cls, seen, maker, product, hold);
+	f7_ask_words(a, false, "", cls, seen, maker, product, hold);
 	return (0);
 }
 
 /*
- * a's words, its port, id and accept set: the facts first, its classes
- * (cls, seen) and where (" in dev.vm", or ""); its own words, maker and
- * product, marked as its claim; what removing it stops (hold); and a
- * CAUTION, a keyboard's or a disk's.
+ * a's words, its port, id and accept set, a Thunderbolt device's (tb)
+ * or a USB one's: the facts first, its classes (cls, seen) and where
+ * (" in dev.vm", or ""); its own words, maker and product, marked as its
+ * claim; what removing it stops (hold); and a CAUTION, a keyboard's, a
+ * disk's, or a Thunderbolt accept's (F7_CAUTION_TB).
  */
 static void
-f7_ask_words(struct f7_ask *a, const char *where, const char *cls,
+f7_ask_words(struct f7_ask *a, bool tb, const char *where, const char *cls,
     const unsigned char seen[F7_SEEN], const char *maker,
     const char *product, const char *hold)
 {
@@ -789,8 +790,9 @@ f7_ask_words(struct f7_ask *a, const char *where, const char *cls,
 	if (maker[0] != '\0' || product[0] != '\0')
 		(void)snprintf(a->says, sizeof(a->says), "says: %s%s%s", maker,
 		    maker[0] != '\0' && product[0] != '\0' ? " " : "", product);
-	(void)snprintf(a->ask, sizeof(a->ask), "%s USB device %.32s?",
-	    a->accept ? "Accept" : "Remove", a->port);
+	(void)snprintf(a->ask, sizeof(a->ask), "%s %s device %.32s?",
+	    a->accept ? "Accept" : "Remove", tb ? "Thunderbolt" : "USB",
+	    a->port);
 	a->p.ask = a->ask;
 	a->p.body[n++] = a->what;
 	if (a->says[0] != '\0')
@@ -800,9 +802,8 @@ f7_ask_words(struct f7_ask *a, const char *where, const char *cls,
 		a->p.body[n] = "Type your password to accept it.";
 		ans_pass_line(&a->pw, a->field, sizeof(a->field));
 		a->p.field = a->field;
-		a->p.caution = F7_HAS(seen, 0x03) ?
-		    "a false keyboard can type commands" :
-		    NULL;
+		a->p.caution = tb ? F7_CAUTION_TB : F7_HAS(seen, 0x03) ?
+		    "a false keyboard can type commands" : NULL;
 		a->p.key = "Enter";
 		a->p.label = "accept";
 		return;
@@ -826,8 +827,8 @@ f7_ask_fill_tb(struct f7_ask *a, const char *name, uint32_t id,
 	(void)strlcpy(a->port, name, sizeof(a->port));
 	a->id = id;
 	a->accept = accept;
-	f7_ask_words(a, "  thunderbolt", "a PCIe link", seen, vendor, device,
-	    "");
+	f7_ask_words(a, true, "  thunderbolt", "a PCIe link", seen, vendor,
+	    device, "");
 }
 
 void
@@ -854,7 +855,7 @@ f7_ask_fill_vm(struct f7_ask *a, const struct bus_dev_usb *u, uint32_t id,
 		f7_cut(maker, F7_DSTR + 1);
 	if (strlen(product) > F7_DSTR)
 		f7_cut(product, F7_DSTR + 1);
-	f7_ask_words(a, "  in dev.vm", cls == 0x00 ? "by interface" :
+	f7_ask_words(a, false, "  in dev.vm", cls == 0x00 ? "by interface" :
 	    f7_class(cls), seen, maker, product, "");
 }
 
