@@ -32,12 +32,16 @@
 #include <sys/mman.h>
 
 #include <ctype.h>
+#include <dirent.h>
 #include <err.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <signal.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
 
 static char *
 xasprintf(const char *fmt, ...)
@@ -145,6 +149,79 @@ step_mark_secret(struct plan *p)
 		(void)mlock(s->input, strlen(s->input) + 1);	/* best effort */
 	if (s->content != NULL)
 		(void)mlock(s->content, strlen(s->content) + 1);
+}
+
+/*
+ * The processes whose root is the target, or a path under it: each
+ * killed with sig and named, when sig is not 0.  Their count.
+ */
+static int
+target_procs(const char *target, int sig)
+{
+	DIR		*d;
+	struct dirent	*e;
+	char		 path[300], root[PATH_MAX], comm[64];
+	size_t		 tl = strlen(target);
+	ssize_t		 n;
+	FILE		*f;
+	int		 left = 0;
+
+	if ((d = opendir("/proc")) == NULL)
+		return (0);
+	while ((e = readdir(d)) != NULL) {
+		if (!isdigit((unsigned char)e->d_name[0]))
+			continue;
+		(void)snprintf(path, sizeof(path), "/proc/%s/root", e->d_name);
+		if ((n = readlink(path, root, sizeof(root) - 1)) <= 0)
+			continue;
+		root[n] = '\0';
+		if (strncmp(root, target, tl) != 0 ||
+		    (root[tl] != '\0' && root[tl] != '/'))
+			continue;
+		left++;
+		if (sig == 0)
+			continue;
+		comm[0] = '\0';
+		(void)snprintf(path, sizeof(path), "/proc/%s/comm", e->d_name);
+		if ((f = fopen(path, "r")) != NULL) {
+			if (fgets(comm, sizeof(comm), f) == NULL)
+				comm[0] = '\0';
+			(void)fclose(f);
+		}
+		comm[strcspn(comm, "\n")] = '\0';
+		warnx("%s: %s, pid %s, still ran in it: killed", target,
+		    comm[0] != '\0' ? comm : "?", e->d_name);
+		(void)kill((pid_t)strtol(e->d_name, NULL, 10), sig);
+	}
+	(void)closedir(d);
+	return (left);
+}
+
+/*
+ * Nothing runs in the target when it is unmounted.  A package's
+ * configure step can leave a process in the chroot that forked away from
+ * it, and on a loaded box it outlives the unmount's short tries: "target
+ * is busy".  So each process with its root in the target gets
+ * TARGET_SETTLE_S to end, then is named and killed.  0 always: the
+ * unmount says what still holds the tree.
+ */
+#define TARGET_SETTLE_S	30
+static int
+target_settle(void *arg)
+{
+	struct timespec	 ts = { 0, 100000000 };
+	char		 real[PATH_MAX];
+	const char	*t = arg;
+	int		 i;
+
+	if (realpath(t, real) != NULL)
+		t = real;
+	for (i = 0; i < TARGET_SETTLE_S * 10 && target_procs(t, 0) > 0; i++)
+		(void)nanosleep(&ts, NULL);
+	if (target_procs(t, SIGKILL) > 0)
+		for (i = 0; i < 20 && target_procs(t, 0) > 0; i++)
+			(void)nanosleep(&ts, NULL);
+	return (0);
 }
 
 void
@@ -895,6 +972,7 @@ plan_compute(const struct install_answer *ans, const char *disk,
     const char *swap_uuid, struct plan *p)
 {
 	/* A restore's root comes from its place, filled. */
+	struct step	*s;
 	int		 fresh = ans->restore == NULL;
 	char		*tree = xasprintf("%s/" APPLIANCE_BYOL_NAME, rel);
 	char		*own = xasprintf("%s/" APPLIANCE_REPO_NAME, rel);
@@ -1419,6 +1497,12 @@ plan_compute(const struct install_answer *ans, const char *disk,
 	    "chroot", target, "xbps-query", "-l", (char *)NULL);
 	p->step[p->n - 1].outpath =
 	    xasprintf("%s/etc/scrotwmos/install-manifest.txt", target);
+
+	s = plan_push(p);
+	s->kind = STEP_CALL;
+	s->desc = xstrdup("end what still runs in the target");
+	s->call = target_settle;
+	s->arg = (void *)target;
 
 	/*
 	 * The last chroot step (the manifest) may still be releasing the
