@@ -3401,11 +3401,27 @@ include $(CURDIR)/mk/void-pkgs.mk
 include $(CURDIR)/mk/testbox.mk
 GIB = 1048576
 # The install proof's disks (mk/proof.mk): the base disk and a copy for
-# each leg, DISK_GB each, less what each already holds.
+# each leg.  Where cp can clone (reflink), a copy shares the base's
+# blocks and holds only what its leg writes: the base disk, DISK_GB less
+# what it holds, and PROOF_LEG_GB for each leg that runs at once.  The
+# most a leg wrote, its disks and its scratch, was travel's 5.3 GiB.
+# Where cp cannot clone, each disk is DISK_GB, less what it holds.
+PROOF_LEG_GB = 6
 PROOF_DISKS = $(PROOF_DISK) $(foreach L,$(PROOF_LEGS),$(PROOF_LEG_IMG))
-proof_disk_kib = $$(n=0; for f in $(PROOF_DISKS); do \
+proof_clone = { d='$(abspath $(BUILDDIR))'; \
+	while [ ! -d "$$d" ]; do d=$$(dirname "$$d"); done; \
+	f=$$(mktemp "$$d/.clone.XXXXXX" 2>/dev/null) && echo > "$$f" && \
+	    cp --reflink=always "$$f" "$$f.c" 2>/dev/null; r=$$?; \
+	rm -f "$$f" "$$f.c"; [ $$r -eq 0 ]; }
+proof_disk_kib = $$(n=0; if $(proof_clone); then \
+	h=$$(du -k "$(PROOF_DISK)" 2>/dev/null | cut -f1); \
+	l=$(words $(PROOF_LEGS)); \
+	[ $$l -le $(PROOF_SLOTS) ] || l=$(PROOF_SLOTS); \
+	n=$$(($(DISK_GB) * $(GIB) - $${h:-0} + \
+	    l * $(PROOF_LEG_GB) * $(GIB))); \
+	else for f in $(PROOF_DISKS); do \
 	h=$$(du -k "$$f" 2>/dev/null | cut -f1); \
-	n=$$((n + $(DISK_GB) * $(GIB) - $${h:-0})); done; echo $$n)
+	n=$$((n + $(DISK_GB) * $(GIB) - $${h:-0})); done; fi; echo $$n)
 VM_TMP_KIB = $(shell echo $$(($(VM_VOLUME_GB) * $(VM_VOLUMES) * $(GIB))))
 GATE_VM = tree sudo kvm rootfs
 GATE_VM_PKGS = $(VOID_TREE) $(VOID_MEDIA) $(VOID_PROOFS) $(VOID_LEGS)
