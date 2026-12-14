@@ -76,7 +76,7 @@ TESTS = $(B)/test_libswm $(B)/test_e2elib $(B)/test_safe_text $(B)/test_panel_ga
 	$(B)/test_disk $(B)/test_execute $(B)/test_vm_conf $(B)/test_vm_nic $(B)/test_vm_addr $(B)/test_vm_top $(B)/test_vm_deps $(B)/test_vm_image_fedora $(B)/test_vm_build $(B)/test_vm_range $(B)/test_ct $(B)/test_vm_ns $(B)/test_vm_image_openbsd $(B)/test_keys $(B)/test_keys_layout $(B)/test_keys_place $(B)/test_firmware \
 	$(B)/test_media_done $(B)/test_tpm2
 BUS_TESTS = $(B)/test_bus_msg $(B)/test_bus_conn
-SESSION_TESTS = $(B)/test_session $(B)/test_dom0_paths $(B)/test_driver $(B)/test_helper_wire $(B)/test_seat $(B)/test_net_tap $(B)/test_net_nat $(B)/test_net_router $(B)/test_net_isolation $(B)/test_byol_ctr_net $(B)/test_net_dns $(B)/test_net_time $(B)/test_swap_part $(B)/test_swm_ntp $(B)/test_net_switch $(B)/test_net_trunk $(B)/test_mon_sync $(B)/test_mon_async $(B)/test_mon_gfx $(B)/test_dom0_floor $(B)/test_mon_gfxvm $(B)/test_mon_screen $(B)/test_mon_log $(B)/test_mon_netfw $(B)/test_net_wifi $(B)/test_mon_wifi $(B)/test_gpu_top $(B)/test_mon_points $(B)/test_mon_tm $(B)/test_qz $(B)/test_libtt $(B)/test_mon_place_wire $(B)/test_backup_place $(B)/test_backup_wire $(B)/test_points_root $(B)/test_libtt_root $(B)/test_net_dhcp $(B)/test_dmcrypt $(B)/test_monitor_keys $(B)/test_provision $(B)/test_appliance $(B)/test_appliance_release
+SESSION_TESTS = $(B)/test_session $(B)/test_dom0_paths $(B)/test_driver $(B)/test_helper_wire $(B)/test_seat $(B)/test_net_tap $(B)/test_net_nat $(B)/test_net_router $(B)/test_net_isolation $(B)/test_byol_ctr_net $(B)/test_net_dns $(B)/test_net_time $(B)/test_swap_part $(B)/test_swm_ntp $(B)/test_net_switch $(B)/test_net_trunk $(B)/test_mon_sync $(B)/test_mon_async $(B)/test_mon_gfx $(B)/test_dom0_floor $(B)/test_mon_gfxvm $(B)/test_mon_screen $(B)/test_job_record $(B)/test_mon_log $(B)/test_mon_netfw $(B)/test_net_wifi $(B)/test_mon_wifi $(B)/test_gpu_top $(B)/test_mon_points $(B)/test_mon_tm $(B)/test_qz $(B)/test_libtt $(B)/test_mon_place_wire $(B)/test_backup_place $(B)/test_backup_wire $(B)/test_points_root $(B)/test_libtt_root $(B)/test_net_dhcp $(B)/test_dmcrypt $(B)/test_monitor_keys $(B)/test_provision $(B)/test_appliance $(B)/test_appliance_release
 NET_DHCP = $(B)/net_dhcp_run $(B)/dhcp_serve $(B)/ntp_serve $(B)/ntp_launch $(B)/test_dhcp_link $(B)/test_net_dhcp_wire
 SCROTWMD_TESTS = $(B)/test_shm_alloc $(B)/test_gkms
 ISOLATION_TESTS = $(B)/test_isolation
@@ -701,6 +701,10 @@ $(B)/test_dom0_floor: $(LIBSESSION) $(LIBKEYS) $(LIBCOMPAT) \
 $(B)/test_mon_screen: $(LIBSESSION) $(LIBKEYS) $(LIBCOMPAT) \
     ../lib/libsession/mon_screen.h
 $(B)/test_mon_screen: private CFLAGS += $(UBSAN)
+
+$(B)/test_job_record: $(LIBSESSION) $(LIBKEYS) $(LIBCOMPAT) \
+    ../lib/libsession/job_record.h
+$(B)/test_job_record: private CFLAGS += $(UBSAN)
 
 $(B)/test_mon_gfxvm: $(LIBSESSION) $(LIBKEYS) $(LIBCOMPAT) \
     ../lib/libsession/mon_gfxvm.h ../vmm/vgpu_trunk.h
@@ -2372,6 +2376,7 @@ SUITES = test_tally \
 	test_dom0_floor \
 	test_mon_gfxvm \
 	test_mon_screen \
+	test_job_record \
 	test_mon_log \
 	test_mon_netfw \
 	test_net_wifi \
@@ -3154,6 +3159,12 @@ $(OK)/test_mon_gfxvm: $(B)/test_mon_gfxvm | $(OK)
 $(OK)/test_mon_screen: $(B)/test_mon_screen | $(OK)
 	@echo "=== Running the screen VM book tests (the configs, launch, end) ==="
 	@$(B)/test_mon_screen
+	@echo ""
+	@touch $@
+
+$(OK)/test_job_record: $(B)/test_job_record | $(OK)
+	@echo "=== Running the job record tests (by path, by a descriptor) ==="
+	@$(B)/test_job_record
 	@echo ""
 	@touch $@
 

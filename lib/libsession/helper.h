@@ -201,6 +201,7 @@
 #define HELPER_OP_DISK_ADD	24	/* F6: a disk added to swmdata */
 #define HELPER_OP_DISK_GIVE	25	/* F6: a hot-plug disk given, ejected */
 #define HELPER_OP_DEVVM_UPLINK	26	/* dev.vm's uplink: let in, consent */
+#define HELPER_OP_JOB_RECORD	27	/* the world's job record, its fd */
 
 /* Maximum total size of the string table (64 KiB). */
 #define HELPER_STR_MAX		(64 * 1024)

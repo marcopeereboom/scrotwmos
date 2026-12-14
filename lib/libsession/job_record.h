@@ -88,12 +88,15 @@ struct jrec {
  * jrec_open opens path for appending: a regular file of this euid's,
  * made 0600 when it is not there, never through a symlink.  It writes
  * the run's open entry, on a line of its own; 0, or -1 with errno.
+ * jrec_take does the same with fd, a regular file another opened for
+ * appending (the monitor's, on dom0); fd is the record's, or closed.
  * jrec_put appends one entry of len bytes of data to job (0: none) of
  * kind; 0, or -1 when it was not written whole: the record is broken,
  * nothing more goes in it, and the caller must stop what it records.
  * jrec_vputf appends an entry of a formatted line.
  */
 int	jrec_open(struct jrec *, const char *path, const char *what);
+int	jrec_take(struct jrec *, int fd, const char *what);
 int	jrec_put(struct jrec *, uint64_t job, const char *kind,
 	    const void *data, size_t len);
 int	jrec_vputf(struct jrec *, uint64_t job, const char *kind,

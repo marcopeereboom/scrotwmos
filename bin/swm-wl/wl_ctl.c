@@ -233,6 +233,12 @@ ctl_record_open(const char *path)
 	return (jrec_open(&ctl_rec, path, "swm-wl"));
 }
 
+int
+ctl_record_take(int fd)
+{
+	return (jrec_take(&ctl_rec, fd, "swm-wl"));
+}
+
 /*
  * A write of the record's that failed (rv -1): it is broken, said once;
  * then every job is stopped from the timer (ctl_timer_fired) and none

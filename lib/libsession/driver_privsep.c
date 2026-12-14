@@ -144,25 +144,34 @@ privsep_send(uint32_t op, const void *body, size_t blen)
 
 /*
  * The answer to the command sent before, read whole so the stream stays
- * in step -- a descriptor it carries closed, an error's words into err --
+ * in step -- a descriptor it carries into *fdp on a 0 (-1 none), else
+ * closed (fdp NULL: always), an error's words into err --
  * and its record into reply (rlen 0 for none) when it answered 0.  The
  * monitor's status: 0, or its refusal, said in err (-1 a refusal with
  * words alone); PRIVSEP_LOST when it did not answer, or answered badly,
  * with why in err: the stream is lost then.
  */
 static int
-privsep_answer(void *reply, size_t rlen, char *err, size_t errlen)
+privsep_answer(void *reply, size_t rlen, int *fdp, char *err,
+    size_t errlen)
 {
 	struct helper_resp	resp;
 	char			msg[HELPER_ERR_MAX + 1];
 	int			fd;
 
+	if (fdp != NULL)
+		*fdp = -1;
 	if (recv_resp(privsep_monitor_fd, &resp, &fd, NULL) != 0) {
 		(void)snprintf(err, errlen, "monitor not answering");
 		return (PRIVSEP_LOST);
 	}
-	if (fd >= 0)
+	if (fd >= 0 && (fdp == NULL || resp.magic != HELPER_MAGIC_RESP ||
+	    resp.status != 0 || resp.errlen != 0)) {
 		(void)close(fd);
+		fd = -1;
+	}
+	if (fdp != NULL)
+		*fdp = fd;
 	if (resp.magic != HELPER_MAGIC_RESP || resp.errlen > HELPER_ERR_MAX) {
 		(void)snprintf(err, errlen, "bad monitor answer");
 		return (PRIVSEP_LOST);
@@ -244,16 +253,19 @@ privsep_sync_ok(uint32_t op, char *err, size_t errlen)
  * One call to the monitor, waited on (out of the loop alone): op with
  * its body (blen 0 for none), every reply still to come for a call not
  * waited on taken first (privsep_async_drain), then its answer
- * (privsep_answer).  Returns the monitor's status: 0, or its refusal,
+ * (privsep_answer), its descriptor in *fdp (privsep_call_fd; NULL
+ * none).  Returns the monitor's status: 0, or its refusal,
  * said in err; -1 when it could not be asked (refused in the loop, the
  * stream dead), did not answer, or answered badly, with why in err.
  */
 static int
-privsep_call(uint32_t op, const void *body, size_t blen, void *reply,
-    size_t rlen, char *err, size_t errlen)
+privsep_call_fd(uint32_t op, const void *body, size_t blen, void *reply,
+    size_t rlen, int *fdp, char *err, size_t errlen)
 {
 	int	rc;
 
+	if (fdp != NULL)
+		*fdp = -1;
 	if (privsep_monitor_fd < 0) {
 		(void)snprintf(err, errlen, "no monitor");
 		return (-1);
@@ -265,10 +277,39 @@ privsep_call(uint32_t op, const void *body, size_t blen, void *reply,
 		(void)snprintf(err, errlen, "monitor not answering");
 		return (-1);
 	}
-	rc = privsep_answer(reply, rlen, err, errlen);
+	rc = privsep_answer(reply, rlen, fdp, err, errlen);
 	if (rc == PRIVSEP_LOST)
 		privsep_mark_dead(err);
 	return (rc == PRIVSEP_LOST ? -1 : rc);
+}
+
+static int
+privsep_call(uint32_t op, const void *body, size_t blen, void *reply,
+    size_t rlen, char *err, size_t errlen)
+{
+	return (privsep_call_fd(op, body, blen, reply, rlen, NULL, err,
+	    errlen));
+}
+
+/*
+ * JOB_RECORD (helper.h): the world's job record, its descriptor; -1
+ * with why in err when the monitor has none (no swmdata) or could not
+ * be asked.  Out of the loop alone, as every call that waits.
+ */
+int
+privsep_job_record(char *err, size_t errlen)
+{
+	int	fd;
+
+	if (privsep_call_fd(HELPER_OP_JOB_RECORD, NULL, 0, NULL, 0, &fd, err,
+	    errlen) != 0) {
+		if (fd >= 0)
+			(void)close(fd);
+		return (-1);
+	}
+	if (fd < 0)
+		(void)snprintf(err, errlen, "no descriptor in the answer");
+	return (fd);
 }
 
 /*
@@ -536,7 +577,7 @@ privsep_async_take(void)
 	if (a.reader != NULL)
 		rc = a.reader(a.out, a.carg, err, sizeof(err));
 	else {
-		rc = privsep_answer(a.out, a.rlen, err, sizeof(err));
+		rc = privsep_answer(a.out, a.rlen, NULL, err, sizeof(err));
 		if (rc == 0 && a.check != NULL)
 			rc = a.check(a.out, a.carg, err, sizeof(err));
 	}

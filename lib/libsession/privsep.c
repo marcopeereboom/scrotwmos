@@ -7069,6 +7069,45 @@ monitor_subdir_open(const char *name)
 }
 
 /*
+ * JOB_RECORD: the world's job record (scrotwmctl(1)) on its swmdata,
+ * /swmdata/jobs/record, root's and 0600 in a directory root's alone,
+ * opened for appending and sent as a descriptor: the compositor never
+ * names a path of swmdata, and the record's bytes stay under the
+ * world's key.  No swmdata (byol, a test's init): refused, and the
+ * compositor runs with no record, as with no -j.
+ */
+static int
+handle_job_record(int ctl_fd)
+{
+	struct helper_resp	resp;
+	struct stat		st;
+	int			dir, fd, rv;
+
+	if ((dir = monitor_subdir_open("jobs")) < 0) {
+		send_error(ctl_fd, "no world's store: no job record");
+		return (0);
+	}
+	fd = openat(dir, "record", O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW |
+	    O_NONBLOCK | O_CLOEXEC, 0600);
+	(void)close(dir);
+	if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) ||
+	    st.st_uid != 0 || (st.st_mode & 077) != 0) {
+		if (fd >= 0)
+			(void)close(fd);
+		warnx("monitor: %s/jobs/record: not a file root's alone",
+		    SESSION_SWMDATA_ROOT);
+		send_error(ctl_fd, "the job record is not root's alone");
+		return (0);
+	}
+	memset(&resp, 0, sizeof(resp));
+	resp.magic = HELPER_MAGIC_RESP;
+	resp.pid = -1;
+	rv = send_resp(ctl_fd, &resp, fd, -1);
+	(void)close(fd);
+	return (rv);
+}
+
+/*
  * A GPU's note: sealed here, then written by a child of the monitor's,
  * which closes every descriptor but the directory's first (sealed_put).
  * The give never waits for it; its child's reap is the loop's.  No
@@ -11270,6 +11309,7 @@ static const struct {
 	{ HELPER_OP_DISK_ADD, handle_disk_add },
 	{ HELPER_OP_DISK_GIVE, handle_disk_give },
 	{ HELPER_OP_DEVVM_UPLINK, handle_devvm_uplink },
+	{ HELPER_OP_JOB_RECORD, handle_job_record },
 	{ HELPER_OP_SCREEN_VERIFY, handle_screen_verify },
 };
 

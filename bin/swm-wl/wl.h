@@ -717,7 +717,9 @@ struct bus_session *session_spawn_bus(struct swm_session *cs);
  * its owner's programs list the sessions, spawn a job in one -- its
  * output and its status back -- and stop it.  ctl_record_open opens the
  * job record, path, before the privileges drop (swm-wl -j; 0, or -1 with
- * errno); with none, no socket.  ctl_start opens the socket (0, or -1,
+ * errno); with none, no socket.  ctl_record_take takes the record as a
+ * descriptor the monitor opened (the appliance's, on its world's
+ * swmdata; 0, or -1 with errno, fd closed).  ctl_start opens the socket (0, or -1,
  * said), ctl_stop closes it and every client, stopping their jobs.
  * wl_session.c hands it a session's SPAWN_OUT, SPAWN_IN_TAKEN and
  * SPAWN_EXIT (ctl_session_msg, -1: the session lied, drop it), asks
@@ -728,6 +730,7 @@ struct bus_session *session_spawn_bus(struct swm_session *cs);
  * N, M in" while M approved ones are connected, "" with none.
  */
 int	ctl_record_open(const char *path);
+int	ctl_record_take(int fd);
 int	ctl_start(struct wl_display *);
 void	ctl_stop(void);
 int	ctl_session_msg(struct bus_session *, const struct bus_msg *);

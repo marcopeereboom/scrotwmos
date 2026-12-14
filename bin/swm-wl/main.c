@@ -10776,6 +10776,21 @@ main(int argc, char **argv)
 		    "ptrace, bpf, mounts, namespaces, io_uring refused; a "
 		    "DRM ioctl off its list kills)");
 	}
+	/*
+	 * The appliance's job record is its world's, on swmdata, which the
+	 * monitor mounts after the fork: the monitor opens it and sends its
+	 * descriptor (JOB_RECORD).  No swmdata, no record: no file opens in
+	 * a disposable, and nothing is saved or copied out of one.
+	 */
+	if (job_record == NULL && swm_is_pid1) {
+		char	why[128];
+		int	fd;
+
+		if ((fd = privsep_job_record(why, sizeof(why))) < 0)
+			warnx("ctl: no job record (%s), so no job runs", why);
+		else if (ctl_record_take(fd) != 0)
+			warn("ctl: the world's job record, so no job runs");
+	}
 #endif
 
 	wlr_log_init(WLR_ERROR, swm_wlr_log);

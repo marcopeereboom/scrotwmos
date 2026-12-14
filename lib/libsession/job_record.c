@@ -73,22 +73,42 @@ int
 jrec_open(struct jrec *r, const char *path, const char *what)
 {
 	struct stat	st;
+	int		fd, e;
+
+	/* Nonblocking: a FIFO there never holds the open. */
+	if ((fd = open(path, O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC |
+	    O_NOFOLLOW | O_NONBLOCK, 0600)) < 0)
+		return (-1);
+	if (fstat(fd, &st) != 0)
+		e = errno;
+	else if (st.st_uid != geteuid())
+		e = EPERM;
+	else
+		e = 0;
+	if (e != 0) {
+		(void)close(fd);
+		errno = e;
+		return (-1);
+	}
+	return (jrec_take(r, fd, what));
+}
+
+int
+jrec_take(struct jrec *r, int fd, const char *what)
+{
+	struct stat	st;
 	off_t		end;
 	char		c;
 	int		e;
 
 	memset(r, 0, sizeof(*r));
 	r->seq = 1;
-	/* Nonblocking: a FIFO there never holds the open. */
-	if ((r->fd = open(path, O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC |
-	    O_NOFOLLOW | O_NONBLOCK, 0600)) < 0)
-		return (-1);
+	r->fd = fd;
 	if (fstat(r->fd, &st) != 0)
 		e = errno;
-	else if (!S_ISREG(st.st_mode))
+	else if (!S_ISREG(st.st_mode) ||
+	    (fcntl(r->fd, F_GETFL) & O_APPEND) == 0)
 		e = EINVAL;
-	else if (st.st_uid != geteuid())
-		e = EPERM;
 	else
 		e = 0;
 	if (e != 0) {

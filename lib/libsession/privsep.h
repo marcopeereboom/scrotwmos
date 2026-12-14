@@ -272,6 +272,12 @@ void	privsep_power_off(void);
  */
 int	privsep_screen_verify(const char *pass);
 /*
+ * The world's job record (JOB_RECORD, helper.h), opened by the monitor
+ * on its swmdata: its descriptor, or -1 with why in err (no swmdata, no
+ * monitor).  Out of the loop alone.
+ */
+int	privsep_job_record(char *err, size_t errlen);
+/*
  * The F3 panel's lines, LOG_TAIL (helper.h): boot, end, back, match; 0
  * or -1.
  */
