@@ -5059,7 +5059,8 @@ session_bus_launch_as(struct swm_session *ss, const char *name,
 	bs->cfg.resume = ss->resume;
 	bs->cfg.gpu_use = ss->gpu == SWM_SESSION_GPU_GRAPHICS ?
 	    SESSION_GPU_GRAPHICS : ss->gpu == SWM_SESSION_GPU_COMPUTE ?
-	    SESSION_GPU_COMPUTE : SESSION_GPU_NONE;
+	    SESSION_GPU_COMPUTE : ss->gpu == SWM_SESSION_GPU_EGPU ?
+	    SESSION_GPU_EGPU : SESSION_GPU_NONE;
 	/*
 	 * A disposable's reach is cut to its starter's (session_reach_cap):
 	 * its owner's as it runs, which a reload does not change, or, a
@@ -5331,8 +5332,13 @@ session_check_shapes(struct swm_screen *s, struct swm_session *ss)
 	/*
 	 * A shape is a VM with a job and no uid of its own: the monitor
 	 * gives each one its slot's.  No workspace names it; it runs only
-	 * for a session that lists it.
+	 * for a session that lists it.  An approved eGPU goes to a shape
+	 * alone, never to a standing VM.
 	 */
+	if (ss->gpu == SWM_SESSION_GPU_EGPU &&
+	    ss->sclass != SWM_SESSION_CLASS_DISPOSABLE)
+		config_fatal("session %s: session_gpu egpu is a disposable's",
+		    ss->name);
 	if (ss->sclass == SWM_SESSION_CLASS_DISPOSABLE) {
 		session_smt_note();
 		if (ss->isolation != SWM_SESSION_VM)

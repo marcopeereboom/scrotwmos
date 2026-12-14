@@ -306,6 +306,12 @@ agent: $(BUILDDIR)/agent/scrotwmd
 #               disposable's
 #   disposable-nonet  disposable's, and kernel/disposable-nonet.fragment
 #               (no IP stack), a disposable's with session_net none
+#   disposable-gpu  disposable's, and kernel/disposable-gpu.fragment
+#               (NVIDIA's open driver built in), a disposable's with
+#               session_gpu egpu (x86_64 only)
+#   disposable-gpu-nonet  disposable-gpu's with disposable-nonet's
+#               overlay, an egpu shape's with session_net none (x86_64
+#               only)
 #   screen      guest-std's config and kernel/screen.fragment (no
 #               network, disk or share; virtio-gpu with no KMS); the
 #               static swm-screen alone as /init, the screen VM's
@@ -348,8 +354,11 @@ SWM_KEYMAP_LAYOUT ?= us
 # kernel/<role>.fragment: the net VM, the gfx VM, the screen VM, ttvm,
 # the device VM and the disposables.  kunder_<role> is the role whose
 # overlay goes under its own.
-KROLES = netvm gfxvm screen ttvm devvm disposable disposable-nonet
+KROLES = netvm gfxvm screen ttvm devvm disposable disposable-nonet \
+	disposable-gpu disposable-gpu-nonet
 kunder_disposable-nonet = disposable
+kunder_disposable-gpu = disposable
+kunder_disposable-gpu-nonet = disposable disposable-gpu disposable-nonet
 # A flavor's config flavor, fragment, per-arch fragment, overlays.
 kcfg = $(if $(filter installer,$(1)),host,$(if $(filter $(KROLES),\
 	$(1)),guest-std,$(1)))
@@ -747,7 +756,8 @@ $(KOUT)/initramfs-ttvm.list: $(KOUT)/swm-tt \
 $(KOUT)/initramfs-devvm.list: $(KOUT)/init \
     $(call value_file,$(KOUT)/.list-devvm,DEVVM_LIST)
 	@printf '$(DEVVM_LIST)' > $@
-$(foreach r,disposable disposable-nonet,$(eval \
+$(foreach r,disposable disposable-nonet disposable-gpu \
+    disposable-gpu-nonet,$(eval \
     $(KOUT)/initramfs-$(r).list: $(KOUT)/init $(KOUT)/mkfs.xfs \
     $(call value_file,$(KOUT)/.list-$(r),DISP_LIST) ; \
 	@printf '$$(DISP_LIST)' > $$@))
@@ -1017,8 +1027,10 @@ $(KOUT)/.indexed-%: $(KOUT)/Image-%-$(KVER) $(KOUT)/Image-%-$(KVER).sig \
 # builds the musl root's whole static Mesa prefix first, when it is not
 # there.  And the screen
 # VM's, whose swm-screen draws on the display GPU through native
-# context, Intel's alone.
-KX86 = $(if $(filter x86_64,$(KHOSTARCH)),gfxvm screen)
+# context, Intel's alone.  And the eGPU disposables' two, with NVIDIA's
+# driver built in, grafted on x86_64 alone.
+KX86 = $(if $(filter x86_64,$(KHOSTARCH)),gfxvm screen disposable-gpu \
+	disposable-gpu-nonet)
 kernel: $(call KDONE,guest-std) $(call KDONE,netvm) $(call KDONE,ttvm) \
     $(call KDONE,devvm) $(call KDONE,disposable) \
     $(call KDONE,disposable-nonet) $(foreach f,$(KX86),$(call KDONE,$(f)))
@@ -2564,10 +2576,12 @@ PKGVER = scrotwmos-0.$(PKG_COUNT)_1
 # kernel store; the package carries none.  VM_LINES prints the first line
 # of each, as the launcher takes it.
 VM_FLAVORS = guest-std netvm ttvm devvm disposable disposable-nonet screen \
-	gfxvm nctx-mesa nctx-mesa-manifest $(addprefix gpu-fw-,$(GPUFW_FAMS))
+	gfxvm disposable-gpu disposable-gpu-nonet nctx-mesa nctx-mesa-manifest \
+	$(addprefix gpu-fw-,$(GPUFW_FAMS))
 VM_KDONE = $(call KDONE,guest-std) $(call KDONE,netvm) $(call KDONE,ttvm) \
 	$(call KDONE,devvm) $(call KDONE,disposable) \
 	$(call KDONE,disposable-nonet) $(call KDONE,screen) $(call KDONE,gfxvm) \
+	$(call KDONE,disposable-gpu) $(call KDONE,disposable-gpu-nonet) \
 	$(KOUT)/.indexed-nctx-mesa $(KOUT)/.indexed-gpu-fw
 VM_LINES = awk -v f='$(VM_FLAVORS)' 'BEGIN { n = split(f, a, " "); \
 	for (i = 1; i <= n; i++) w[a[i]] = 1 } ($$1 in w) && !s[$$1]++' \

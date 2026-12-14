@@ -1,0 +1,3 @@
+# disposable-gpu's with no IP stack, for an egpu shape with session_net =
+# none: disposable.fragment, disposable-gpu.fragment and
+# disposable-nonet.fragment, merged in that order, say all of it.

@@ -7584,19 +7584,22 @@ handle_gpu_revoke(int ctl_fd)
 static char	monitor_vm_fns[MON_SCRUB_FNS * MON_SCRUB_ADDR];
 
 /*
- * Why no GPU is ready for vm, in one line: the first GPU of the cycle's,
- * in use by another or not ready, and its state.  No alert: no check
- * failed.  A box whose GPUs never go round the cycle says nothing.
+ * Why no GPU is ready for vm, a VM of role, in one line: the first of
+ * the cycle's GPUs for that role (gpu_for_role), in use by another or not
+ * ready, and its state.  No alert: no check failed.  A box whose GPUs
+ * for that role never go round the cycle says nothing, but an egpu
+ * disposable's: that no approved eGPU is ready.
  */
 static void
-monitor_vm_no_gpu(const char *vm)
+monitor_vm_no_gpu(const char *vm, int role)
 {
 	const struct dev_one	*o;
 	char			 w[160];
 	size_t			 g;
 
 	for (g = 0; g < devs.ng; g++) {
-		if (!mon_scrub_cycles(&devs, g))
+		if (!mon_scrub_cycles(&devs, g) ||
+		    !gpu_for_role(&devs, g, role))
 			continue;
 		o = &devs.g[g];
 		if (o->hand == GPU_HAND_HELD)
@@ -7607,6 +7610,8 @@ monitor_vm_no_gpu(const char *vm)
 		    o->hand == GPU_HAND_IN_USE ? "" : ")");
 		return;
 	}
+	if (role == GPU_ROLE_EGPU)
+		warnx("gpu: %s: no approved eGPU ready", vm);
 }
 
 /*
@@ -7674,21 +7679,24 @@ said:
 }
 
 /*
- * The whole GPU for a guest VM: the GPU gpu_name names, given
+ * The whole GPU for a VM of role, a guest's (GPU_ROLE_GUEST) or an egpu
+ * disposable's (GPU_ROLE_EGPU): the GPU gpu_name names, given
  * (monitor_give_whole), its container, group and functions into cfg and
- * its index into *given.  The VM falls to the next path.
+ * its index into *given.  None: said, and the VM falls to the next path,
+ * an egpu disposable to none (monitor_vm_gpu).
  */
 static void
-monitor_vm_whole(struct session_config *cfg, struct gpu_pick *pick,
+monitor_vm_whole(struct session_config *cfg, int role, struct gpu_pick *pick,
     int *given)
 {
 	char	tag[16 + SESSION_NAME_MAX];
 	int	g, c, gr;
 
 	*given = -1;
+	memset(pick, 0, sizeof(*pick));
 	pick->path = GPU_NONE;
-	if ((g = gpu_name(&devs, GPU_ROLE_GUEST)) < 0) {
-		monitor_vm_no_gpu(cfg->name);
+	if ((g = gpu_name(&devs, role)) < 0) {
+		monitor_vm_no_gpu(cfg->name, role);
 		return;
 	}
 	(void)snprintf(tag, sizeof(tag), "gpu: %s", cfg->name);
@@ -8574,14 +8582,15 @@ monitor_vm_gpu_kills(void)
 }
 
 /*
- * 1: cfg, a disposable that asks for graphics, would start on path with
- * no GPU.  It is not started then: never on the CPU.
+ * 1: cfg, a disposable that asks for graphics or an eGPU, would start on
+ * path with no GPU.  It is not started then: never on the CPU.
  */
 static int
 monitor_disp_gpuless(const struct session_config *cfg, const char *path)
 {
 	return (cfg->sclass == SESSION_CLASS_DISPOSABLE &&
-	    cfg->gpu_use == SESSION_GPU_GRAPHICS && (path == NULL ||
+	    (cfg->gpu_use == SESSION_GPU_GRAPHICS ||
+	    cfg->gpu_use == SESSION_GPU_EGPU) && (path == NULL ||
 	    path[0] == '\0' || strcmp(path, "none") == 0));
 }
 
@@ -8589,7 +8598,9 @@ monitor_disp_gpuless(const struct session_config *cfg, const char *path)
  * A VM's GPU device: the tree asked for its path and the path its VMM is
  * given (-G), into cfg.  A held GPU goes only to a VM whose session_gpu
  * asks for it (graphics or compute), never to the next VM to start, nor
- * to a disposable: its graphics are a shared path's or none.  Its
+ * to a disposable: its graphics are a shared path's or none.  An egpu
+ * disposable takes an approved eGPU whole or nothing, never a shared
+ * path.  Its
  * image has native-context Mesa when the tree's signed index says so
  * and the monitor holds the overlay to it (session_nctx_open): only a VM
  * on the tree's guest-std, never one on a kernel of its own; else, with
@@ -8621,9 +8632,16 @@ monitor_vm_gpu(struct session_config *cfg, char *line, size_t len,
 	*fallback = "none";
 	why[0] = '\0';
 	*given = -1;
-	if (cfg->gpu_use != SESSION_GPU_NONE &&
+	/*
+	 * XXX: an eGPU's own outputs show its VM with no mark: the dom0's
+	 * lock is to kill the egpu disposable and leave them dark, and F7's
+	 * approval of a card with outputs to say so.
+	 */
+	if (cfg->gpu_use == SESSION_GPU_EGPU)
+		monitor_vm_whole(cfg, GPU_ROLE_EGPU, &pick, given);
+	else if (cfg->gpu_use != SESSION_GPU_NONE &&
 	    cfg->sclass != SESSION_CLASS_DISPOSABLE)
-		monitor_vm_whole(cfg, &pick, given);
+		monitor_vm_whole(cfg, GPU_ROLE_GUEST, &pick, given);
 	if (cfg->kernel_path == NULL) {
 		if (session_launcher_tree(root, sizeof(root), NULL, line,
 		    len) != 0)
@@ -8634,13 +8652,14 @@ monitor_vm_gpu(struct session_config *cfg, char *line, size_t len,
 			(void)session_gpufw_open(root, cfg, *given >= 0 ?
 			    gpu_fw_family(device_box(), (size_t)*given) : NULL,
 			    why, sizeof(why));
-		else
+		else if (cfg->gpu_use != SESSION_GPU_EGPU)
 			vm.nctx = session_nctx_open(root, cfg, why,
 			    sizeof(why));
 	}
 	if (why[0] != '\0')
 		warnx("session %s: %s", cfg->name, why);
-	if (*given < 0)
+	/* An egpu disposable takes its eGPU or nothing, never a shared path. */
+	if (*given < 0 && cfg->gpu_use != SESSION_GPU_EGPU)
 		gpu_tree(device_box(), &vm, NULL, &pick);
 	/*
 	 * The shared paths only with the gate and no trip: the gate read

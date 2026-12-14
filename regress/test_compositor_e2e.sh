@@ -42,7 +42,7 @@ LOCK_CLIENT="$(dirname "$TEST_CLIENT")/wl_lock_client"
 VKBD="$(dirname "$TEST_CLIENT")/wl_vkbd"
 XCLIENT="$(dirname "$TEST_CLIENT")/x11_test_client"
 
-PLAN=161
+PLAN=162
 . "$(cd "$(dirname "$0")" && pwd)/tally.sh"
 WM_PID=""
 CLIENT_PID=""
@@ -634,6 +634,26 @@ else
 	echo "    exit=$_drc"
 	sed 's/^/    /' "$CWORK/disp.log" | tail -4
 	fail "a disposable that starts disposables was accepted"
+fi
+
+# An approved eGPU is a disposable's alone: a standing VM that asks for
+# one (session_gpu egpu) is refused at the config's check.
+printf 'bar_enabled\t= 0\nsession_default\t= host\n%s\n' \
+    'session_isolation[v]	= vm
+session_daemon[v]	= /bin/true
+session_gpu[v]	= egpu' > "$CWORK/egpu.conf"
+timeout 30 env WLR_BACKENDS=headless WLR_RENDERER="${WLR_RENDERER:-pixman}" \
+    XDG_RUNTIME_DIR="$CWORK" "$SWM_WL" -f "$CWORK/egpu.conf" \
+    > "$CWORK/egpu.log" 2>&1 && _erc=0 || _erc=$?
+if [ "$_erc" -eq 122 ] &&
+    grep -q "session v: session_gpu egpu is a disposable's" \
+    "$CWORK/egpu.log" &&
+    ! grep -q 'Running on Wayland display' "$CWORK/egpu.log"; then
+	pass "a standing VM that asks for an eGPU refuses to start"
+else
+	echo "    exit=$_erc"
+	sed 's/^/    /' "$CWORK/egpu.log" | tail -4
+	fail "a standing VM with session_gpu egpu was accepted"
 fi
 
 # No session_default: refused before it starts.  session_default is

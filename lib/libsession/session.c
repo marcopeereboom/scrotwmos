@@ -1986,7 +1986,8 @@ session_config_validate(const struct session_config *cfg,
 		 * Used once: a vm, with nothing held for the boot, on the
 		 * tree's disposable kernel (session_flavor), which has no
 		 * FUSE for a share.  Its graphics are a shared path's
-		 * (monitor_vm_gpu), never the held GPU, and no computing.
+		 * (monitor_vm_gpu), never the held GPU, or with egpu an
+		 * approved eGPU whole; and no computing.
 		 */
 		if (cfg->kind != SESSION_KIND_VM ||
 		    cfg->gpu_use == SESSION_GPU_COMPUTE) {
@@ -2027,19 +2028,41 @@ session_config_validate(const struct session_config *cfg,
 			    cfg->sclass);
 		return (-1);
 	}
-	/* A held GPU goes only to a VM that asks for it (session_gpu). */
+	/*
+	 * A held GPU goes only to a VM that asks for it (session_gpu); an
+	 * approved eGPU to a disposable alone.
+	 */
 	if (cfg->gpu_use != SESSION_GPU_NONE &&
-	    ((cfg->gpu_use != SESSION_GPU_GRAPHICS &&
-	    cfg->gpu_use != SESSION_GPU_COMPUTE) ||
-	    cfg->kind != SESSION_KIND_VM)) {
+	    cfg->gpu_use != SESSION_GPU_GRAPHICS &&
+	    cfg->gpu_use != SESSION_GPU_COMPUTE &&
+	    cfg->gpu_use != SESSION_GPU_EGPU) {
 		if (errbuf != NULL)
-			snprintf(errbuf, errlen,
-			    cfg->gpu_use == SESSION_GPU_GRAPHICS ||
-			    cfg->gpu_use == SESSION_GPU_COMPUTE ?
-			    "session_gpu is only for a vm session" :
-			    "unsupported session_gpu %d", cfg->gpu_use);
+			snprintf(errbuf, errlen, "unsupported session_gpu %d",
+			    cfg->gpu_use);
 		return (-1);
 	}
+	if (cfg->gpu_use != SESSION_GPU_NONE && cfg->kind != SESSION_KIND_VM) {
+		if (errbuf != NULL)
+			snprintf(errbuf, errlen,
+			    "session_gpu is only for a vm session");
+		return (-1);
+	}
+	if (cfg->gpu_use == SESSION_GPU_EGPU &&
+	    cfg->sclass != SESSION_CLASS_DISPOSABLE) {
+		if (errbuf != NULL)
+			snprintf(errbuf, errlen,
+			    "session_gpu egpu is a disposable's");
+		return (-1);
+	}
+#if !defined(__x86_64__)
+	/* Its kernel, NVIDIA's driver built in, is made on x86_64 alone. */
+	if (cfg->gpu_use == SESSION_GPU_EGPU) {
+		if (errbuf != NULL)
+			snprintf(errbuf, errlen,
+			    "session_gpu egpu is x86_64's");
+		return (-1);
+	}
+#endif
 	if (cfg->resume && cfg->sclass != SESSION_CLASS_TEMPLATE) {
 		if (errbuf != NULL)
 			snprintf(errbuf, errlen,
@@ -2652,7 +2675,13 @@ session_flavor(const struct session_config *cfg)
 		return ("devvm");
 	if (cfg->sclass != SESSION_CLASS_DISPOSABLE)
 		return ("guest-std");
-	/* A disposable with no network: the one with no IP stack. */
+	/*
+	 * A disposable with no network: the one with no IP stack.  One
+	 * given an eGPU: the one with NVIDIA's driver built in.
+	 */
+	if (cfg->gpu_use == SESSION_GPU_EGPU)
+		return (cfg->net == SESSION_NET_NONE ?
+		    "disposable-gpu-nonet" : "disposable-gpu");
 	return (cfg->net == SESSION_NET_NONE ? "disposable-nonet" :
 	    "disposable");
 }

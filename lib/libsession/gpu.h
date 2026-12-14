@@ -464,13 +464,14 @@ struct gpu_attach {
 
 /*
  * Who asks gpu_name for a device: a guest VM is named a GPU, the net VM
- * its NICs, dev.vm its xHCIs; vmm-gfx's and the gfx and screen VMs
- * never.
+ * its NICs, dev.vm its xHCIs, an egpu disposable an approved eGPU;
+ * vmm-gfx's and the gfx and screen VMs never.
  */
 #define GPU_ROLE_GUEST		0
 #define GPU_ROLE_NET		1
 #define GPU_ROLE_GFX		3
 #define GPU_ROLE_DEV		4
+#define GPU_ROLE_EGPU		5
 
 /* One GPU or network function of the box. */
 struct dev_one {
@@ -761,10 +762,19 @@ void	gpu_tree(const struct dev_box *box, const struct gpu_vm *vm,
 /*
  * The GPU the monitor names for a VM of role (GPU_ROLE_*), the one place
  * a VM is named a whole GPU: for a guest the first "ready" GPU by its
- * place in the box; for the net VM the first "ready" network function;
- * for any other role none.  Its index, or -1.  No I/O.
+ * place in the box, never one on Thunderbolt; for an egpu disposable the
+ * first "ready" GPU on Thunderbolt that is named (dev_one's named: its
+ * device approved); for the net VM the first "ready" network function,
+ * for dev.vm its xHCI; for any other role none.  Its index, or -1.  No
+ * I/O.
  */
 int	gpu_name(const struct dev_box *box, int role);
+/*
+ * Whether unit g goes to a VM of role, gpu_name's rule with its state
+ * aside: a GPU on Thunderbolt an egpu disposable's when named, never a
+ * guest's; any other unit the role of its function.  1 or 0.  Pure.
+ */
+int	gpu_for_role(const struct dev_box *box, size_t g, int role);
 
 /*
  * The DMAR table's flags byte (ACPI's DMA remapping table, offset 37),

@@ -236,11 +236,13 @@ struct swm_color {
 
 /*
  * What a VM takes a held GPU for, session_gpu (match SESSION_GPU_* in
- * session.h): none, its desktop drawn on it, or that and computing on it.
+ * session.h): none, its desktop drawn on it, or that and computing on it;
+ * a disposable's approved Thunderbolt eGPU, whole.
  */
 #define SWM_SESSION_GPU_NONE		0
 #define SWM_SESSION_GPU_GRAPHICS	1
 #define SWM_SESSION_GPU_COMPUTE		2
+#define SWM_SESSION_GPU_EGPU		3
 
 /* What a session reaches, session_net (match SESSION_REACH_* in session.h). */
 #define SWM_SESSION_NET_NONE		1

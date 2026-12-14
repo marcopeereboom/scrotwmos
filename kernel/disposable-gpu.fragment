@@ -1,0 +1,9 @@
+# A disposable given an approved Thunderbolt eGPU whole (session_gpu =
+# egpu): disposable's kernel (disposable.fragment, merged before), with
+# NVIDIA's open driver built in (kernel/patches/0011 makes it so): a
+# disposable has no modules, so no loader for what it runs to reach.
+# Its GSP firmware comes as a session VM's does, the gpu-fw archive of
+# the card's family from the VMM, unpacked before the driver asks for it.
+# nouveau stays off (nomodules.fragment): a disposable's root has no
+# firmware of its own.  x86_64 alone, where the graft is made.
+CONFIG_DRM_NVIDIA_OPEN=y

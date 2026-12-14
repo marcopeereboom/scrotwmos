@@ -6645,6 +6645,17 @@ box_cases(void)
 		gpu_gate(r, &b, 1, GPU_EXPECT_STUB);
 		ASSERT((b.g[1].fails & (1U << GPU_GATE_FIXED)) != 0,
 		    "named, a bridge not read: check 6 refuses");
+		/* Ready on Thunderbolt: an egpu disposable's, no guest's. */
+		b.g[1].where = GPU_EXTERNAL;
+		b.g[1].hand = GPU_HAND_READY;
+		ASSERT(gpu_name(&b, GPU_ROLE_GUEST) == -1 &&
+		    gpu_name(&b, GPU_ROLE_EGPU) == 1,
+		    "an eGPU named: an egpu disposable's, no guest's");
+		b.g[1].named = 0;
+		ASSERT(gpu_name(&b, GPU_ROLE_EGPU) == -1 &&
+		    gpu_name(&b, GPU_ROLE_GUEST) == -1,
+		    "an eGPU not named: no VM's");
+		b.g[1].hand = GPU_HAND_CHECK;
 		/* Another card at its address: read as new, not as the old. */
 		ASSERT(dev_box_gone(&b, "0000:20:00.0") == 1 &&
 		    dev_box_gone(&b, "0000:20:00.1") == -1 &&

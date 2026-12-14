@@ -1290,15 +1290,28 @@ gpu_dmar_flags(const char *sysroot)
 }
 
 int
+gpu_for_role(const struct dev_box *box, size_t g, int role)
+{
+	const struct dev_one	*o = &box->g[g];
+	const struct gpu_fn	*f = &box->fn[o->fi];
+	int			 egpu = o->where == GPU_EXTERNAL &&
+				    gpu_role_of(f) == GPU_ROLE_GUEST;
+
+	if (role == GPU_ROLE_EGPU)
+		return (egpu && o->named);
+	if (role == GPU_ROLE_GUEST)
+		return (!egpu && gpu_role_of(f) == GPU_ROLE_GUEST);
+	return (gpu_role_of(f) == role);
+}
+
+int
 gpu_name(const struct dev_box *box, int role)
 {
 	size_t	g;
 
-	if (role == GPU_ROLE_GFX)
-		return (-1);
 	for (g = 0; g < box->ng; g++)
 		if (dev_box_usable(box, g) && box->g[g].hand == GPU_HAND_READY &&
-		    gpu_role_of(&box->fn[box->g[g].fi]) == role)
+		    gpu_for_role(box, g, role))
 			return ((int)g);
 	return (-1);
 }

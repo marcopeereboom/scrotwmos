@@ -4366,7 +4366,19 @@ test_template(void)
 	cfg.net = SESSION_NET_SWITCH;
 	ASSERT(strcmp(session_flavor(&cfg), "disposable") == 0,
 	    "disposable: with a network, the disposable kernel");
+	cfg.gpu_use = SESSION_GPU_EGPU;
+	ASSERT(session_config_validate(&cfg, errbuf, sizeof(errbuf)) == 0 &&
+	    strcmp(session_flavor(&cfg), "disposable-gpu") == 0,
+	    "disposable: egpu taken, the kernel with NVIDIA's driver");
+	cfg.net = SESSION_NET_NONE;
+	ASSERT(strcmp(session_flavor(&cfg), "disposable-gpu-nonet") == 0,
+	    "disposable: egpu with no network, that one with no IP stack");
+	cfg.net = SESSION_NET_SWITCH;
 	cfg.sclass = SESSION_CLASS_NONE;
+	ASSERT(session_config_validate(&cfg, errbuf, sizeof(errbuf)) == -1 &&
+	    strstr(errbuf, "egpu is a disposable's") != NULL,
+	    "egpu: refused to a session that is not a disposable");
+	cfg.gpu_use = SESSION_GPU_NONE;
 	ASSERT(strcmp(session_flavor(&cfg), "guest-std") == 0,
 	    "a session that is not a disposable: guest-std");
 
@@ -4415,10 +4427,10 @@ test_template(void)
 	    "session_gpu: compute on a vm validates");
 	default_config(&cfg);
 	cfg.kind = SESSION_KIND_VM;
-	cfg.gpu_use = SESSION_GPU_COMPUTE + 1;
+	cfg.gpu_use = SESSION_GPU_EGPU + 1;
 	ASSERT(session_config_validate(&cfg, errbuf, sizeof(errbuf)) == -1 &&
 	    strstr(errbuf, "unsupported session_gpu") != NULL,
-	    "session_gpu: a value past compute refused");
+	    "session_gpu: a value past egpu refused");
 
 	default_config(&cfg);
 	cfg.kind = SESSION_KIND_VM;

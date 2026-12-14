@@ -236,11 +236,13 @@ session_reach_net(int reach)
 
 /*
  * What a VM takes a held GPU for (session_gpu): none, its desktop, or
- * that and computing (uvm and its nodes).
+ * that and computing (uvm and its nodes); or, a disposable alone, an
+ * approved Thunderbolt eGPU whole, its desktop drawn on it.
  */
 #define SESSION_GPU_NONE	0
 #define SESSION_GPU_GRAPHICS	1
 #define SESSION_GPU_COMPUTE	2
+#define SESSION_GPU_EGPU	3
 
 /* Mount flags.  0 is invalid (catches uninitialized). */
 #define SESSION_MOUNT_RW	1

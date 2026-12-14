@@ -516,10 +516,11 @@ setconfsession(uint8_t asop, const char *selector, const char *value,
 				ss->gpu = SWM_SESSION_GPU_GRAPHICS;
 			else if (strcasecmp(value, "compute") == 0)
 				ss->gpu = SWM_SESSION_GPU_COMPUTE;
+			else if (strcasecmp(value, "egpu") == 0)
+				ss->gpu = SWM_SESSION_GPU_EGPU;
 			else {
-				ALLOCSTR(emsg,
-				    "invalid gpu: %s (none|graphics|compute)",
-				    value);
+				ALLOCSTR(emsg, "invalid gpu: %s "
+				    "(none|graphics|compute|egpu)", value);
 				return (1);
 			}
 			break;

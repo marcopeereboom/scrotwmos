@@ -51,7 +51,7 @@ OUT="$ROOT/build/kernel"
 AOUT="$ROOT/build/agent"
 
 . "$ROOT/regress/tally.sh"
-PLAN=107
+PLAN=108
 # The kernel key the makes below sign with: the caller's RELEASE_KEY, the
 # TEST kernel key when none is given, as a check goal's (KERNEL_KEY_DEFAULT,
 # lib/libkeys/release.mk); the stub's and swmtool's keys stay the caller's.
@@ -663,22 +663,38 @@ fi
 # ── The VMs' images ─────────────────────────────────────────────────
 
 # make kernel's flavors on x86_64: one line each of guest-std, netvm,
-# ttvm, the device VM's devvm, the disposables' disposable and
-# disposable-nonet, the gfx VM's gfxvm and the screen VM's screen in the
+# ttvm, the device VM's devvm, the disposables' disposable,
+# disposable-nonet, disposable-gpu and disposable-gpu-nonet, the gfx
+# VM's gfxvm and the screen VM's screen in the
 # index.  The index holds lines of others too: the Mesa
 # overlay's (nctx-mesa), the GSP firmware's (gpu-fw), each held by its
 # own cases, and the host's and the installer's kernels once make
 # kernel-host or make install-media ran in the tree: these read the
-# eight VM flavors' alone.  The make kernel above has made it.
-_k='guest-std|netvm|ttvm|devvm|disposable|disposable-nonet|gfxvm|screen'
+# ten VM flavors' alone.  The make kernel above has made it.
+_k='guest-std|netvm|ttvm|devvm|disposable|disposable-nonet|disposable-gpu'
+_k="$_k|disposable-gpu-nonet|gfxvm|screen"
 if [ "$(awk -v k="^($_k)\$" '$1 ~ k { print $1 }' "$OUT/index" | sort |
     uniq -c | awk '{ printf "%s:%s ", $2, $1 }')" = "devvm:1 \
-disposable:1 disposable-nonet:1 gfxvm:1 guest-std:1 netvm:1 screen:1 ttvm:1 " ]
+disposable:1 disposable-gpu:1 disposable-gpu-nonet:1 disposable-nonet:1 \
+gfxvm:1 guest-std:1 netvm:1 screen:1 ttvm:1 " ]
 then
-	pass "make kernel indexes eight flavors, one line each"
+	pass "make kernel indexes ten flavors, one line each"
 else
 	sed 's/^/    /' "$OUT/index"
-	fail "the index is not one line each of the eight VM flavors"
+	fail "the index is not one line each of the ten VM flavors"
+fi
+# The eGPU disposables' two: NVIDIA's driver built in, no modules; the
+# no-network one with no IP stack.
+_gcfg="$OUT/obj/disposable-gpu/.config"
+_gncfg="$OUT/obj/disposable-gpu-nonet/.config"
+if grep -q '^CONFIG_DRM_NVIDIA_OPEN=y' "$_gcfg" 2> /dev/null &&
+    grep -q '^CONFIG_DRM_NVIDIA_OPEN=y' "$_gncfg" 2> /dev/null &&
+    ! grep -qE '^CONFIG_(MODULES|FUSE_FS)=' "$_gcfg" "$_gncfg" &&
+    ! grep -qE '^CONFIG_(INET|VIRTIO_NET)=' "$_gncfg" &&
+    grep -q '^CONFIG_INET=y' "$_gcfg"; then
+	pass "the eGPU disposables' configs: NVIDIA built in, no modules"
+else
+	fail "the eGPU disposables' configs are not NVIDIA built in, no modules"
 fi
 # The disposables' images: no modules and no FUSE; the no-network one
 # with no IP stack and no NIC, its sockets (AF_UNIX) kept; the other
@@ -774,11 +790,13 @@ else
 fi
 _vf=$(mkvar VM_FLAVORS)
 if [ "$(printf '%s\n' $_vf | sort | tr '\n' ' ')" = \
-    "devvm disposable disposable-nonet gfxvm gpu-fw-ga10x gpu-fw-tu10x guest-std nctx-mesa nctx-mesa-manifest netvm screen ttvm " ]; then
-	pass "the release's VM kernels: the eight kernels, nctx-mesa and its manifest, gpu-fw a family"
+    "devvm disposable disposable-gpu disposable-gpu-nonet disposable-nonet \
+gfxvm gpu-fw-ga10x gpu-fw-tu10x guest-std nctx-mesa nctx-mesa-manifest \
+netvm screen ttvm " ]; then
+	pass "the release's VM kernels: the ten kernels, nctx-mesa and its manifest, gpu-fw a family"
 else
 	echo "    $_vf"
-	fail "the release's VM kernels are not the eight kernels, nctx-mesa and its manifest, gpu-fw"
+	fail "the release's VM kernels are not the ten kernels, nctx-mesa and its manifest, gpu-fw"
 fi
 
 

@@ -1569,8 +1569,9 @@ The net VM always has one.
 .Li none
 (the default),
 .Li graphics ,
+.Li compute ,
 or
-.Li compute .
+.Li egpu .
 A VM with
 .Li graphics
 gets the box's held GPU, the one given whole to one VM a boot, and draws
@@ -1581,6 +1582,12 @@ After that VM stops, the GPU is held until the next power off.
 .Li compute
 gets the same GPU the same way, and its guest also makes NVIDIA's
 unified-memory device nodes, so CUDA programs run on it.
+.Li egpu
+is for a disposable alone: it gets an NVIDIA Thunderbolt eGPU that F7
+approved, whole, and draws on it, on a kernel with NVIDIA's driver
+built in.
+With no such eGPU ready its start is refused and logged.
+No other VM gets an eGPU.
 .It Ic session_class Ns Bq Ar s
 .Li none
 (the default),

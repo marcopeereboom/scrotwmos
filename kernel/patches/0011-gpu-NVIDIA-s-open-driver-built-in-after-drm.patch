@@ -3,20 +3,26 @@ gpu: NVIDIA's open driver in the kernel's tree, after drm
 A guest given a whole NVIDIA GPU runs NVIDIA's own driver: its
 open kernel driver, grafted at drivers/gpu/nvidia-open from the
 source kernel/nvidia/ upstream pins and kernel/nvidia/patches (the
-tree's Makefile).  DRM_NVIDIA_OPEN builds it: built in (the gfx VM's
-kernel, with no modules) or as the kernel's own modules (a session
-VM's).  Built in, it links after drm/, so its initcalls run after
-drm_core_init's, in the order nvidia, nvidia-modeset, nvidia-drm.
+tree's Makefile).  DRM_NVIDIA_OPEN builds it: built in (an eGPU
+disposable's kernel, with no modules) or as the kernel's own modules
+(a session VM's).  Built in, it links after drm/, so its initcalls
+run after drm_core_init's, in the order nvidia, nvidia-modeset,
+nvidia-drm.
 nouveau links after it, out of drm/: the PCI core offers it only
 what nvidia left, and a guest moves a GPU to nouveau on purpose, with
 the root's firmware.  A first probe with no firmware would leave the
 second refused (EEXIST).
 
+Built in, the driver's conftest reads every export of the source
+(kernel/nvidia/patches/0002), not the config's: it takes vmap_pfn as
+there, so the driver selects it, as i915 and xe do.  An export the
+config does not build fails the link, never quietly.
+
 Check: drivers/gpu/Makefile obj-$(CONFIG_DRM_NVIDIA_OPEN)	+= nvidia-open/
 
 --- a/drivers/gpu/Kconfig
 +++ b/drivers/gpu/Kconfig
-@@ -11,3 +11,14 @@
+@@ -11,3 +11,15 @@
         default KUNIT_ALL_TESTS
         help
           KUnit tests for the GPU buddy allocator.
@@ -26,6 +32,7 @@ Check: drivers/gpu/Makefile obj-$(CONFIG_DRM_NVIDIA_OPEN)	+= nvidia-open/
 +	depends on X86_64 && PCI && DRM
 +	select DRM_KMS_HELPER
 +	select DRM_TTM_HELPER
++	select VMAP_PFN
 +	help
 +	  NVIDIA's open-gpu-kernel-modules at the version
 +	  kernel/nvidia/upstream pins, grafted at nvidia-open/ by
