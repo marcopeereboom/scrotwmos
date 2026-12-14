@@ -685,9 +685,17 @@ setup_cpuid(struct vcpu *v)
 #define MSR_MTRRdefType		0x000002ffU
 #define MTRR_DEF_ENABLE		0x00000800U	/* E: the MTRRs are in use */
 #define MTRR_TYPE_WB		0x06U
+#define MSR_K7_HWCR		0xc0010015U
+#define HWCR_TSC_FREQ_SEL	(1ULL << 24)
 
+/*
+ * KVM_SET_MSRS of v's MSR index to data: 1 set, 0 refused by KVM, -1
+ * the ioctl failed (said).  The ioctl answers with the number it set,
+ * so a refusal is a 0 with errno untouched, never a warn(3), which
+ * would print whatever errno happened to hold.
+ */
 static int
-setup_mtrr(struct vcpu *v)
+msr_set(struct vcpu *v, uint32_t index, uint64_t data)
 {
 	struct {
 		struct kvm_msrs		hdr;
@@ -697,32 +705,48 @@ setup_mtrr(struct vcpu *v)
 
 	memset(&msrs, 0, sizeof(msrs));
 	msrs.hdr.nmsrs = 1;
-	msrs.e[0].index = MSR_MTRRdefType;
-	msrs.e[0].data = MTRR_DEF_ENABLE | MTRR_TYPE_WB;
+	msrs.e[0].index = index;
+	msrs.e[0].data = data;
+	if ((rv = ioctl(v->fd, KVM_SET_MSRS, &msrs)) < 0) {
+		warn("KVM_SET_MSRS: MSR %#x", index);
+		return (-1);
+	}
+	return (rv == 1);
+}
+
+static int
+setup_msrs(struct vcpu *v)
+{
+	int	rv;
+
+	if ((rv = msr_set(v, MSR_MTRRdefType,
+	    MTRR_DEF_ENABLE | MTRR_TYPE_WB)) != 1) {
+		if (rv == 0)
+			warnx("KVM_SET_MSRS: MTRRdefType refused by kvm");
+		return (-1);
+	}
 	/*
-	 * KVM_SET_MSRS answers with the number it set, so there are
-	 * three outcomes and not two: 1 is done, a negative is the
-	 * ioctl failing and sets errno, and 0 is the MSR refused with
-	 * errno untouched.  Reporting that last one with warn(3)
-	 * prints whatever errno happened to hold.
+	 * HWCR's TscFreqSel, the TSC counting at the P0 frequency, as an
+	 * AMD board's firmware sets it: a Linux guest on AMD that finds it
+	 * clear says "TSC doesn't count with P0 frequency" as a firmware
+	 * bug.  KVM starts it clear, takes it from the VMM since 6.7, and
+	 * keeps it for a guest of either vendor; an Intel guest never
+	 * reads it.  An older KVM's refusal costs that line alone: said,
+	 * and the VM runs.
 	 */
-	rv = ioctl(v->fd, KVM_SET_MSRS, &msrs);
-	if (rv < 0) {
-		warn("KVM_SET_MSRS: the guest's default memory type");
+	if ((rv = msr_set(v, MSR_K7_HWCR, HWCR_TSC_FREQ_SEL)) < 0)
 		return (-1);
-	}
-	if (rv != 1) {
-		warnx("KVM_SET_MSRS: MTRRdefType refused by kvm");
-		return (-1);
-	}
+	if (rv == 0)
+		warnx("vm: KVM refuses HWCR's TscFreqSel (before 6.7): an "
+		    "AMD guest says its TSC does not count at P0");
 	return (0);
 }
 
 /*
- * Every vcpu's cpuid and memory types (Linux complains when CPUs
- * disagree), before any runs; the registers for vcpu 0 alone, the boot
- * CPU -- the others wait for the guest's INIT/SIPI, which the in-kernel
- * LAPIC carries out, and start where the guest sends them.
+ * Every vcpu's cpuid, memory types and TSC frequency (Linux complains
+ * when CPUs disagree), before any runs; the registers for vcpu 0 alone,
+ * the boot CPU -- the others wait for the guest's INIT/SIPI, which the
+ * in-kernel LAPIC carries out, and start where the guest sends them.
  */
 int
 arch_vcpu_init(struct vm *vm)
@@ -733,7 +757,7 @@ arch_vcpu_init(struct vm *vm)
 
 	for (i = 0; i < vm->nvcpu; i++)
 		if (setup_cpuid(&vm->vcpu[i]) != 0 ||
-		    setup_mtrr(&vm->vcpu[i]) != 0)
+		    setup_msrs(&vm->vcpu[i]) != 0)
 			return (-1);
 
 	if (ioctl(vm->vcpu[0].fd, KVM_GET_SREGS, &sregs) != 0) {
