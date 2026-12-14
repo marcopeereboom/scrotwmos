@@ -12001,6 +12001,9 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 	if (monitor_gpu_dir != -1)
 		(void)close(monitor_gpu_dir);	/* on swmdata too */
 	monitor_gpu_dir = -1;
+	if (monitor_disk.hot_dir != -1)
+		(void)close(monitor_disk.hot_dir); /* on swmdata too */
+	monitor_disk.hot_dir = -1;
 	monitor_boot_log_more(1);
 
 	/*
