@@ -333,16 +333,17 @@ WHY=$(SWM_WPASS="$TEST_PASS" ram_why "$SCAN" "$RAM/ram.elf" "$WORK/esp" \
 	|| fail "guest RAM: $WHY"
 
 # F9 on the glass, behind the vIOMMU: MOD+F9 drew the IOMMU line as
-# "VT-d, 1 unit" -- its last three cells lit (to x 208 at 1280x800, 8-pixel
-# cells from x 8) and dark past them -- and the two non-bridge functions of
-# the ICH9 device (00:1f.2, 00:1f.3), one group, marked shared (x 624..672).
+# "VT-d, 1 unit" -- its value from x 168, its last three cells lit (to x
+# 264 at 1280x800, 8-pixel cells from x 8) and dark past them -- and the
+# two non-bridge functions of the ICH9 device (00:1f.2, 00:1f.3), one
+# group, marked shared in the group column (x 480..528).
 # The panel's body line i is at y 64 + 16 * i (its iommu line, 4, at 128..144,
 # under the approval and the cpu).  Its rows are not fixed: the scrolled
 # lines start on the line the panel says ("panel 9: table line N"); the part
 # above the device table (its units, the records) is as many lines as it says
 # ("panel 9: part N lines", in the console's log); then the devices' header,
-# the seven devices straight under it, 00:1f.2 and 00:1f.3 the last two, the
-# bridges after them.  dark: ppm_region's share under its band (exit 1), not
+# the five devices straight under it, 00:1f.2 and 00:1f.3 the last two, the
+# two bridges after them.  dark: ppm_region's share under its band (exit 1), not
 # an error (2).
 dark() {
 	"$PPM" "$@" 0.01 100 >/dev/null 2>&1
@@ -361,9 +362,9 @@ f9_dev_y() {
 	[ -n "$_a" ] && [ -n "$_m" ] &&
 	    echo $((64 + 16 * (_a + _m + $2)))
 }
-_y=$(f9_dev_y "$LOG" 6)
-f9_ok "$WORK/f9.ppm" 208 212 && [ -n "$_y" ] &&
-    "$PPM" "$WORK/f9.ppm" 624 "$_y" 672 $((_y + 32)) 1 100 >/dev/null 2>&1 \
+_y=$(f9_dev_y "$LOG" 4)
+f9_ok "$WORK/f9.ppm" 264 268 && [ -n "$_y" ] &&
+    "$PPM" "$WORK/f9.ppm" 480 "$_y" 528 $((_y + 32)) 1 100 >/dev/null 2>&1 \
 	&& pass "F9 under VT-d: the IOMMU and its unit, a shared group marked" \
 	|| fail "F9 under VT-d: not the IOMMU line or no shared mark (f9.ppm)"
 
@@ -456,13 +457,13 @@ grep -aqE "cursor: output [^ ]+ has no cursor plane" "$VLOG" &&
 	&& pass "simpledrm: no cursor plane, said in the log, no band" \
 	|| fail "simpledrm: no cursor plane line, or a band"
 
-# F9 with no IOMMU: "none: every device can reach all memory", lit to x
-# 424 and dark past it, and none of the seven devices' rows marked
-# shared (their rows read from the log, as above).
-_y=$(f9_dev_y "$VLOG" 1)
-f9_ok "$WORK/vf9.ppm" 424 432 && [ -n "$_y" ] &&
-    dark "$WORK/vf9.ppm" 616 "$_y" 1270 $((_y + 7 * 16)) \
-	&& pass "F9 with no IOMMU: says every device can reach all memory" \
+# F9 with no IOMMU: "none: devices reach all memory", lit to x 408 and
+# dark past it, and none of the six rows under the cursor's marked shared
+# in the group column (their rows read from the log, as above).
+_y=$(f9_dev_y "$VLOG" 2)
+f9_ok "$WORK/vf9.ppm" 408 412 && [ -n "$_y" ] &&
+    dark "$WORK/vf9.ppm" 480 "$_y" 528 $((_y + 6 * 16)) \
+	&& pass "F9 with no IOMMU: says devices reach all memory" \
 	|| fail "F9 with no IOMMU: not its line, or a mark (vf9.ppm)"
 
 tally_done
