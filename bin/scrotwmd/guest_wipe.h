@@ -19,28 +19,35 @@
 
 /*
  * The eGPU's wipe VM's PID 1 (swm_wipe=<seed>, its VMM's -w): its card's
- * memory filled through the driver's own allocator, NVIDIA's DRM dumb
- * buffers of WIPE_BUF bytes until it gives no more, with the seed's
- * blocks (kernel/wipe.h), then one block of each page read back, then
- * the proof of the bytes filled written to its VMM, which alone ends
- * the VM wiped.
+ * memory taken through the driver's own allocator, NVIDIA's resource
+ * manager, in allocations of the card's memory alone, WIPE_ROUND bytes
+ * and smaller down to WIPE_ROUND_MIN, until it gives no more; each kept
+ * till the end, and mapped through the card's BAR1 only while it is
+ * filled with the seed's blocks (kernel/wipe.h), so a BAR1 smaller than
+ * the memory bounds no fill.  Then the card's cache written back and
+ * dropped, one block of each page read back, and the proof of the bytes
+ * filled written to its VMM, which alone ends the VM wiped.
  *
- * XXX: proved on no card yet: that the buffers are the card's memory and
- * not the guest's, how much of it the driver and its GSP keep for
- * themselves (WPR2, its heap), out of the fill's reach, and the time a
- * fill takes over Thunderbolt.
+ * XXX: what the driver and its GSP keep for themselves (WPR2, the GSP's
+ * heap, outside RM's heap) is out of the fill's reach.
  */
 
 #include <stdint.h>
 
 #include "kernel/wipe.h"
 
-#define WIPE_BUF	(64U << 20)
+/* The driver's files, made by PID 1 (gnv_nodes). */
+#define WIPE_CARD	"/dev/nvidia0"
+#define WIPE_CTL	"/dev/nvidiactl"
+/* An allocation's bytes: the first, and the least, as the driver gives less. */
+#define WIPE_ROUND	(64ULL << 20)
+#define WIPE_ROUND_MIN	(2ULL << 20)
+/* The most allocations: 512 GiB at WIPE_ROUND. */
+#define WIPE_ALLOCS	8192
 
 /*
- * The wipe on the card DRM gives, /dev/dri/card0: 0 when every buffer
- * the driver gave was filled and read back and the proof written, said;
- * -1 said.
+ * The wipe on the card, WIPE_CARD: 0 when every allocation the driver
+ * gave was filled and read back and the proof written, said; -1 said.
  */
 int	guest_wipe(const uint8_t seed[WIPE_SEED]);
 

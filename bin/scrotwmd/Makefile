@@ -160,6 +160,17 @@ A = $(BUILDDIR)/agent
 
 # The net VM's DHCP engine and PID 1's side of it: built in (net_dhcp.h).
 $(B)/net_dhcp.o $(A)/obj/net_dhcp.o: CFLAGS += -DSWM_NETVM_DHCP
+# The wipe VM's PID 1 speaks to NVIDIA's resource manager: the driver's
+# own SDK headers, the pinned tarball's, which the tree's top Makefile
+# unpacks into one directory, NVSDK (its nvsdk rule); guest_wipe.c's
+# alone.
+$(B)/guest_wipe.o $(A)/obj/guest_wipe.o: CFLAGS += -isystem $(NVSDK)
+ifeq ($(NVSDK),)
+$(B)/guest_wipe.o $(A)/obj/guest_wipe.o: nvsdk-missing
+nvsdk-missing:
+	@echo "scrotwmd: no NVSDK: build it from the tree's top" >&2; exit 1
+.PHONY: nvsdk-missing
+endif
 HOST_PC_PATH = $(shell pkg-config --variable=pc_path pkg-config 2>/dev/null)
 AGENT_PKG = PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR=$(AGENT_PREFIX)/lib/pkgconfig:$(AGENT_PREFIX)/share/pkgconfig:$(HOST_PC_PATH) pkg-config
 AGENT_LIBS = wlroots-0.20 xkbcommon wayland-server libdrm egl

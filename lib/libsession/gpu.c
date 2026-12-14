@@ -329,6 +329,15 @@ static const uint16_t	ids_xe2[] = {
 };
 /* The measured card, read back from its sysfs: the RTX 2000 Ada. */
 static const uint16_t	ids_ada[] = { 0x28b8 };
+/*
+ * The RTX 5060 Ti (GB206) in a Thunderbolt box, measured on a 16 GB card:
+ * its wipe filled 15906 MiB of RM's heap of 15909 MiB and read it back,
+ * in 162 s over Thunderbolt 3; the floor is 15872 MiB, the heap less
+ * what the driver keeps and a margin.
+ * XXX: an 8 GB card under this id fails that floor and is held.
+ */
+static const uint16_t	ids_5060ti[] = { 0x2d04 };
+#define GPU_WIPE_5060TI	(15872ULL << 20)
 #if (defined(GPU_TEST_ROWS) || defined(GPU_TEST_NIC)) && \
     !defined(SWM_TEST_BUILD)
 #error "GPU_TEST_ROWS gives emulated cards whole: a test build's alone"
@@ -450,9 +459,13 @@ const struct gpu_row	gpu_rows[] = {
 	    GPU_DRV_HELD, GPU_VFIO, GPU_UNMEASURED,
 	    "Other Nvidia Turing and later, discrete, PCIe",
 	    "not measured on PCIe; a row per measured card", NULL, 0 },
+	{ PCI_VENDOR_NVIDIA, IDS(ids_5060ti), GPU_EXTERNAL, GPU_DRV_HELD,
+	    GPU_VFIO, GPU_UNMEASURED, "Nvidia RTX 5060 Ti (GB206) on "
+	    "Thunderbolt", "its wipe measured on a 16 GB card; its "
+	    "disposable not measured", "ga10x", GPU_WIPE_5060TI },
 	{ GPU_VENDOR_ANY, ANYID, GPU_EXTERNAL, GPU_DRV_HELD, GPU_VFIO,
 	    GPU_DEFERRED, "Any GPU on Thunderbolt",
-	    "not supported; the RTX 5060 Ti rows are evidence only", NULL, 0 },
+	    "not supported; a row per measured card", NULL, 0 },
 	{ PCI_VENDOR_INTEL, IDS(ids_npu), GPU_ONBOARD, GPU_DRV_HELD, GPU_VFIO,
 	    GPU_UNMEASURED, "Intel NPU, onboard, an AI accelerator, not a GPU",
 	    "not measured; no VM is given one", NULL, 0 },

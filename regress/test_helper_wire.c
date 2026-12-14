@@ -6384,6 +6384,21 @@ held_cases(void)
 	    strcmp(r->gpu, "Any GPU on Thunderbolt") == 0,
 	    "the Ada on Thunderbolt: deferred");
 
+	/* The 5060 Ti on Thunderbolt: its own row, its wipe's floor. */
+	mem_fn(&fn[2], "0000:01:00.0", 0x10de, 0x2d04, "", 1, 1);
+	mem_box(&b, fn, 3, 0);
+	b.g[1].where = GPU_EXTERNAL;
+	dev_box_rows(&b);
+	ASSERT((r = row_of(&b, 1, GPU_VFIO)) != NULL &&
+	    r->state == GPU_UNMEASURED && strcmp(r->fw, "ga10x") == 0 &&
+	    gpu_wipe_floor(&b, 1) == 15872ULL << 20,
+	    "the 5060 Ti on Thunderbolt: held, ga10x, a floor of 15872 MiB");
+	/* The same card inside the box: not that row, no floor. */
+	b.g[1].where = GPU_SECOND;
+	dev_box_rows(&b);
+	ASSERT(gpu_wipe_floor(&b, 1) == 0,
+	    "the 5060 Ti inside the box: no wipe floor");
+
 	/* No display GPU: nothing for any VM, a named GPU neither. */
 	mem_box(&b, fn, 3, -1);
 	pk = pick_of(&b, NULL, 1, NULL);

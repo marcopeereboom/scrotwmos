@@ -1080,13 +1080,11 @@ session_uid_own(uid_t uid, const char *who, char *errbuf, size_t errlen)
 	return (-1);
 }
 
-int
-session_monitor_vm_config(struct session_config *cfg, const char *name,
-    const char *daemon, uid_t uid, const char *who, uint64_t ram,
-    uint64_t vmm_mem, char *errbuf, size_t errlen)
+/* A VM the monitor makes for itself, its uid checked by the caller. */
+static void
+monitor_vm_set(struct session_config *cfg, const char *name,
+    const char *daemon, uid_t uid, uint64_t ram, uint64_t vmm_mem)
 {
-	if (session_uid_own(uid, who, errbuf, errlen) != 0)
-		return (-1);
 	memset(cfg, 0, sizeof(*cfg));
 	cfg->name = name;
 	cfg->rootfs = "/";		/* a VM never pivots */
@@ -1100,6 +1098,16 @@ session_monitor_vm_config(struct session_config *cfg, const char *name,
 	cfg->vm_ram = ram;
 	cfg->cg_mem_max = ram + vmm_mem;
 	cfg->bus_fd = -1;		/* the launch makes it, or none */
+}
+
+int
+session_monitor_vm_config(struct session_config *cfg, const char *name,
+    const char *daemon, uid_t uid, const char *who, uint64_t ram,
+    uint64_t vmm_mem, char *errbuf, size_t errlen)
+{
+	if (session_uid_own(uid, who, errbuf, errlen) != 0)
+		return (-1);
+	monitor_vm_set(cfg, name, daemon, uid, ram, vmm_mem);
 	return (0);
 }
 
@@ -2887,16 +2895,24 @@ session_wipe_config(struct session_config *cfg, const char *daemon,
     const uint8_t seed[WIPE_SEED], uint64_t least, char *errbuf,
     size_t errlen)
 {
-	if (session_monitor_vm_config(cfg, WIPE_NAME, daemon, WIPE_UID,
-	    "egpu.wipe", WIPE_RAM, WIPE_VMM_MEM, errbuf, errlen) != 0)
+	if (session_uid_own(WIPE_UID, "egpu.wipe", errbuf, errlen) != 0)
 		return (-1);
+	session_wipe_set(cfg, daemon, seed, least);
+	return (0);
+}
+
+void
+session_wipe_set(struct session_config *cfg, const char *daemon,
+    const uint8_t seed[WIPE_SEED], uint64_t least)
+{
+	monitor_vm_set(cfg, WIPE_NAME, daemon, WIPE_UID, WIPE_RAM,
+	    WIPE_VMM_MEM);
 	cfg->wipe = 1;
 	cfg->vm_vcpus = 1;
 	hex_encode(seed, WIPE_SEED, cfg->wipe_arg);
 	(void)snprintf(cfg->wipe_arg + 2 * WIPE_SEED,
 	    sizeof(cfg->wipe_arg) - 2 * WIPE_SEED, ":%llu",
 	    (unsigned long long)least);
-	return (0);
 }
 
 int

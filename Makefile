@@ -125,7 +125,7 @@ $(WL_TESTKEYS_BIN): $(WL_BIN) FORCE
 swm-wl-testkeys: $(WL_TESTKEYS_BIN)
 
 $(SCROTWMD_BIN): $(LIBBUS_A) $(LIBCOMPAT_A) FORCE
-	cd bin/scrotwmd && $(MAKE) BUILDDIR=$(BUILDDIR)
+	cd bin/scrotwmd && $(MAKE) BUILDDIR=$(BUILDDIR) NVSDK=$(NVSDK)
 scrotwmd: $(SCROTWMD_BIN)
 
 # The compute proof of a VM with a whole NVIDIA GPU: built for glibc in
@@ -452,6 +452,38 @@ $(NVTAR):
 	    { rm -f $@.$$$$; echo "kernel: fetching open-gpu-kernel-modules" \
 	    "$(NVVER) failed" >&2; exit 1; }
 
+# NVIDIA's SDK headers, the resource manager's interface the wipe VM's
+# PID 1 speaks (bin/scrotwmd/guest_wipe.c), into one directory NVSDK
+# that scrotwmd's build takes as -isystem: the pinned tarball's SDK
+# (NVSDK_INC) and the escape headers of its UNIX layer (NVSDK_UNIX)
+# beside it.  A plain build of scrotwmd fetches the tarball for them, as
+# the kernel's does.  A build root sees the tree at /scrotwmos, so NVSDK
+# is under the tree there (nvsdk_root); a root's own make takes it given
+# and makes none (NVSDK_DONE empty).
+NVSDK = $(BUILDDIR)/nvsdk-$(NVVER)
+NVSDK_DONE = $(NVSDK)/.done
+NVSDK_TOP = open-gpu-kernel-modules-$(NVVER)
+NVSDK_INC = $(NVSDK_TOP)/src/common/sdk/nvidia/inc
+NVSDK_UNIX = $(addprefix $(NVSDK_TOP)/src/nvidia/arch/nvalloc/unix/include/, \
+	nv-ioctl.h nv-ioctl-numbers.h nv-ioctl-numa.h nv_escape.h \
+	nv-unix-nvos-params-wrappers.h)
+nvsdk_root = /scrotwmos/$(patsubst $(CURDIR)/%,%,$(if $(filter \
+	$(CURDIR)/%,$(NVSDK)),$(NVSDK),$(error NVSDK $(NVSDK) is not under \
+	the tree: a build root cannot see it)))
+NVSDK_PARTS = $(NVSDK_INC) $(NVSDK_UNIX)
+$(NVSDK)/.done: $(call value_file,$(BUILDDIR)/.nvsdk-parts,NVSDK_PARTS) \
+    | $(NVTAR)
+	$(nv_tar_check)
+	rm -rf $(NVSDK) && mkdir -p $(NVSDK)
+	tar -C $(NVSDK) --strip-components=6 -xmzf $(NVTAR) $(NVSDK_INC)
+	tar -C $(NVSDK) --strip-components=7 -xmzf $(NVTAR) $(NVSDK_UNIX)
+	touch $@
+nvsdk: $(NVSDK_DONE)
+# scrotwmd's guest_wipe.c reads them: named here, after NVSDK_DONE, as make
+# reads a prerequisite where it stands.
+$(SCROTWMD_BIN): $(NVSDK_DONE)
+.PHONY: nvsdk
+
 # MIRROR's nvidia, given or the default: the graft's version, or the
 # build stops.  Its line when it is.  MIRROR's index is synced into a
 # root of its own, checked with the host's keys, as gpu-fw's is: the
@@ -538,10 +570,16 @@ define ksrc_patch
 	touch $@
 endef
 
-define nv_unpack
+# The NVIDIA tarball held to its pin's hash, or removed and the build
+# stopped.
+define nv_tar_check
 	@got=$$(sha256sum $(NVTAR) | cut -d' ' -f1); [ "$$got" = "$(NVSHA)" ] \
 	    || { rm -f $(NVTAR); echo "kernel: open-gpu-kernel-modules" \
 	    "$(NVVER) hash mismatch: $$got" >&2; exit 1; }
+endef
+
+define nv_unpack
+	$(nv_tar_check)
 	$(nvidia_pin_said)
 	rm -rf $(NVSRC) $@ && mkdir -p $(NVG)
 	tar -C $(NVG) -xmzf $(NVTAR)
@@ -1926,9 +1964,9 @@ $(GPUFW_XBPS): $(call value_file,$(GPUFW_DIR)/mirror,MIRROR) \
 GPUCOMP_BD = $(GLIBC_TBD)/compositor
 GPUCOMP = $(GLIBCROOT)$(GPUCOMP_BD)/bin/scrotwmd/scrotwmd
 GPUPROBE = $(GLIBCROOT)$(GPUCOMP_BD)/bin/gpu-probe/gpu-probe
-gpu-compositor: $(GLIBC_ROOT_DONE)
+gpu-compositor: $(GLIBC_ROOT_DONE) $(NVSDK_DONE)
 	$(call root_build,$(GLIBCROOT),make BUILDDIR=$(GPUCOMP_BD) \
-	    scrotwmd gpu-probe,$(GLIBC_TBD))
+	    NVSDK=$(nvsdk_root) NVSDK_DONE= scrotwmd gpu-probe,$(GLIBC_TBD))
 	test -x $(GPUCOMP) && test -x $(GPUPROBE)
 $(GPUCOMP) $(GPUPROBE): gpu-compositor ;
 $(GPUFW_DIR)/scrotwmd: $(GPUCOMP)
@@ -2055,7 +2093,7 @@ AGENT_SRCS := Makefile bin/swm-wl/wlr-layer-shell-unstable-v1.xml mk/part.mk \
 AGENT_BUILD = for l in libcompat libbus; do \
 		make -C lib/$$l BUILDDIR=$(MUSL_TBD); \
 	done; \
-	make -C bin/scrotwmd static $(MUSL_DOM0)
+	make -C bin/scrotwmd static $(MUSL_DOM0) NVSDK=$(nvsdk_root)
 # What runs before main in the guest's PID 1, as dom0's: Mesa's and
 # libstdc++'s constructors, 158 with Mesa 26.2.3, zink and the Venus
 # driver adding none.  Its own bound: a new constructor in the agent is
@@ -2103,7 +2141,8 @@ AGENT_CHECKS = $(call dom0_static,$(MUSL_AGENT_FULL),scrotwmd) && \
 	    "$(AGENT_INIT_MAX) (AGENT_INIT_MAX): read what is new" >&2; \
 	    exit 1; }; } && \
 	$(call MESA_LINKS,scrotwmd,$(MUSL_AGENT_FULL))
-$(MUSL_AGENT_FULL): $(MUSL_PREFIX_DONE) $(AGENT_SRCS) mk/mesa-links.mk
+$(MUSL_AGENT_FULL): $(MUSL_PREFIX_DONE) $(AGENT_SRCS) mk/mesa-links.mk \
+    $(NVSDK_DONE)
 	$(call musl_chroot,$(AGENT_BUILD))
 	@( $(AGENT_CHECKS) ) || { sudo -n rm -f $@; exit 1; }
 	sudo -n chmod 0755 $@
@@ -2135,7 +2174,8 @@ $(BUILDDIR)/agent/scrotwmd: $(MUSL_AGENT_FULL)
 # stripped.  A test's: no image takes it, and the shipped agent is held
 # to lack it (AGENT_CHECKS).
 MUSL_AGENT_SWAP = $(MUSLTREE)/agent/scrotwmd-swap.full
-AGENT_SWAP_BUILD = make -C bin/scrotwmd static-swap $(MUSL_DOM0)
+AGENT_SWAP_BUILD = make -C bin/scrotwmd static-swap $(MUSL_DOM0) \
+	NVSDK=$(nvsdk_root)
 $(MUSL_AGENT_SWAP): $(MUSL_AGENT_FULL)
 	$(call musl_chroot,$(AGENT_SWAP_BUILD))
 	@nm $@ | grep -q ' gfxvm_agent_swap$$' || { sudo -n rm -f $@; \

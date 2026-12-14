@@ -1966,6 +1966,14 @@ $(B)/vfio_start: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ vfio_start.c
 $(B)/vfio_start: vfio_start.c $(MKDEPS) | $(B)
 	$(cmd_cc)
 
+# An eGPU's wipe VM started as the monitor starts it, as root on the host,
+# its card on vfio-pci already: the measure of the card's wipe floor.
+$(B)/egpu_wipe: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ \
+	    egpu_wipe.c $(filter %.a,$^) $(LDLIBS)
+$(B)/egpu_wipe: egpu_wipe.c $(LIBSESSION) $(LIBKEYS) $(LIBCOMPAT) \
+    $(MKDEPS) | $(B)
+	$(cmd_cc)
+
 # The GPU hand-off probe, as root on the host (regress/gpu_rom_probe.sh).
 $(B)/gpu_rom_probe: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ gpu_rom_probe.c ../lib/libdigest/sha256.c
 $(B)/gpu_rom_probe: gpu_rom_probe.c ../lib/libdigest/sha256.c \

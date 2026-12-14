@@ -1109,6 +1109,13 @@ int	session_wipe_config(struct session_config *cfg, const char *daemon,
 	    const uint8_t seed[WIPE_SEED], uint64_t least, char *errbuf,
 	    size_t errlen);
 /*
+ * The same config with no check of WIPE_UID, for a launch that is not
+ * the monitor's: regress/egpu_wipe.c's measure, as root on a box with
+ * no such account.
+ */
+void	session_wipe_set(struct session_config *cfg, const char *daemon,
+	    const uint8_t seed[WIPE_SEED], uint64_t least);
+/*
  * A disk VM's config, fixed in code as the device VM's: name (cap
  * DISKVM_NAME_MAX) DISKVM_NAME and slot, a VM, uid and gid
  * DISKVM_UID(slot), DISKVM_RAM, memory.max DISKVM_RAM + DISKVM_VMM_MEM,
