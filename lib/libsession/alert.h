@@ -192,6 +192,19 @@
  * Raised once, at the monitor's start.  No object.
  */
 #define ALERT_USB_HOLD		ALERT_CODE(0, ALERT_S_DOM0, 4, 1)
+/*
+ * The monitor, at the boot's settle's close: the PCI bus not held
+ * (drivers_autoprobe not 0, device_pci_hold), so a card that comes later
+ * binds a dom0 driver unasked.  No object.
+ */
+#define ALERT_PCI_HOLD		ALERT_CODE(0, ALERT_S_DOM0, 4, 2)
+/*
+ * The monitor, at its start: a Thunderbolt domain the firmware does not
+ * hold (security level not "user" or "secure"), or with no IOMMU DMA
+ * protection, so a device plugged into it reaches memory or the PCIe bus
+ * unasked.  No object.
+ */
+#define ALERT_TB_UNSAFE		ALERT_CODE(0, ALERT_S_DOM0, 4, 3)
 
 /*
  * A held GPU that an allowed row would give a VM failed the gate's check

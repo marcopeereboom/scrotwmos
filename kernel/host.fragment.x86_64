@@ -238,8 +238,15 @@ CONFIG_DRM_SIMPLEDRM=y
 # and container model, type1, no iommufd (its own allow_unsafe_interrupts,
 # which the gate does not read).  Pinned off: VFIO with no IOMMU,
 # vfio-pci's VGA region and its Intel onboard GPU quirks (no onboard GPU
-# goes to a VM), SR-IOV, PCI peer-to-peer DMA, and the paths a Thunderbolt
-# or hot-plugged GPU would arrive by (USB4, PCIe, ACPI and SHPC hotplug).
+# goes to a VM), SR-IOV, PCI peer-to-peer DMA, and ACPI and SHPC hotplug.
+# USB4 and PCIe hotplug on: a Thunderbolt device the owner approves gets
+# its PCIe tunnel (the firmware's level "user" holds it till then), and
+# its functions come by PCIe hotplug.  The kernel has no switch for
+# Thunderbolt ports alone: pciehp serves every native hotplug port.  After
+# the boot's settle the PCI bus probes no new function (drivers_autoprobe
+# 0, device_pci_hold), so none binds a dom0 driver before the gate.  No
+# networking over a Thunderbolt cable, and no host-to-host link
+# (thunderbolt.xdomain=0, host.fragment).
 # The VGA arbiter names the boot VGA device the monitor releases.
 # i915's error capture names the process a GPU hang blames.
 CONFIG_PCI_STUB=y
@@ -256,8 +263,11 @@ CONFIG_DRM_I915_CAPTURE_ERROR=y
 # CONFIG_IOMMUFD is not set
 # CONFIG_PCI_IOV is not set
 # CONFIG_PCI_P2PDMA is not set
-# CONFIG_USB4 is not set
-# CONFIG_HOTPLUG_PCI_PCIE is not set
+CONFIG_USB4=y
+# CONFIG_USB4_NET is not set
+# CONFIG_USB4_DEBUGFS_WRITE is not set
+# CONFIG_USB4_DMA_TEST is not set
+CONFIG_HOTPLUG_PCI_PCIE=y
 # CONFIG_HOTPLUG_PCI_ACPI is not set
 # CONFIG_HOTPLUG_PCI_SHPC is not set
 

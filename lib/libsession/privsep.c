@@ -64,6 +64,7 @@
 #include "lib/libsession/monitor_keys.h"
 #include "lib/libsession/dev_agent.h"
 #include "lib/libsession/usb_floor.h"
+#include "lib/libsession/tb.h"
 #include "lib/libsession/net_dhcp.h"
 #include "lib/libsession/net_dns.h"
 #include "lib/libsession/net_switch.h"
@@ -3626,6 +3627,30 @@ device_box_scan(const char *sysroot, const char *iomem, const char *cmdline,
 	}
 	dev_box_facts(sysroot, cmdline, box);
 	return (0);
+}
+
+int
+device_pci_hold(const char *sysroot)
+{
+	char	v[4];
+
+	if (device_put(sysroot, "bus/pci/drivers_autoprobe", "0") != 0 ||
+	    sys_line(sysroot, "bus/pci/drivers_autoprobe", v, sizeof(v)) != 0 ||
+	    strcmp(v, "0") != 0)
+		return (-1);
+	return (0);
+}
+
+/* Whether each Thunderbolt domain is held (device_tb_domains): 0, 1, -1. */
+static int	monitor_tb_safe = -1;
+
+int
+device_tb_domains(const char *sysroot)
+{
+	if ((monitor_tb_safe = tb_domains_safe(sysroot)) == 1)
+		mon_async_raise(&monitor_alerts, ALERT_TB_UNSAFE,
+		    ALERT_OBJ_NONE, NULL, (uint64_t)monitor_now_ms());
+	return (monitor_tb_safe);
 }
 
 /*
@@ -11261,6 +11286,7 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 		if (device_floor_scan("/sys") != 0)
 			mon_async_raise(&monitor_alerts, ALERT_USB_HOLD,
 			    ALERT_OBJ_NONE, NULL, (uint64_t)monitor_now_ms());
+		(void)device_tb_domains("/sys");
 	} else
 		monitor_boot_until = 0;
 
@@ -11504,6 +11530,13 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 			    privsep_allow_hotplug ? 1 : 0);
 			if (!devs.nohold)
 				device_devvm_hold("/sys", privsep_dev_vm);
+			/* Every boot driver bound: a new PCI function waits. */
+			if (device_pci_hold("/sys") != 0)
+				mon_async_raise(&monitor_alerts, ALERT_PCI_HOLD,
+				    ALERT_OBJ_NONE, NULL,
+				    (uint64_t)monitor_now_ms());
+			else
+				warnx("monitor: pci: a new function waits, held");
 		}
 		monitor_devvm_tick();
 		pfd[5].fd = net_trunk_wants_write(&monitor_trunk) ?

@@ -574,6 +574,21 @@ int	device_floor_scan(const char *sysroot);
 void	device_floor_step(void);
 int	device_uevent(const char *sysroot, const char *buf, size_t len,
 	    int boot);
+/*
+ * The PCI bus held (privsep.c), at the boot's settle's close, every boot
+ * driver bound: drivers_autoprobe 0 under sysroot, so a function that
+ * comes later -- a Thunderbolt device's, a PCIe hotplug slot's -- binds no
+ * dom0 driver; the monitor binds each by its own probe (driver_override,
+ * drivers_probe).  0, or -1 when it does not hold.  XXX: a boot driver
+ * that defers its probe past the settle is not tried again.
+ */
+int	device_pci_hold(const char *sysroot);
+/*
+ * The Thunderbolt domains read (tb_domains_safe), at the boot's start: the
+ * answer kept for the boot, as the firmware's levels hold for it; 1
+ * raised (ALERT_TB_UNSAFE).  0, 1 or -1 as tb_domains_safe's.
+ */
+int	device_tb_domains(const char *sysroot);
 int	device_gpu_hold(const char *sysroot, const char *iomem,
 	    const char *cmdline);
 /* The box device_gpu_hold kept: GPU_BOX_NOT_PID1 until it runs. */

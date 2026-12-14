@@ -3188,6 +3188,45 @@ floor_cases(const char *r)
 	PASS("floor_cases");
 }
 
+/*
+ * The PCI hold (device_pci_hold): drivers_autoprobe 0, read back; one
+ * that does not take is -1.  The Thunderbolt domains (device_tb_domains):
+ * none -1; "user" with DMA protection and an empty boot list 0; "none",
+ * no DMA protection, or a device on the boot list, 1.
+ */
+static void
+pci_tb_cases(const char *r)
+{
+	ASSERT(fake_sys(r, "bus/pci/drivers_autoprobe", "1") == 0 &&
+	    device_pci_hold(r) == 0 &&
+	    fake_is(r, "bus/pci/drivers_autoprobe", "0"),
+	    "the PCI hold: autoprobe 0");
+	ASSERT(unlink("bus/pci/drivers_autoprobe") == 0 &&
+	    mkdir("bus/pci/drivers_autoprobe", 0755) == 0 &&
+	    device_pci_hold(r) == -1, "a hold that does not take: -1");
+	ASSERT(device_tb_domains(r) == -1, "no Thunderbolt: -1");
+	ASSERT(fake_sys(r, "bus/thunderbolt/devices/domain0/security",
+	    "user") == 0 && fake_sys(r,
+	    "bus/thunderbolt/devices/domain0/iommu_dma_protection", "1") ==
+	    0 && fake_sys(r, "bus/thunderbolt/devices/domain0/boot_acl",
+	    ",,,,") == 0 && device_tb_domains(r) == 0,
+	    "level user, DMA protection, an empty boot list: 0");
+	ASSERT(fake_sys(r, "bus/thunderbolt/devices/domain0/boot_acl",
+	    "c9030000-0090-8f18-2351-393fea415a01,,,") == 0 &&
+	    device_tb_domains(r) == 1, "a device on the boot list: 1");
+	ASSERT(fake_sys(r, "bus/thunderbolt/devices/domain0/boot_acl",
+	    ",,,,") == 0 && fake_sys(r,
+	    "bus/thunderbolt/devices/domain1/security", "none") == 0 &&
+	    fake_sys(r, "bus/thunderbolt/devices/domain1/iommu_dma_protection",
+	    "1") == 0 && device_tb_domains(r) == 1,
+	    "a domain at level none: 1");
+	ASSERT(fake_sys(r, "bus/thunderbolt/devices/domain1/security",
+	    "user") == 0 && fake_sys(r,
+	    "bus/thunderbolt/devices/domain1/iommu_dma_protection", "0") ==
+	    0 && device_tb_domains(r) == 1, "no DMA protection: 1");
+	PASS("pci_tb_cases");
+}
+
 /* device_pass's check: "right" is the password; throttle_on says WAIT. */
 static int	pass_checks, throttle_on;
 
@@ -3270,8 +3309,10 @@ test_device(void)
 		record_cases(recs);
 	if (mkdtemp(root) == NULL || chdir(root) != 0)
 		tally_fail("test_device: a temp dir");
-	else
+	else {
 		floor_cases(root);
+		pci_tb_cases(root);
+	}
 	(void)chdir(cwd);
 	(void)nftw(recs, fake_sys_rm, 16, FTW_DEPTH | FTW_PHYS);
 	(void)nftw(root, fake_sys_rm, 16, FTW_DEPTH | FTW_PHYS);
@@ -3320,7 +3361,7 @@ test_device_vm(void)
 int
 main(void)
 {
-	tally_plan(100);
+	tally_plan(101);
 	printf("=== helper_wire round-trip tests ===\n");
 
 	test_bus_mode_minimal();

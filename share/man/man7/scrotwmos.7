@@ -286,6 +286,12 @@ save work; power off and on
 .It Li #07040001
 USB devices not held: new devices bind without approval
 plug in no USB device; power off and on
+.It Li #07040002
+PCI devices not held: new cards bind without approval
+plug in no Thunderbolt device; power off and on
+.It Li #07040003
+Thunderbolt not held by firmware: devices reach memory
+set Thunderbolt security to user and turn on DMA protection
 .It Li #08010001
 held card no longer held: no VM gets it
 no VM gets it whole; VMs get shared GPU path or none
