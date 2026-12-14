@@ -1716,7 +1716,10 @@ runs with
 and that path as its last words: the file's name goes nowhere, and the
 disposable sees none of the session's files.
 A type no line names opens in the session, with the handler it had
-before.
+before, and so does every file of a session that lists no disposable.
+An install writes
+.Li viewer[*] = viewer
+when a session lists the viewer.
 A disposable the session does not list in
 .Ic session_disposable ,
 a file over 1 GiB, and a second open while one is under way are

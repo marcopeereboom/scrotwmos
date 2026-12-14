@@ -288,23 +288,24 @@ open_start(struct bus_session *from, const struct bus_open *o)
 		os->last_id = o->id;
 	cs = session_lookup(&wscr.base, bus_session_name(from));
 	name = viewer_pick(&wscr.base, o->type);
-	if (!ctl_record_ok())
-		why = "no job record";
-	else if (bus_session_owner(from) != NULL || cs == NULL)
+	/* What opens in the session needs no record; a disposable does. */
+	if (bus_session_owner(from) != NULL || cs == NULL)
 		why = "a disposable opens none";
+	else if (name == NULL || cs->nshapes == 0) {
+		why = name == NULL ? "no viewer line for its type" :
+		    "it lists no disposable";
+		flags |= BUS_OPEN_NO_VIEWER;
+	} else if (!ctl_record_ok())
+		why = "no job record";
 	else if (of != NULL)
 		why = "one open at a time";
-	else if (name == NULL) {
-		why = "no viewer line for its type";
-		flags |= BUS_OPEN_NO_VIEWER;
-	}
 	if (!open_paid(os, why != NULL ? 0 : o->len)) {
 		open_answer(os, o->id, BUS_SPAWN_REFUSED);
 		return (0);
 	}
-	job = ctl_record_id();
-	if (ctl_rec_putf(job, JREC_JOB, "open session %s type %s shape %s "
-	    "len %llu", bus_session_name(from), o->type,
+	job = ctl_record_ok() ? ctl_record_id() : 0;
+	if (job != 0 && ctl_rec_putf(job, JREC_JOB, "open session %s type %s "
+	    "shape %s len %llu", bus_session_name(from), o->type,
 	    name != NULL ? name : "-", (unsigned long long)o->len) != 0 &&
 	    why == NULL)
 		why = "no job record";
