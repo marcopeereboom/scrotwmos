@@ -118,6 +118,13 @@
  *             adds a line, the top its user's; e: "safe to remove"; the
  *             dom0 kernel asked the boot disk's table alone: its line
  *             for the boot disk, none for the USB disk's partition
+ *   disposable boot 36: on vm1's workspace MOD+Shift+p lists the shapes
+ *             vm1 lists, Enter starts its viewer: viewer-1, the install's
+ *             shape image under the sealed config's pin, on the kernel of
+ *             a disposable with no network, its root read-only, its
+ *             writes in memory; its window on vm1's workspace with the
+ *             mark, dashes of vm1's color over black; MOD+x closes it,
+ *             and the start ends
  *   container boot 35, a blank USB disk made ours by F6 and the password,
  *             g, 4: the container ab's disk VM started, "given to ab,
  *             mounted there"; ab's MOD+Shift+F2 sees /run/disk as FUSE,
@@ -182,6 +189,7 @@
  *        TRAVEL_ONLY=nfs  the nfs, nonet, smb, newbox, sameback and dr
  *                         legs alone
  *        TRAVEL_ONLY=hotdisk  the hotdisk and foreign legs alone
+ *        TRAVEL_ONLY=disposable  the disposable leg alone
  *        TRAVEL_ONLY=devvm  the devvm and devnet legs alone, a part of local
  *        TRAVEL_ONLY=local  every leg but those, the three parts apart
  *                         run at once on copies of one disk
@@ -215,11 +223,12 @@
 #include <time.h>
 #include <unistd.h>
 
-#define PLAN		25
+#define PLAN		28
 #define NFS_PLAN	6		/* TRAVEL_ONLY=nfs: its checks */
 #define HOT_PLAN	4		/* TRAVEL_ONLY=hotdisk: its checks */
 #define DEVVM_PLAN	2		/* TRAVEL_ONLY=devvm: its checks */
-#define BOOTS		36
+#define DISP_PLAN	3		/* TRAVEL_ONLY=disposable: its checks */
+#define BOOTS		37
 #define QZ_BOOT		27		/* the quiesce's: an hour passes in it */
 #define ROOT_BOOT	28		/* the root's copy to the place */
 #define DR_BOOT		29		/* dr: the dead box's world, restored */
@@ -266,6 +275,15 @@
  */
 #define DEVNET_F9_DOWNS	6
 #define SMB_BOOT	20		/* the smb leg's first */
+#define DISP_BOOT	36		/* disposable: vm1's viewer started */
+/*
+ * The disposable leg's: vm1's viewer, its first start; the mark's color,
+ * vm1's (installer/appliance.c, slot A's first VM); the border's run the
+ * check reads, as test_vm_session.sh's.
+ */
+#define DISP_NAME	"viewer-1"
+#define DISP_COLOR	"2e9e6b"
+#define DISP_RUN	64
 #define SMB_END		24		/* past its last */
 #define BOOT_S		900	/* a boot's deadline: qemu_console's own is 300 */
 #define CMD_S		600	/* a host tool's: a restore reads the copy */
@@ -299,6 +317,7 @@ static int		 only_nfs;	/* TRAVEL_ONLY=nfs */
 static int		 only_local;	/* TRAVEL_ONLY=local */
 static int		 only_hot;	/* TRAVEL_ONLY=hotdisk */
 static int		 only_devvm;	/* TRAVEL_ONLY=devvm */
+static int		 only_disp;	/* TRAVEL_ONLY=disposable */
 
 /* What a boot leaves: its log's path and whether it ran clean. */
 struct boot {
@@ -2877,6 +2896,160 @@ hot_legs(void)
 	(void)unlink(fat);
 }
 
+/*
+ * The sha256 of the kernel the tree's signed index lists as name (each
+ * line "<name> <version> <sha256> <file>"), into sha; 0, or -1.
+ */
+static int
+index_sha(const char *name, char *sha, size_t len)
+{
+	char	path[PATH_MAX + 32], *t, *l, *e;
+	char	n[64], v[64], h[80];
+	int	rc = -1;
+
+	(void)snprintf(path, sizeof(path), "%s/build/kernel/index", tree);
+	if ((t = slurp(path)) == NULL)
+		return (-1);
+	for (l = t; *l != '\0' && rc != 0; l = *e != '\0' ? e + 1 : e) {
+		e = strchrnul(l, '\n');
+		if (sscanf(l, "%63s %63s %79s", n, v, h) == 3 &&
+		    strcmp(n, name) == 0 && strlen(h) < len) {
+			(void)strlcpy(sha, h, len);
+			rc = 0;
+		}
+	}
+	free(t);
+	return (rc);
+}
+
+/*
+ * The disposable's start: its kernel line names the kernel of a
+ * disposable with no network, by the sha256 the tree's index gives it
+ * (the store names a kernel by its hash), and the guest says its root
+ * read-only.  Why not, or "".
+ */
+static void
+disp_start_why(char *why, size_t len)
+{
+	static const char	 kl[] = "session " DISP_NAME ": kernel ";
+	const char		*l, *e;
+	char			*t, sha[80], want[96];
+	int			 kern = 0;
+
+	if (index_sha("disposable-nonet", sha, sizeof(sha)) != 0) {
+		(void)snprintf(why, len, "no disposable-nonet in the tree's "
+		    "kernel index");
+		return;
+	}
+	(void)snprintf(want, sizeof(want), "sha256=%s", sha);
+	if ((t = slurp(boots[DISP_BOOT].log)) == NULL) {
+		(void)snprintf(why, len, "no log of boot %d", DISP_BOOT);
+		return;
+	}
+	for (l = t; *l != '\0'; l = *e != '\0' ? e + 1 : e) {
+		e = strchrnul(l, '\n');
+		if (memmem(l, (size_t)(e - l), kl, sizeof(kl) - 1) != NULL &&
+		    memmem(l, (size_t)(e - l), want, strlen(want)) != NULL)
+			kern = 1;
+	}
+	if (!kern)
+		(void)snprintf(why, len, "%s not on the kernel of a disposable "
+		    "with no network", DISP_NAME);
+	else if (!log_has(t, DISP_NAME " root read-only, writes in memory"))
+		(void)snprintf(why, len, "%s's root not read-only", DISP_NAME);
+	free(t);
+}
+
+/*
+ * The mark on the shot: from the first pixel of vm1's color, a run of
+ * the top border's first row part that color, part black (ppm_region).
+ * A plain border is all one color.  Why not, or "".
+ */
+static void
+disp_mark_why(const char *shot, char *why, size_t len)
+{
+	char	ppm[PATH_MAX + 32], out[PATH_MAX + 32], xy[64];
+	char	sx[16], sy[16], ex[16], ey[16];
+	int	x = -1, y = -1;
+
+	(void)snprintf(ppm, sizeof(ppm), "%s/build/regress/ppm_region", tree);
+	(void)snprintf(out, sizeof(out), "%s/disp-mark.out", outdir);
+	if (line_of((const char *[]){ ppm, "-f", "-c", DISP_COLOR, shot,
+	    NULL }, xy, sizeof(xy)) != 0 || sscanf(xy, "%d %d", &x, &y) != 2 ||
+	    x < 0 || y < 0) {
+		(void)snprintf(why, len, "no pixel of vm1's color on its "
+		    "shot, disp.ppm");
+		return;
+	}
+	(void)snprintf(sx, sizeof(sx), "%d", x);
+	(void)snprintf(sy, sizeof(sy), "%d", y);
+	(void)snprintf(ex, sizeof(ex), "%d", x + DISP_RUN);
+	(void)snprintf(ey, sizeof(ey), "%d", y + 1);
+	if (cmd((const char *[]){ ppm, "-c", DISP_COLOR, shot, sx, sy, ex,
+	    ey, "30", "70", NULL }, NULL, out, CMD_S) != 0)
+		(void)snprintf(why, len, "the border at %d,%d not dashed (see "
+		    "disp-mark.out)", x, y);
+}
+
+/*
+ * disposable: boot 36, vm1's viewer started from MOD+Shift+p's list,
+ * its window marked, closed; see the header.
+ */
+static void
+disp_legs(void)
+{
+	const char	*was = bplace;
+	char		 shot[PATH_MAX + 32], blank[PATH_MAX + 32], why[512];
+
+	(void)snprintf(shot, sizeof(shot), "%s/disp.ppm", outdir);
+	/* The boot's place: a blank disk, out (no place is this leg's). */
+	(void)snprintf(blank, sizeof(blank), "%s/disp-place.img", w);
+	if (blank_disk(blank, HOT_SIZE) != 0) {
+		tally_fail("disposable: no blank disk for the boot's place");
+		tally_skip_note(DISP_PLAN - 1, "no boot");
+		return;
+	}
+	bplace = blank;
+	boot(DISP_BOOT, WORLD, pass1, "session ab: launched", 1,
+	    (const char *[]){ "--until", "session vm1: launched",
+	    "--wait", "10", "--key", "meta_l 2", "--wait", "3",
+	    "--key", "meta_l shift p", "--wait", "3", "--key", "ret",
+	    "--within", "180", "--until", "session " DISP_NAME ": launched",
+	    "--within", "180", "--until", "session " DISP_NAME ": surface",
+	    "--wait", "10", "--keyshot", shot, "--key", "meta_l x",
+	    "--within", "120", "--until", "session " DISP_NAME
+	    ": destroying", "--powerdown", NULL }, (const char *[]){
+	    "panel 14: disposable viewer to start",
+	    "session " DISP_NAME ": launched",
+	    "session " DISP_NAME ": surface",
+	    "session " DISP_NAME ": destroying", NULL },
+	    (const char *[]){ "launch failed", "did not start",
+	    "disposable: session vm1 lists no", "is not a disposable",
+	    "program is gone", NULL });
+	bplace = was;
+	(void)unlink(blank);
+	tally_check(boots[DISP_BOOT].ok, "disposable: on vm1's workspace, "
+	    "MOD+Shift+p and Enter start its viewer from the install's "
+	    "shape image, its window there, MOD+x ends it%s%s",
+	    boots[DISP_BOOT].ok ? "" : ": ", boots[DISP_BOOT].why);
+	why[0] = '\0';
+	if (boots[DISP_BOOT].ok)
+		disp_start_why(why, sizeof(why));
+	else
+		(void)snprintf(why, sizeof(why), "not started");
+	tally_check(why[0] == '\0', "disposable: on the kernel of a "
+	    "disposable with no network, its root read-only, its writes in "
+	    "memory%s%s", why[0] != '\0' ? ": " : "", why);
+	why[0] = '\0';
+	if (boots[DISP_BOOT].ok)
+		disp_mark_why(shot, why, sizeof(why));
+	else
+		(void)snprintf(why, sizeof(why), "not started");
+	tally_check(why[0] == '\0', "disposable: its window marked, dashes "
+	    "of vm1's color over black on its border%s%s",
+	    why[0] != '\0' ? ": " : "", why);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -2904,8 +3077,11 @@ main(int argc, char *argv[])
 	    strcmp(getenv("TRAVEL_ONLY"), "hotdisk") == 0;
 	only_devvm = getenv("TRAVEL_ONLY") != NULL &&
 	    strcmp(getenv("TRAVEL_ONLY"), "devvm") == 0;
-	plan = only_nfs ? NFS_PLAN : only_local ? PLAN - NFS_PLAN - HOT_PLAN :
-	    only_hot ? HOT_PLAN : only_devvm ? DEVVM_PLAN : PLAN;
+	only_disp = getenv("TRAVEL_ONLY") != NULL &&
+	    strcmp(getenv("TRAVEL_ONLY"), "disposable") == 0;
+	plan = only_nfs ? NFS_PLAN : only_local ? PLAN - NFS_PLAN - HOT_PLAN -
+	    DISP_PLAN : only_hot ? HOT_PLAN : only_devvm ? DEVVM_PLAN :
+	    only_disp ? DISP_PLAN : PLAN;
 	tally_plan(plan);
 	e2e_signals();
 	if (argc != 3) {
@@ -2995,6 +3171,8 @@ main(int argc, char *argv[])
 
 	if (only_hot)
 		goto hot_leg;
+	if (only_disp)
+		goto disp_leg;
 	/*
 	 * TRAVEL_ONLY=devvm: dev.vm's legs alone, a blank disk as the place,
 	 * allow_hotplug off as the f7 leg leaves it in a whole run.
@@ -3527,6 +3705,10 @@ devvm_leg:
 hot_leg:
 	hot_legs();
 	if (only_hot)
+		goto done;
+disp_leg:
+	disp_legs();
+	if (only_disp)
 		goto done;
 
 	/* nfs: the place over the network, through the net VM. */

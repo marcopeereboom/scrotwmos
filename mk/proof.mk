@@ -157,6 +157,7 @@ proof_plan_dom0 = 'base = dom0' 'keyboard = $(PROOF_KBD)' \
     'world_session[vm1] = ab' 'world_session_kind[vm1] = vm' \
     'world_session_ws[vm1] = 2' 'world_session_packages[vm1] = shell' \
     'world_session_share[vm1] = yes' \
+    'world_session_disposables[vm1] = viewer' \
     'world_session[vm2] = ab' 'world_session_kind[vm2] = vm' \
     'world_session_ws[vm2] = 3' 'world_session_packages[vm2] = shell' \
     'world_session_share[vm2] = yes' \
@@ -170,6 +171,8 @@ proof_plan_byol = 'base = byol' 'keyboard = $(PROOF_KBD)' \
     'disk = $(proof_disk)' \
     'timezone = UTC' 'hostname = orchard' 'user = marco' \
     "password_hash = $$h" 'packages = shell' \
+    'session[dev] = container' 'session_ws[dev] = 3' \
+    'session_disposables[dev] = viewer' \
     'serial_console = ttyS0,115200' 'repo = $(PROOF_REPO)'
 proof_disk = $(if $(filter 1,$(STICK)),only,/dev/nvme0n1)
 # byol's one password, marco's: the plan holds its hash, at the
@@ -285,7 +288,7 @@ define proof_run
 endef
 # A leg, L: its own copy of the installed disk, $(PW)/<leg>.leg.img, the
 # leg's command $(1) run, its output <leg>.log; the copy gone either way.
-PROOF_LEGS = disk stick travel travel-net hotdisk adddisk
+PROOF_LEGS = disk stick travel travel-net hotdisk adddisk disposable
 PROOF_LEG_IMG = $(PW)/$(L).leg.img
 define proof_leg
 	@cp --reflink=auto --sparse=always $(PROOF_DISK) $(PROOF_LEG_IMG)
@@ -497,6 +500,9 @@ $(PROOF_OUT)/travel-net.ok: $(PROOF_LEG_IN) $(PW)/newbox.img \
 $(PROOF_OUT)/hotdisk.ok: $(PROOF_LEG_IN) $(BUILDDIR)/regress/test_travel
 	@mkdir -p $(PROOF_OUT)/hotdisk
 	$(call proof_leg,$(call proof_travel,hotdisk,))
+$(PROOF_OUT)/disposable.ok: $(PROOF_LEG_IN) $(BUILDDIR)/regress/test_travel
+	@mkdir -p $(PROOF_OUT)/disposable
+	$(call proof_leg,$(call proof_travel,disposable,))
 # swmtool unlock --add on the stick: a second disk joined before the
 # mount, then found by its tag (verify-appliance-adddisk.sh).
 ADDDISK_SCRIPT = scripts/appliance/verify-appliance-adddisk.sh
@@ -528,7 +534,9 @@ PROOF_BYOL_CHECKS = \
     'a login on tty1|test -L $$R/etc/runit/runsvdir/default/agetty-tty1' \
     'no login on tty2, swm-wl'\''s|test ! -L $$R/etc/runit/runsvdir/default/agetty-tty2' \
     'a login on the serial console, ttyS0 at 115200|test -L $$R/etc/runit/runsvdir/default/swm-getty-ttyS0 && grep -qx BAUD_RATE=115200 $$R/etc/sv/swm-getty-ttyS0/conf' \
-    'the serial console'\''s getty asked for a login|grep -aq "orchard login:" $(PROOF_OUT)/byol-boot.log'
+    'the serial console'\''s getty asked for a login|grep -aq "orchard login:" $(PROOF_OUT)/byol-boot.log' \
+    'the viewer disposable: its disk root'\''s, 0444|[ "$$(stat -c "%U %a" $$R/var/lib/scrotwmos/vm/viewer.img)" = "root 444" ]' \
+    'the viewer disposable: a shape the dev session lists|grep -q "^session_disposable.dev.[[:space:]]*= viewer$$" $$R/etc/scrotwmos/swm-wl.conf && grep -q "^session_class.viewer.[[:space:]]*= disposable$$" $$R/etc/scrotwmos/swm-wl.conf'
 $(PROOF_OUT)/byol.ok: $(PROOF_DISK) $(PROOF_IN) $(SWMTOOL_BIN)
 	@cp --reflink=auto --sparse=always $(PROOF_DISK) $(PW)/byol.img
 	@cp $(OVMF_VARS) $(PW)/byol.vars
