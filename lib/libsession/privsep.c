@@ -3551,6 +3551,13 @@ monitor_sensor_list(const char *dir, const char *pre, const char *suf,
 	"ffffffff ffffffff ffffffff ffffffff 30000 ff0000"
 #define GPU_STUB_ACCEL \
 	"ffffffff ffffffff ffffffff ffffffff 120000 ff0000"
+/*
+ * The onboard sound's driver.  pci-stub keeps its id for class 0x04 (the
+ * multimedia class: a VM GPU's HDMI audio, a camera, a sound card), so
+ * the onboard function is given its driver by name: driver_override
+ * keeps pci-stub's id from matching it.
+ */
+#define SND_ONBOARD_DRIVER	"snd_hda_intel"
 
 /*
  * Hold f: driver_override pci-stub, so no driver of dom0's can bind it,
@@ -3586,15 +3593,18 @@ gpu_hold_fn(const char *sysroot, struct gpu_fn *f)
 	f->held = 1;
 }
 
-/* Release f from pci-stub to its own driver: override cleared, probed. */
+/*
+ * Release f from pci-stub to driver drv, probed: "\n" clears the override
+ * for the driver its ids match (pci-stub's id for its class removed).
+ */
 static void
-gpu_release_fn(const char *sysroot, struct gpu_fn *f)
+gpu_release_fn(const char *sysroot, struct gpu_fn *f, const char *drv)
 {
 	char	rel[PATH_MAX];
 
 	(void)snprintf(rel, sizeof(rel), "bus/pci/devices/%s/driver_override",
 	    f->addr);
-	if (device_write(sysroot, rel, "\n") != 0 ||
+	if (device_write(sysroot, rel, drv) != 0 ||
 	    device_write(sysroot, "bus/pci/drivers/pci-stub/unbind",
 	    f->addr) != 0)
 		return;
@@ -4125,10 +4135,13 @@ device_settle_close(const char *sysroot)
  * pci-stub (a kernel that holds none): nothing written.  The ids not
  * removed: nothing released (it would go back to pci-stub).  The gate's
  * fixed facts are read before the hold, while every port is awake under
- * pci-stub (cmdline: /proc/cmdline, NULL for none).  Each GPU's table rows
- * are matched after the release, on the drivers then bound, and the box
- * kept.  Returns the functions held, read back, or -1 when the PCI devices
- * cannot be read.
+ * pci-stub (cmdline: /proc/cmdline, NULL for none).  pci-stub holds the
+ * multimedia class too, and keeps its id: the onboard sound alone is
+ * given its driver (gpu_is_onboard_sound), every other sound function --
+ * a VM GPU's HDMI audio, a sound card -- stays held for a VM.  Each GPU's
+ * table rows are matched after the release, on the drivers then bound,
+ * and the box kept.  Returns the functions held, read back, or -1 when the
+ * PCI devices cannot be read.
  */
 int
 device_gpu_hold(const char *sysroot, const char *iomem, const char *cmdline)
@@ -4161,7 +4174,12 @@ device_gpu_hold(const char *sysroot, const char *iomem, const char *cmdline)
 	for (i = 0; released && i < box->n; i++)
 		if (gpu_is_gpu(&fn[i]) && (!found || fn[i].boot) &&
 		    strcmp(fn[i].drv, "pci-stub") == 0)
-			gpu_release_fn(sysroot, &fn[i]);
+			gpu_release_fn(sysroot, &fn[i], "\n");
+	/* The onboard sound to its driver; every other sound kept. */
+	for (i = 0; i < box->n; i++)
+		if (gpu_is_onboard_sound(&fn[i]) && !fn[i].held &&
+		    strcmp(fn[i].drv, "pci-stub") == 0)
+			gpu_release_fn(sysroot, &fn[i], SND_ONBOARD_DRIVER);
 	dev_box_rows(box);
 	return (gpu_report(sysroot, box, released));
 }

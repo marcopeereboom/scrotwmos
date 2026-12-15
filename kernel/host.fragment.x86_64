@@ -311,3 +311,52 @@ CONFIG_KERNEL_ZSTD=y
 # CONFIG_KERNEL_GZIP is not set
 CONFIG_INITRAMFS_COMPRESSION_ZSTD=y
 # CONFIG_INITRAMFS_COMPRESSION_GZIP is not set
+
+# Sound: the onboard HD Audio controller and its codecs, built in.  An
+# Intel PCH's HD Audio shares its IOMMU group with eSPI/LPC, SMBus and
+# the SPI flash, so no VM can have it; the dom0 drives it, and only the
+# monitor opens its nodes.  pci-stub holds every multimedia function from
+# boot (host.fragment's cmdline, class 0x04); the monitor gives the
+# onboard one its driver (device_gpu_hold).  The codecs are the ones
+# boards and laptops carry; a codec the dom0 has no driver for plays
+# through the generic parser.  HDMI and DP audio of the display GPU
+# (Intel's on the PCH link; AMD's and NVIDIA's in the GPU's slot) is the
+# dom0's with its GPU; a VM's GPU takes its own.
+CONFIG_SOUND=y
+CONFIG_SND=y
+CONFIG_SND_HDA_INTEL=y
+CONFIG_SND_HDA_GENERIC=y
+CONFIG_SND_HDA_CODEC_REALTEK=y
+CONFIG_SND_HDA_CODEC_CONEXANT=y
+CONFIG_SND_HDA_CODEC_SENARYTECH=y
+CONFIG_SND_HDA_CODEC_ANALOG=y
+CONFIG_SND_HDA_CODEC_SIGMATEL=y
+CONFIG_SND_HDA_CODEC_VIA=y
+CONFIG_SND_HDA_CODEC_CIRRUS=y
+CONFIG_SND_HDA_CODEC_HDMI=y
+CONFIG_SND_HDA_CODEC_HDMI_INTEL=y
+CONFIG_SND_HDA_CODEC_HDMI_ATI=y
+CONFIG_SND_HDA_CODEC_HDMI_NVIDIA=y
+# The codec powers down after a second with no stream (0: never).
+CONFIG_SND_HDA_POWER_SAVE_DEFAULT=1
+# Nothing else of the base's sound: no device a guest or a cable can
+# drive a parser in, no raw codec access, no beep.  USB audio and PCIe
+# cards go to a VM whole.  XXX: SOF and SoundWire (a DSP laptop's
+# speakers and microphones) and the amps beside the codec.
+# CONFIG_SND_HDA_HWDEP is not set
+# CONFIG_SND_HDA_RECONFIG is not set
+# CONFIG_SND_HDA_PATCH_LOADER is not set
+# CONFIG_SND_HDA_INPUT_BEEP is not set
+# CONFIG_SND_HDA_CODEC_CA0110 is not set
+# CONFIG_SND_HDA_CODEC_CA0132 is not set
+# CONFIG_SND_HDA_CODEC_CMEDIA is not set
+# CONFIG_SND_HDA_CODEC_CM9825 is not set
+# CONFIG_SND_HDA_CODEC_SI3054 is not set
+# CONFIG_SND_SEQUENCER is not set
+# CONFIG_SND_OSSEMUL is not set
+# CONFIG_SND_VERBOSE_PROCFS is not set
+# CONFIG_SND_DRIVERS is not set
+# CONFIG_SND_USB is not set
+# CONFIG_SND_PCMCIA is not set
+# CONFIG_SND_X86 is not set
+# CONFIG_SND_SOC is not set

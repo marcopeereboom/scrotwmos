@@ -21,7 +21,8 @@
  * driver_override, runs device_gpu_hold (lib/libsession/privsep.c) as the
  * monitor does, prints them again, runs the gate (device_gpu_gate) and
  * prints each held GPU's result, its bridges, its group's members and
- * its power state before and after the gate; then powers off.
+ * its power state before and after the gate, and the sound cards the
+ * kernel made; then powers off.
  */
 
 #include <sys/mount.h>
@@ -145,6 +146,53 @@ gates(const struct dev_box *b, char rt[][32])
 	(void)fflush(stdout);
 }
 
+/* Whether driver drv has a PCI function bound. */
+static int
+bound(const char *drv)
+{
+	char		 p[512];
+	struct dirent	*d;
+	DIR		*dir;
+	int		 n = 0;
+
+	(void)snprintf(p, sizeof(p), "/sys/bus/pci/drivers/%s", drv);
+	if ((dir = opendir(p)) == NULL)
+		return (0);
+	while ((d = readdir(dir)) != NULL)
+		if (strchr(d->d_name, ':') != NULL)
+			n++;
+	(void)closedir(dir);
+	return (n);
+}
+
+/*
+ * The first sound card, or "none".  The HD Audio driver probes its
+ * controller in a work item, so the card comes a moment after the bind:
+ * with a function bound to it, waited for up to 10 s.
+ */
+static void
+cards(void)
+{
+	char		 buf[256];
+	const char	*l;
+	int		 i;
+
+	buf[0] = '\0';
+	for (i = 0; bound("snd_hda_intel") && i < 100; i++) {
+		cat1("/proc/asound/cards", buf, sizeof(buf));
+		if (buf[0] != '\0' && strstr(buf, "no soundcards") == NULL)
+			break;
+		(void)usleep(100000);
+	}
+	if (buf[0] == '\0' || strstr(buf, "no soundcards") != NULL)
+		l = "none";
+	else
+		for (l = buf; *l == ' '; l++)
+			;
+	printf("gpuhold: sound %s\n", l);
+	(void)fflush(stdout);
+}
+
 int
 main(void)
 {
@@ -168,6 +216,7 @@ main(void)
 	    "/proc/cmdline"));
 	(void)fflush(stdout);
 	show("after");
+	cards();
 	b = device_box();
 	for (g = 0; g < b->ng && g < DEV_MAX; g++)
 		runtime(b, g, rt[g], sizeof(rt[g]));

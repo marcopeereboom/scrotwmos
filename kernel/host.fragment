@@ -67,12 +67,15 @@ CONFIG_CMDLINE_BOOL=y
 # regress/test_ping_range.sh holds the floor here to session_uid.h.
 # init_net's value, the dom0's: the host-network sessions share it.  The
 # quotes keep the space inside one argument (lib/cmdline.c next_arg).
-# pci-stub.ids: pci-stub holds every display-class and accelerator-class
-# device (classes 0x03 and 0x12, any vendor and device; drivers/pci/
-# pci-stub.c pci_stub_init) before a GPU driver can bind it: pci/ links
-# ahead of gpu/ in drivers/Makefile, so its initcall registers first.
+# pci-stub.ids: pci-stub holds every display-class, accelerator-class
+# and multimedia device (classes 0x03, 0x12 and 0x04, any vendor and
+# device; drivers/pci/pci-stub.c pci_stub_init) before a GPU driver can
+# bind it: pci/ links ahead of gpu/ in drivers/Makefile, so its initcall
+# registers first.
 # The monitor then releases the display GPU to its own driver and keeps
-# the rest for VMs (device_gpu_hold).
+# the rest for VMs (device_gpu_hold).  sound/ links after drivers/
+# (the top Kbuild), so pci-stub registers before any sound driver too.
+# The monitor gives the onboard sound function its driver.
 # A kernel with no pci-stub (aarch64's) ignores the word.  One word for
 # every box: no per-box choice reaches this line.
 # thunderbolt.xdomain=0: no host-to-host link over a Thunderbolt cable;
@@ -81,7 +84,7 @@ CONFIG_CMDLINE_BOOL=y
 # port inside the machine (its firmware says hard-wired), and holds every
 # other one from its coming; the monitor lets in the boot's floor, the
 # hubs and the recorded devices (device_admit), F7 the rest.
-CONFIG_CMDLINE="console=tty0 console=ttyS0,115200 panic=10 usbcore.authorized_default=2 thunderbolt.xdomain=0 initramfs_options=mode=0755 sysctl.fs.protected_hardlinks=1 sysctl.net.ipv4.ping_group_range=\"500000 4294967294\" pci-stub.ids=ffffffff:ffffffff:ffffffff:ffffffff:00030000:00ff0000,ffffffff:ffffffff:ffffffff:ffffffff:00120000:00ff0000"
+CONFIG_CMDLINE="console=tty0 console=ttyS0,115200 panic=10 usbcore.authorized_default=2 thunderbolt.xdomain=0 initramfs_options=mode=0755 sysctl.fs.protected_hardlinks=1 sysctl.net.ipv4.ping_group_range=\"500000 4294967294\" pci-stub.ids=ffffffff:ffffffff:ffffffff:ffffffff:00030000:00ff0000,ffffffff:ffffffff:ffffffff:ffffffff:00120000:00ff0000,ffffffff:ffffffff:ffffffff:ffffffff:00040000:00ff0000"
 CONFIG_CMDLINE_OVERRIDE=y
 # And no second channel for boot parameters.  Bootconfig reads kernel
 # parameters from the initrd (init/main.c), with BOOT_CONFIG_FORCE even
@@ -362,7 +365,7 @@ CONFIG_STATIC_USERMODEHELPER_PATH="/dev/null"
 # CONFIG_LEGACY_TIOCSTI is not set
 # CONFIG_KPROBES is not set
 # CONFIG_FTRACE is not set
-# CONFIG_SOUND is not set
+# Sound is per arch: host.fragment.<arch>.
 # CONFIG_CARDBUS is not set
 # CONFIG_YENTA is not set
 # No legacy VGA text console under pure UEFI + virtio-gpu: vgacon never binds

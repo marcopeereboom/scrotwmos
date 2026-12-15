@@ -71,6 +71,14 @@ int	gpu_is_net(const struct gpu_fn *f);
 int	gpu_is_usb(const struct gpu_fn *f);
 /* A PCI-to-PCI bridge, a port (its class read). */
 int	gpu_is_bridge(const struct gpu_fn *f);
+/*
+ * The onboard sound: an audio or HD Audio function on a root bus (a
+ * chipset's) or in the display GPU's slot (an APU's, the display GPU's
+ * own HDMI audio).  The dom0 drives it; no VM can have a chipset's, whose
+ * IOMMU group holds the chipset's bus and flash.  XXX: an AMD desktop's
+ * HD Audio behind a bridge, with no display GPU in its slot, stays held.
+ */
+int	gpu_is_onboard_sound(const struct gpu_fn *f);
 /* The VM role a function goes to: GPU_ROLE_NET, GPU_ROLE_DEV, else GUEST. */
 int	gpu_role_of(const struct gpu_fn *f);
 /* A function of gpu's card: its vendor's audio, USB-C or UCSI. */

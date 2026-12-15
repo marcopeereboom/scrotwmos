@@ -46,6 +46,7 @@ _Static_assert(DEV_MAX <= 32, "dev_box_arrive's made has a bit for each");
 #include <sys/stat.h>
 
 #define PCI_CLASS_BRIDGE_PCI	0x0604		/* base and subclass */
+#define PCI_SUBCLASS_AUDIO	0x0401		/* base and subclass */
 #define PCI_SUBCLASS_HDA	0x0403		/* base and subclass */
 #define PCI_SUBCLASS_USB	0x0c03		/* base and subclass: any USB */
 #define PCI_BASE_MEMORY		0x05		/* a memory controller: SRAM */
@@ -59,6 +60,14 @@ gpu_is_gpu(const struct gpu_fn *f)
 {
 	return ((f->cls >> 16) == GPU_CLASS_DISPLAY ||
 	    (f->cls >> 16) == GPU_CLASS_ACCEL);
+}
+
+int
+gpu_is_onboard_sound(const struct gpu_fn *f)
+{
+	return (((f->cls >> 8) == PCI_SUBCLASS_AUDIO ||
+	    (f->cls >> 8) == PCI_SUBCLASS_HDA) &&
+	    (f->parent == GPU_PARENT_ROOT || f->boot));
 }
 
 int

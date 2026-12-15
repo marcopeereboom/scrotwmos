@@ -51,6 +51,10 @@
 #  10. interrupt remapping off: check 3;
 #  and the GPU's runtime power state the same before and after the gate.
 #
+# and the sound (the multimedia class pci-stub holds too): an HD Audio
+# controller on the root bus (a chipset's) given snd_hda_intel, its card
+# made; one behind a root port (a sound card) kept on pci-stub for a VM.
+#
 # Not here: a function of the GPU's own vendor on a dom0 driver in its
 # slot, moved off it (qemu has no GPU with an audio or USB-C function of
 # its vendor); test_helper_wire writes it, a Meteor Lake laptop's RTX 2000 Ada shows it.
@@ -172,6 +176,18 @@ run slot -device virtio-vga,addr=0x2 \
 expect slot "$(after 0000:00:03.0 none pci-stub)" "GPU held"
 expect slot "$(after 0000:00:03.1 xhci_hcd -)" \
     "another vendor's USB in its slot kept on its driver"
+
+run sound -device virtio-vga,addr=0x2 \
+    -device intel-hda,id=hda,addr=0x1b -device hda-duplex,bus=hda.0 \
+    -device pcie-root-port,id=rp,chassis=1,slot=1,addr=0x4 \
+    -device ich9-intel-hda,id=card,bus=rp,addr=0x0
+expect sound "pci-stub 0000:00:1b.0: claimed by stub" \
+    "pci-stub holds the onboard sound at boot"
+expect sound "$(after 0000:00:1b.0 snd_hda_intel snd_hda_intel)" \
+    "the onboard sound given its driver"
+expect sound "gpuhold: sound 0 \\[" "its card made"
+expect sound "$(after 0000:01:00.0 pci-stub -)" \
+    "a sound card behind a root port held for a VM"
 
 
 # gate name addr first fails unproven why: the gate's line for addr.
