@@ -195,7 +195,8 @@
 /*
  * The monitor, at the boot's settle's close: the PCI bus not held
  * (drivers_autoprobe not 0, device_pci_hold), so a card that comes later
- * binds a dom0 driver unasked.  No object.
+ * binds a dom0 driver unasked; or at any PCI come, a tunneled function
+ * not held from its dom0 driver (device_pci_come).  No object.
  */
 #define ALERT_PCI_HOLD		ALERT_CODE(0, ALERT_S_DOM0, 4, 2)
 /*

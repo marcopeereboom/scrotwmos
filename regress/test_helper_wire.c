@@ -3504,7 +3504,7 @@ test_device_vm(void)
 int
 main(void)
 {
-	tally_plan(103);
+	tally_plan(104);
 	printf("=== helper_wire round-trip tests ===\n");
 
 	test_bus_mode_minimal();
@@ -6021,6 +6021,9 @@ gpu_cases(void)
 	PASS("gpu: 202 functions, none dropped");
 }
 
+static int	fake_cfg(const char *, const char *, int, int, int,
+		    unsigned int);
+
 /* fake_topo's boot_vga, its last file: written only when given. */
 #define FAKE_BOOT	6
 /*
@@ -6730,6 +6733,84 @@ box_cases(void)
 		dev_box_free(&b);
 	}
 	PASS("gpu: a unit come after boot, pulled, back; check 6 named");
+
+	/*
+	 * The PCI hold (device_pci_hold) at the settle's close, the box read
+	 * at its start (device_gpu_hold): each tunneled function (sysfs
+	 * removable) is held.  A disk that bound nvme in the settle: its
+	 * override pci-stub, unbound, held; one with no driver: held.  Kept:
+	 * the box's own
+	 * disk, and a discrete Thunderbolt chip's controller, which sits
+	 * behind Thunderbolt bridges but is not tunneled (fixed).  One whose
+	 * override does not take: not held.
+	 */
+	{
+		static const char *const	tbt[] = {
+			"pci0000:00/0000:00:07.0",
+			"pci0000:00/0000:00:1c.4/0000:05:00.0",
+			"pci0000:00/0000:00:1c.4/0000:05:00.0/0000:06:00.0"
+		};
+		static const char *const	nhi = "pci0000:00/0000:00:1c.4/"
+			"0000:05:00.0/0000:06:00.0/0000:07:00.0";
+		const struct gpu_fn		*fn;
+		size_t				 n, k;
+
+		ASSERT(gpu_root(r, io, sizeof(r)) == 0 &&
+		    fake_sys(r, "bus/pci/drivers_autoprobe", "1") == 0 &&
+		    fake_topo(r, tbt[0], "0x060400", "0x8086", "0x7ec4", "", -1,
+		    "pcieport") == 0 && fake_topo(r, "pci0000:00/0000:00:1c.4",
+		    "0x060400", "0x8086", "0x7e3c", "", -1, "pcieport") == 0 &&
+		    fake_topo(r, tbt[1], "0x060400", "0x8086", "0x15e7", "", -1,
+		    "pcieport") == 0 && fake_topo(r, tbt[2], "0x060400",
+		    "0x8086", "0x15e7", "", -1, "pcieport") == 0,
+		    "a Thunderbolt root port, a discrete chip's bridges");
+		for (k = 0; k < nitems(tbt); k++)
+			ASSERT(fake_cfg(r, tbt[k], 1, 1, 0, 0x1234) == 0,
+			    "a Thunderbolt bridge");
+		ASSERT(fake_topo(r, "pci0000:00/0000:00:07.0/0000:30:00.0",
+		    "0x010802", "0x144d", "0xa80a", "", 40, "nvme") == 0 &&
+		    fake_sys(r, "devices/pci0000:00/0000:00:07.0/0000:30:00.0/"
+		    "removable", "removable") == 0 &&
+		    fake_topo(r, "pci0000:00/0000:00:07.0/0000:31:00.0",
+		    "0x010802", "0x144d", "0xa80a", "", 42, "") == 0 &&
+		    fake_sys(r, "devices/pci0000:00/0000:00:07.0/0000:31:00.0/"
+		    "removable", "removable") == 0 &&
+		    fake_topo(r, "pci0000:00/0000:00:07.0/0000:32:00.0",
+		    "0x010802", "0x144d", "0xa80a", "", 43, "") == 0 &&
+		    fake_sys(r, "devices/pci0000:00/0000:00:07.0/0000:32:00.0/"
+		    "removable", "removable") == 0 &&
+		    fake_topo(r, nhi, "0x088000", "0x8086", "0x15eb", "", 44,
+		    "thunderbolt") == 0 &&
+		    fake_topo(r, "pci0000:00/0000:00:1d.0/0000:41:00.0",
+		    "0x010802", "0x144d", "0xa80a", "", 41, "nvme") == 0 &&
+		    fake_sys(r, "devices/pci0000:00/0000:00:1d.0/0000:41:00.0/"
+		    "removable", "fixed") == 0,
+		    "tunneled disks, a discrete controller, the box's own disk");
+		(void)snprintf(rel, sizeof(rel), "%s/devices/pci0000:00/"
+		    "0000:00:07.0/0000:32:00.0/driver_override", r);
+		ASSERT(unlink(rel) == 0 && mkdir(rel, 0755) == 0,
+		    "an override that does not take");
+		(void)device_gpu_hold(r, io, NULL);
+		ASSERT(device_pci_hold(r) == 0, "the hold");
+		fn = device_box()->fn;
+		n = device_box()->n;
+		ASSERT(fake_is(r, "bus/pci/devices/0000:30:00.0/"
+		    "driver_override", "pci-stub") &&
+		    fake_is(r, "bus/pci/drivers/nvme/unbind", "0000:30:00.0") &&
+		    (k = gpu_find(fn, n, "0000:30:00.0")) < n && fn[k].held,
+		    "a tunneled disk on nvme: overridden, unbound, held");
+		ASSERT((k = gpu_find(fn, n, "0000:31:00.0")) < n &&
+		    fn[k].held && fake_is(r, "bus/pci/devices/0000:31:00.0/"
+		    "driver_override", "pci-stub"),
+		    "a tunneled disk with no driver: held");
+		ASSERT((k = gpu_find(fn, n, "0000:32:00.0")) < n &&
+		    !fn[k].held, "an override that does not take: not held");
+		ASSERT(fake_is(r, "bus/pci/devices/0000:07:00.0/"
+		    "driver_override", "") && fake_is(r,
+		    "bus/pci/devices/0000:41:00.0/driver_override", ""),
+		    "kept: the discrete controller, the box's own disk");
+	}
+	PASS("gpu: the hold takes every tunneled function");
 
 	/* A two-port NIC in one group: one unit, both ports in it. */
 	ASSERT(gpu_root(r, io, sizeof(r)) == 0 &&

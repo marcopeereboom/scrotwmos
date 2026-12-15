@@ -3510,9 +3510,11 @@ monitor_sensor_list(const char *dir, const char *pre, const char *suf,
  * then unbound from whatever has it, and runtime power management on.
  * pci-stub never drops the probe's runtime PM reference; unbound, f lets
  * its port suspend, and reaches D3cold with it where the platform allows.
- * The VM's hand-off binds vfio-pci.  A
- * failed override goes no further: an unbind would hand f to whichever
- * driver matches.
+ * A unit's VM hand-off binds vfio-pci; a tunneled function that is no
+ * unit's stays so.  A failed override goes no further: an unbind would
+ * hand f to whichever driver matches.  XXX: f->held is set once the
+ * override takes, also when the unbind does not; a read back
+ * (gpu_is_held) needs the regress fakes to unbind as the kernel does.
  */
 static void
 gpu_hold_fn(const char *sysroot, struct gpu_fn *f)
@@ -3620,14 +3622,19 @@ device_pci_ports(const char *sysroot)
  * each device in has a record (device_tb_named) is named: check 6 allows
  * it.  Any other -- a hotplug slot's, or one on Thunderbolt with a
  * device in unrecorded -- is held and fails check 6: no VM takes it.
- * Each said.
+ * Each said.  Every other tunneled function but a bridge
+ * (dev_fn_removable: a disk, a dock's controller), one come in the
+ * settle with a dom0 driver too, is held: no dom0 driver keeps a
+ * Thunderbolt function.  One that does not hold is raised
+ * (ALERT_PCI_HOLD).
  */
 static void
 device_pci_come(const char *sysroot)
 {
 	struct dev_one	*o;
+	struct gpu_fn	*f;
 	uint32_t	 made;
-	size_t		 g;
+	size_t		 g, j;
 	int		 named;
 
 	if (dev_box_arrive(sysroot, &devs, &made) < 0)
@@ -3647,6 +3654,18 @@ device_pci_come(const char *sysroot)
 		    devs.fn[o->fi].device, o->named ? " on Thunderbolt" : "",
 		    o->first == 0 ? "passes" : "refuses: ", o->first == 0 ?
 		    "" : gpu_check_words(o->first, o->why7));
+	}
+	for (j = 0; j < devs.n; j++) {
+		f = &devs.fn[j];
+		if (f->gone || f->held || gpu_is_bridge(f) ||
+		    !dev_fn_removable(sysroot, f))
+			continue;
+		gpu_hold_fn(sysroot, f);
+		warnx("monitor: pci %s %04x:%04x: on Thunderbolt, %s", f->addr,
+		    f->vendor, f->device, f->held ? "held" : "not held");
+		if (!f->held)
+			mon_async_raise(&monitor_alerts, ALERT_PCI_HOLD,
+			    ALERT_OBJ_NONE, NULL, (uint64_t)monitor_now_ms());
 	}
 }
 

@@ -589,7 +589,8 @@ int	device_uevent(const char *sysroot, const char *buf, size_t len,
  * dom0 driver; the monitor binds each by its own probe (driver_override,
  * drivers_probe); a Thunderbolt device may be let in from then on.  A
  * GPU, NIC or xHCI come in the settle, which bound a driver then, is held
- * and gated as one come later (device_pci_come); any other function come
+ * and gated as one come later (device_pci_come); each other function on
+ * a Thunderbolt path but a bridge is held too; any other function come
  * in the settle is a boot device, as the settle's USB devices are, and
  * keeps its driver.  0, or -1 when it does not hold.  XXX: a boot driver
  * that defers its probe past the settle is not tried again.

@@ -582,22 +582,28 @@ gpu_row_match(const struct gpu_row *r, const struct gpu_fn *f, int where)
 	return (0);
 }
 
+int
+dev_fn_removable(const char *sysroot, const struct gpu_fn *f)
+{
+	char	dir[PATH_MAX], v[32];
+
+	return (snprintf(dir, sizeof(dir), "%s/bus/pci/devices/%s", sysroot,
+	    f->addr) < (int)sizeof(dir) &&
+	    sys_line(dir, "removable", v, sizeof(v)) == 0 &&
+	    strcmp(v, "removable") == 0);
+}
+
 /* g made a new unit of fn[i]: nothing of any unit before it kept. */
 static void
 dev_one_make(const char *sysroot, struct dev_box *box, struct dev_one *g,
     size_t i)
 {
-	char	dir[PATH_MAX], v[32];
-
 	memset(g, 0, sizeof(*g));
 	g->fi = i;
 	g->first = GPU_GATE_NOT_RUN;
 	g->ready[0] = g->ready[1] = -1;
 	g->ats = GPU_CFG_BAD;
-	if (snprintf(dir, sizeof(dir), "%s/bus/pci/devices/%s", sysroot,
-	    box->fn[i].addr) < (int)sizeof(dir) &&
-	    sys_line(dir, "removable", v, sizeof(v)) == 0 &&
-	    strcmp(v, "removable") == 0)
+	if (dev_fn_removable(sysroot, &box->fn[i]))
 		g->where = GPU_EXTERNAL;
 }
 

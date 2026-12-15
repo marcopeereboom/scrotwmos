@@ -593,6 +593,14 @@ int	dev_box_back(const struct dev_box *box);
 int	dev_box_gone(struct dev_box *box, const char *addr);
 /* Whether fn[fi]'s path has an Intel Thunderbolt bridge on it.  1 or 0. */
 int	dev_fn_tbt(const char *sysroot, const struct dev_box *box, size_t fi);
+/*
+ * Whether f is tunneled, as the kernel marks it (sysfs removable): below
+ * a port the firmware marks external-facing, never the box's own
+ * Thunderbolt controller.  1 or 0.  XXX: a box whose firmware marks no
+ * port marks nothing; Thunderbolt is refused there (no DMA protection),
+ * but a device the firmware tunnels keeps its dom0 driver.
+ */
+int	dev_fn_removable(const char *sysroot, const struct gpu_fn *f);
 /* Whether g's VFIO row is gpu_row_here.  1 or 0. */
 int	dev_box_is_here(const struct dev_box *box, size_t g);
 /*
