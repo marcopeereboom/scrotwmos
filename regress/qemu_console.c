@@ -62,7 +62,7 @@
  *                     [--place IMG [--place-out]]
  *                     [--net] [--dead-net] [--http-dir DIR]
  *                     [--lan] [--tap IFNAME] [--no-nic]
- *                     [--nic MODEL] [--s3] [--vga-std] [--gpu2]
+ *                     [--nic MODEL] [--s3] [--vga-std] [--gpu2] [--sound]
  *                     [--hostdev ADDR] [--aw-bits N] [--tpm SOCK]
  *                     [--key CHORD | --keyshot F | --type-env VAR |
  *                      --type-file F | --move | --memdump F | --wait N |
@@ -174,6 +174,10 @@
  * dom0 takes the framebuffer's device as the display GPU (gpu_display),
  * so on virtio-gpu, whose framebuffer is in RAM, it would take the
  * bochs-display's and hold the console's GPU instead.
+ *
+ * --sound: onboard sound as a desktop board has it: an ICH9 HD Audio
+ * controller on the root bus with a duplex codec, its sound to no host
+ * device (audiodev none).  The dom0 drives it as F12 says.
  *
  * --hostdev ADDR: the host's PCI function ADDR, on vfio-pci already (the
  * caller binds it and gives it back), behind a root port of its own at slot
@@ -295,9 +299,9 @@ send_reply(int fd, const char *reply)
 #define WANT_SECS	30	/* the --want lines not yet shown, past the steps */
 #define OFF_SECS	120	/* --off: the guest's own power-off, past them */
 /* 27 fixed (kvm+qmp) + 6 usb + 4 usb disk (or 2 nvme disk) + 12 viommu +
- * 6 net + 2 s3 + 4 gpu2 + 4 hostdev + 6 tpm + 2*8 --disk + 6 place +
- * 2 smp + 4 target + 4 nvme extra + 2*2 fw_cfg + NULL */
-#define QARGV_MAX	108
+ * 6 net + 2 s3 + 4 gpu2 + 6 sound + 4 hostdev + 6 tpm + 2*8 --disk +
+ * 6 place + 2 smp + 4 target + 4 nvme extra + 2*2 fw_cfg + NULL */
+#define QARGV_MAX	114
 #define MAX_RULES	8
 #define MAX_WANTS	8
 #define MAX_NOGOS	4
@@ -1234,7 +1238,7 @@ main(int argc, char **argv)
 	char		 taparg[96];
 	static char	 self[PATH_MAX], httparg[2 * PATH_MAX + 64];
 	ssize_t		 selflen;
-	int		 vga_std = 0, gpu2 = 0;
+	int		 vga_std = 0, gpu2 = 0, sound = 0;
 	const char	*hostdev = NULL, *awbits = NULL, *tpm = NULL;
 	static char	 hostarg[64], iommuarg[64], tpmarg[PATH_MAX + 64];
 	int		 inpipe[2], outpipe[2];
@@ -1356,6 +1360,8 @@ main(int argc, char **argv)
 			vga_std = 1;
 		else if (strcmp(argv[i], "--gpu2") == 0)
 			gpu2 = 1;
+		else if (strcmp(argv[i], "--sound") == 0)
+			sound = 1;
 		else if (strcmp(argv[i], "--hostdev") == 0)
 			hostdev = arg_after(argc, argv, &i, "--hostdev");
 		else if (strcmp(argv[i], "--tpm") == 0)
@@ -1517,7 +1523,8 @@ main(int argc, char **argv)
 		    "[--place IMG [--place-out]] "
 		    "[--net] [--lan] [--tap IFNAME] [--no-nic] "
 		    "[--nic MODEL] "
-		    "[--s3] [--vga-std] [--gpu2] [--hostdev ADDR] [--aw-bits N] "
+		    "[--s3] [--vga-std] [--gpu2] [--sound] [--hostdev ADDR] "
+		    "[--aw-bits N] "
 		    "[--tpm SOCK] "
 		    "[--key CHORD | --keyshot F | "
 		    "--type-env VAR | --type-file F | --move | --memdump F | --wait N | --until LINE | --sleep-wake N | "
@@ -1790,6 +1797,15 @@ main(int argc, char **argv)
 		    "slot=9,hotplug=off,addr=0x11");
 		qadd(qargv, &qn, (char *)"-device");
 		qadd(qargv, &qn, (char *)"bochs-display,bus=rpg,addr=0x0");
+	}
+	/* --sound: the onboard sound, on the root bus. */
+	if (sound) {
+		qadd(qargv, &qn, (char *)"-audiodev");
+		qadd(qargv, &qn, (char *)"none,id=snd0");
+		qadd(qargv, &qn, (char *)"-device");
+		qadd(qargv, &qn, (char *)"ich9-intel-hda,id=hda,addr=0x1b");
+		qadd(qargv, &qn, (char *)"-device");
+		qadd(qargv, &qn, (char *)"hda-duplex,bus=hda.0,audiodev=snd0");
 	}
 	/* --hostdev: the host's card, behind a root port of its own. */
 	if (hostdev != NULL) {

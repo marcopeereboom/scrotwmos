@@ -211,6 +211,7 @@
  *        TRAVEL_ONLY=hotdisk  the hotdisk and foreign legs alone
  *        TRAVEL_ONLY=disposable  the disposable leg alone
  *        TRAVEL_ONLY=byol-disposable  that leg on IMG, a byol's disk
+ *        TRAVEL_ONLY=sound  the sound leg alone
  *        TRAVEL_ONLY=devvm  the devvm and devnet legs alone, a part of local
  *        TRAVEL_ONLY=local  every leg but those, the three parts apart
  *                         run at once on copies of one disk
@@ -250,8 +251,9 @@
 #define HOT_PLAN	4		/* TRAVEL_ONLY=hotdisk: its checks */
 #define DEVVM_PLAN	2		/* TRAVEL_ONLY=devvm: its checks */
 #define DISP_PLAN	6		/* TRAVEL_ONLY=disposable: its checks */
-#define PLAN		(LOCAL_PLAN + NFS_PLAN + HOT_PLAN + DISP_PLAN)
-#define BOOTS		37
+#define SND_PLAN	3		/* TRAVEL_ONLY=sound: its checks */
+#define PLAN		(LOCAL_PLAN + NFS_PLAN + HOT_PLAN + DISP_PLAN + SND_PLAN)
+#define BOOTS		38
 #define QZ_BOOT		27		/* the quiesce's: an hour passes in it */
 #define ROOT_BOOT	28		/* the root's copy to the place */
 #define DR_BOOT		29		/* dr: the dead box's world, restored */
@@ -341,6 +343,12 @@ static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
  */
 #define BYOL_RECORD	"/var/log/swm-wl.jobs"
 #define BYOL_HOME	"/var/lib/scrotwmos/home/"
+#define SND_BOOT	37		/* sound: F12 and the volume keys */
+/* The proof machine's onboard sound (qemu_console --sound) and its card. */
+#define SND_FN		"0000:00:1b.0"
+#define SND_SET		"monitor: sound: card 0 set"
+/* Down presses on F12 from its first row: output, then volume. */
+#define SND_OUTPUT_DOWNS	8
 #define SMB_END		24		/* past its last */
 #define BOOT_S		900	/* a boot's deadline: qemu_console's own is 300 */
 #define CMD_S		600	/* a host tool's: a restore reads the copy */
@@ -384,6 +392,7 @@ static int		 only_devvm;	/* TRAVEL_ONLY=devvm */
 static int		 only_disp;	/* TRAVEL_ONLY=disposable */
 static int		 byol;		/* TRAVEL_ONLY=byol-disposable */
 static const struct disp_owner	*downer = &disp_dom0;
+static int		 only_snd;	/* TRAVEL_ONLY=sound */
 
 /* What a boot leaves: its log's path and whether it ran clean. */
 struct boot {
@@ -3359,6 +3368,67 @@ disp_legs(void)
 	free(log);
 }
 
+/*
+ * sound: boot 37 with the onboard sound (qemu_console --sound).  The
+ * card's line comes in the key's own step (a key reads the serial until
+ * the screen is still), so the steps wait and the counts check.  The
+ * world's settings put on its card at login; the volume down and the
+ * mute keys, then F12's volume, each set it; F12's output off holds the
+ * function, a volume key then changes nothing, on gives it its driver
+ * and the card is set again.
+ */
+static void
+snd_legs(void)
+{
+	const char	*was = bplace;
+	char		 blank[PATH_MAX + 32], *log;
+	int		 saves, sets;
+
+	(void)snprintf(blank, sizeof(blank), "%s/snd-place.img", w);
+	if (blank_disk(blank, HOT_SIZE) != 0) {
+		tally_fail("sound: no blank disk for the boot's place");
+		tally_skip_note(SND_PLAN - 1, "no boot");
+		return;
+	}
+	bplace = blank;
+	boot(SND_BOOT, WORLD, pass1, "session ab: launched", 1,
+	    (const char *[]){ "--sound",
+	    "--within", "120", "--until", SND_SET, "--wait", "5",
+	    "--key", "volumedown", "--wait", "5",
+	    "--key", "audiomute", "--wait", "5",
+	    "--key", "meta_l f12", "--wait", "3",
+	    "--key", "down", "--key", "down", "--key", "down", "--key", "down",
+	    "--key", "down", "--key", "down", "--key", "down", "--key", "down",
+	    "--key", "down", "--key", "minus", "--wait", "5",
+	    "--key", "up", "--key", "minus",
+	    "--within", "60", "--until", "monitor: sound: " SND_FN
+	    " off, held",
+	    "--key", "volumeup", "--wait", "5", "--key", "equal",
+	    "--within", "60", "--until", "monitor: sound: " SND_FN
+	    " on, driver snd_hda_intel", "--wait", "5",
+	    "--key", "esc", "--wait", "3", "--powerdown", NULL },
+	    (const char *[]){ SND_SET, NULL },
+	    (const char *[]){ "monitor: sound: card 0's",
+	    "has no card", "F12 refused", NULL });
+	bplace = was;
+	(void)unlink(blank);
+	tally_check(boots[SND_BOOT].ok, "sound: the world's settings on the "
+	    "onboard card at login; the volume down and mute keys and F12's "
+	    "volume each set it; F12's output off holds it and on gives it "
+	    "its driver back%s%s", boots[SND_BOOT].ok ? "" : ": ",
+	    boot_why(SND_BOOT));
+	log = boots[SND_BOOT].ok ? slurp(boots[SND_BOOT].log) : NULL;
+	sets = log != NULL ? occurs(log, SND_SET) : -1;
+	saves = log != NULL ? occurs(log, "monitor: settings saved") : -1;
+	/* Login, down, mute, F12's volume, on: five; off sets no card. */
+	tally_check(sets == 5, "sound: the card set five times, never while "
+	    "off: %d", sets);
+	/* Down, mute, F12's volume, off, on: the key while off saves none. */
+	tally_check(saves == 5, "sound: five saves, none for the volume key "
+	    "while the sound is off: %d", saves);
+	free(log);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -3392,8 +3462,11 @@ main(int argc, char *argv[])
 	    strcmp(getenv("TRAVEL_ONLY"), "disposable") == 0);
 	if (byol)
 		downer = &disp_byol;
+	only_snd = getenv("TRAVEL_ONLY") != NULL &&
+	    strcmp(getenv("TRAVEL_ONLY"), "sound") == 0;
 	plan = only_nfs ? NFS_PLAN : only_local ? LOCAL_PLAN : only_hot ?
-	    HOT_PLAN : only_devvm ? DEVVM_PLAN : only_disp ? DISP_PLAN : PLAN;
+	    HOT_PLAN : only_devvm ? DEVVM_PLAN : only_disp ? DISP_PLAN :
+	    only_snd ? SND_PLAN : PLAN;
 	tally_plan(plan);
 	e2e_signals();
 	if (argc != 3) {
@@ -3485,6 +3558,8 @@ main(int argc, char *argv[])
 		goto hot_leg;
 	if (only_disp)
 		goto disp_leg;
+	if (only_snd)
+		goto snd_leg;
 	/*
 	 * TRAVEL_ONLY=devvm: dev.vm's legs alone, a blank disk as the place,
 	 * allow_hotplug off as the f7 leg leaves it in a whole run.
@@ -4032,6 +4107,10 @@ hot_leg:
 disp_leg:
 	disp_legs();
 	if (only_disp)
+		goto done;
+snd_leg:
+	snd_legs();
+	if (only_snd)
 		goto done;
 
 	/* nfs: the place over the network, through the net VM. */

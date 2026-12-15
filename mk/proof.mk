@@ -290,7 +290,7 @@ define proof_run
 endef
 # A leg, L: its own copy of the installed disk, $(PW)/<leg>.leg.img, the
 # leg's command $(1) run, its output <leg>.log; the copy gone either way.
-PROOF_LEGS = disk stick travel travel-net hotdisk adddisk disposable
+PROOF_LEGS = disk stick travel travel-net hotdisk adddisk disposable sound
 PROOF_LEG_IMG = $(PW)/$(L).leg.img
 define proof_leg
 	@cp --reflink=auto --sparse=always $(PROOF_DISK) $(PROOF_LEG_IMG)
@@ -505,6 +505,9 @@ $(PROOF_OUT)/hotdisk.ok: $(PROOF_LEG_IN) $(BUILDDIR)/regress/test_travel
 $(PROOF_OUT)/disposable.ok: $(PROOF_LEG_IN) $(BUILDDIR)/regress/test_travel
 	@mkdir -p $(PROOF_OUT)/disposable
 	$(call proof_leg,$(call proof_travel,disposable,))
+$(PROOF_OUT)/sound.ok: $(PROOF_LEG_IN) $(BUILDDIR)/regress/test_travel
+	@mkdir -p $(PROOF_OUT)/sound
+	$(call proof_leg,$(call proof_travel,sound,))
 # swmtool unlock --add on the stick: a second disk joined before the
 # mount, then found by its tag (verify-appliance-adddisk.sh).
 ADDDISK_SCRIPT = scripts/appliance/verify-appliance-adddisk.sh

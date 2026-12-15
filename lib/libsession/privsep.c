@@ -3654,8 +3654,12 @@ device_sound_onboard(const char *sysroot, int on)
 		if (on && strcmp(f->drv, SND_ONBOARD_DRIVER) != 0) {
 			gpu_release_fn(sysroot, f, SND_ONBOARD_DRIVER);
 			f->held = 0;
-		} else if (!on && strcmp(f->drv, SND_ONBOARD_DRIVER) == 0)
+			warnx("monitor: sound: %s on, driver %s", f->addr,
+			    f->drv[0] != '\0' ? f->drv : "none");
+		} else if (!on && strcmp(f->drv, SND_ONBOARD_DRIVER) == 0) {
 			gpu_hold_fn(sysroot, f);
+			warnx("monitor: sound: %s off, held", f->addr);
+		}
 	}
 	return (first);
 }

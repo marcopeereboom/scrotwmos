@@ -168,17 +168,19 @@ mon_sound_apply(const char *sysroot, const char *devdir, const char *addr,
 	    i < SOUND_CARD_WAIT_MS / SOUND_CARD_STEP_MS; i++)
 		(void)nanosleep(&ts, NULL);
 	if (card < 0) {
-		warnx("sound: %s has no card", addr);
+		warnx("monitor: sound: %s has no card", addr);
 		return;
 	}
 	if (snprintf(p, sizeof(p), "%s/snd/controlC%d", devdir, card) >=
 	    (int)sizeof(p) || (fd = open(p, O_RDWR | O_CLOEXEC |
 	    O_NOFOLLOW)) < 0) {
-		warn("sound: card %d's control", card);
+		warn("monitor: sound: card %d's control", card);
 		return;
 	}
 	pct = (s->volume != 0 ? s->volume : KEYS_SET_VOLUME_DEFAULT) - 1;
 	if (sound_master(fd, pct, s->mute == KEYS_SET_ON) != 0)
-		warn("sound: card %d's master", card);
+		warn("monitor: sound: card %d's master", card);
+	else
+		warnx("monitor: sound: card %d set", card);
 	(void)close(fd);
 }
