@@ -1,0 +1,46 @@
+/*
+ * Copyright (c) 2026 Marco Peereboom <marco@peereboom.us>
+ *
+ * Permission to use, copy, modify, and distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+
+#ifndef _SESSION_MON_SOUND_H_
+#define _SESSION_MON_SOUND_H_
+
+/*
+ * mon_sound -- the onboard sound's card as the world's settings say
+ * (F12): its master volume and mute, set through the card's control node
+ * with the kernel's own ioctls (the monitor turns the sound itself on or
+ * off first, device_sound_onboard).  No sound library and no server:
+ * the monitor alone opens the node, root's 0600 as devtmpfs makes it.
+ */
+
+#include "lib/libkeys/keys.h"		/* struct keys_settings */
+
+/*
+ * s put to the card of the onboard function addr (NULL: none) under
+ * sysroot (/sys) and devdir (/dev): the master's volume and mute, when s
+ * has the sound on.  Each failure said in the log, never a value; the
+ * box plays on as it was.
+ */
+void	mon_sound_apply(const char *sysroot, const char *devdir,
+	    const char *addr, const struct keys_settings *s);
+
+/*
+ * The master on the control node fd: its volume at pct percent of the
+ * control's range on every channel, its switch off when mute.  0, or -1
+ * with errno (ENOENT: the card has no master).
+ */
+int	sound_master(int fd, int pct, int mute);
+
+#endif

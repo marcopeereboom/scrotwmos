@@ -24,6 +24,7 @@
 
 #include "wl.h"
 #include "bin/swm-wl/wl_answer.h"
+#include "bin/swm-wl/wl_f12.h"	/* f12_sound_key */
 #include "wl_clip.h"
 #include "wl_close.h"
 #include "wl_menu.h"
@@ -5514,6 +5515,31 @@ keyboard_handle_key(struct wl_listener *listener, void *data)
 		return;
 	}
 
+#ifdef SWM_DOM0
+	/*
+	 * The volume keys: the onboard sound's volume and mute, on every
+	 * screen and while locked, a device's keys alone.  A key while a
+	 * save is still out, or with the sound off, does nothing; the key
+	 * goes to no session either way.
+	 */
+	if (nsyms == 1 && wlkb->trust != KEY_PROGRAM &&
+	    event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		struct keys_settings	ks;
+
+		settings_now(&ks);
+		switch (f12_sound_key(&ks, syms[0])) {
+		case F12_CHANGED:
+			(void)settings_set(&ks, NULL);
+			/* FALLTHROUGH */
+		case F12_REFUSED:
+			key_set_pressed(wlkb, event->keycode, true);
+			return;
+		default:
+			break;
+		}
+	}
+#endif
+
 #if defined(SWM_TEST_KEYS) && !defined(SWM_TEST_BUILD)
 #error "SWM_TEST_KEYS makes a program's keys a device's: a test build's alone"
 #endif
@@ -6996,6 +7022,12 @@ settings_now(struct keys_settings *s)
 		s->cursor = (uint16_t)settings_cursor();
 	if (s->uplink == 0)
 		s->uplink = KEYS_SET_UPLINK_WIRED;
+	if (s->sound == 0)
+		s->sound = KEYS_SET_ON;
+	if (s->volume == 0)
+		s->volume = KEYS_SET_VOLUME_DEFAULT;
+	if (s->mute == 0)
+		s->mute = KEYS_SET_OFF;
 }
 
 /* Each device there as F12's settings and the config say. */

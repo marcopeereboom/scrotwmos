@@ -1411,7 +1411,10 @@ render_f11(void)
 /* F12 at its defaults: wl_f12.c's lines, msg a failed save's or "". */
 static const struct keys_settings	f12_s = { 21, KEYS_SET_ADAPTIVE,
 					    KEYS_SET_OFF, KEYS_SET_OFF,
-					    KEYS_SET_OFF, 25, 600, 24, 0, 0 };
+					    KEYS_SET_OFF, 25, 600, 24, 0, 0,
+					    KEYS_SET_ON,
+					    KEYS_SET_VOLUME_DEFAULT,
+					    KEYS_SET_OFF, 0 };
 
 static void
 f12_body(int at, const char *msg)
@@ -1483,6 +1486,44 @@ test_f12(void)
 	f12_step(&s, F12_RATE, 1);
 	tally_check(s.cursor == 32 && s.delay == 550 && s.rate == 30,
 	    "F12: cursor, delay and rate a step each");
+
+	s = f12_s;
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_OUTPUT, false), &s, "");
+	ok = strcmp(raw, "  output          onboard") == 0;
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_VOLUME, false), &s, "");
+	ok = ok && strcmp(raw, "  volume          60%") == 0;
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_MUTE, false), &s, "");
+	ok = ok && strcmp(raw, "  mute            off") == 0;
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_OUTPUT, false) - 1, &s,
+	    "");
+	tally_check(ok && strcmp(raw, "SOUND") == 0,
+	    "F12: SOUND, then output, volume and mute at their defaults");
+	for (row = 0; row < 30; row++)
+		f12_step(&s, F12_VOLUME, 1);
+	ok = s.volume == KEYS_SET_VOLUME_MAX;
+	for (row = 0; row < 30; row++)
+		f12_step(&s, F12_VOLUME, -1);
+	tally_check(ok && s.volume == 1,
+	    "F12: the volume stops at its top and at 0");
+	f12_step(&s, F12_OUTPUT, -1);
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_OUTPUT, false), &s, "");
+	tally_check(s.sound == KEYS_SET_OFF &&
+	    strcmp(raw, "  output          off") == 0 &&
+	    f12_sound_key(&s, XKB_KEY_XF86AudioRaiseVolume) == F12_REFUSED &&
+	    s.volume == 1, "F12: output off; a volume key then does nothing");
+	s = f12_s;
+	s.mute = KEYS_SET_ON;
+	ok = f12_sound_key(&s, XKB_KEY_XF86AudioRaiseVolume) == F12_CHANGED &&
+	    s.volume == KEYS_SET_VOLUME_DEFAULT + F12_VOLUME_STEP &&
+	    s.mute == KEYS_SET_OFF;
+	ok = ok && f12_sound_key(&s, XKB_KEY_XF86AudioLowerVolume) ==
+	    F12_CHANGED && s.volume == KEYS_SET_VOLUME_DEFAULT;
+	ok = ok && f12_sound_key(&s, XKB_KEY_XF86AudioMute) == F12_CHANGED &&
+	    s.mute == KEYS_SET_ON && f12_sound_key(&s, XKB_KEY_XF86AudioMute) ==
+	    F12_CHANGED && s.mute == KEYS_SET_OFF;
+	tally_check(ok && f12_sound_key(&s, XKB_KEY_a) == F12_NONE,
+	    "F12: the volume keys step and unmute, mute turns over, a "
+	    "letter is none");
 
 	s = f12_s;
 	tally_check(f12_change(&s, F12_TAP, XKB_KEY_plus, KEY_REAL, true,
@@ -3699,7 +3740,7 @@ main(int argc, char *argv[])
 	while ((ch = getopt(argc, argv, "r")) != -1)
 		if (ch == 'r')
 			print = true;
-	tally_plan(163);
+	tally_plan(167);
 	test_keys();
 	test_help();
 	test_popup();

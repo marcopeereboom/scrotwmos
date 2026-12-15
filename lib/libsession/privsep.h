@@ -613,6 +613,11 @@ int	device_tb_domains(const char *sysroot);
 void	device_settle_close(const char *sysroot);
 int	device_gpu_hold(const char *sysroot, const char *iomem,
 	    const char *cmdline);
+/*
+ * The onboard sound on (its driver given) or off (held by pci-stub): the
+ * first onboard function's address, NULL for none (privsep.c).
+ */
+const char	*device_sound_onboard(const char *sysroot, int on);
 /* The box device_gpu_hold kept: GPU_BOX_NOT_PID1 until it runs. */
 struct dev_box;
 const struct dev_box	*device_box(void);

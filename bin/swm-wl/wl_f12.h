@@ -19,8 +19,10 @@
  * wl_panel.c draws them and takes the keys.
  *
  * The body: a failed save's line and a blank first, when there is one;
- * then POINTER and its six rows, a blank, KEYBOARD and its two.  + and -
- * step the selected row; Left/Right are the keys line's (wl_fscreen.h).
+ * then POINTER and its six rows, a blank, KEYBOARD and its two, a blank,
+ * SOUND and its three.  + and - step the selected row; Left/Right are
+ * the keys line's (wl_fscreen.h).  The volume keys step the volume and
+ * the mute from any screen (f12_sound_key).
  */
 
 #ifndef SWM_WL_F12_H
@@ -40,10 +42,15 @@
 #define F12_CURSOR	5
 #define F12_DELAY	6
 #define F12_RATE	7
-#define F12_ROWS	8
+#define F12_OUTPUT	8
+#define F12_VOLUME	9
+#define F12_MUTE	10
+#define F12_ROWS	11
 #define F12_POINTER	6	/* the rows under POINTER, then KEYBOARD's */
-/* The keys line, the failed save and its blank, two headers, a blank. */
-#define F12_LINES	(1 + 2 + 2 + 1 + F12_ROWS)
+#define F12_SOUND	8	/* the first row under SOUND */
+/* The keys line, the failed save and its blank, three headers, two blanks. */
+#define F12_LINES	(1 + 2 + 3 + 2 + F12_ROWS)
+#define F12_VOLUME_STEP	5	/* percent */
 
 /* F12's own keys: + and - on the selected row. */
 extern const struct panel_keys	f12_keys;
@@ -76,5 +83,14 @@ void	f12_step(struct keys_settings *s, int row, int dir);
  */
 int	f12_change(struct keys_settings *s, int row, xkb_keysym_t sym,
 	    enum key_trust key, bool real, bool drawn);
+
+/*
+ * A volume key sym (XF86AudioRaiseVolume, XF86AudioLowerVolume,
+ * XF86AudioMute) on s: up and down step the volume and unmute, mute
+ * turns the mute over.  F12_NONE for any other key, F12_CHANGED when s
+ * changed, F12_REFUSED for a volume key with the sound off: it does
+ * nothing.
+ */
+int	f12_sound_key(struct keys_settings *s, xkb_keysym_t sym);
 
 #endif

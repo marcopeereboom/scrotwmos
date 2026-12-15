@@ -55,6 +55,7 @@
 #include "lib/libsession/mon_points.h"
 #include "lib/libsession/mon_place.h"
 #include "lib/libsession/mon_tm.h"
+#include "lib/libsession/mon_sound.h"
 #include "lib/libsession/mon_scrub.h"
 #include "lib/libsession/mon_nicm.h"
 #include "lib/libsession/mon_wipe.h"
@@ -3594,8 +3595,9 @@ gpu_hold_fn(const char *sysroot, struct gpu_fn *f)
 }
 
 /*
- * Release f from pci-stub to driver drv, probed: "\n" clears the override
- * for the driver its ids match (pci-stub's id for its class removed).
+ * Release f from pci-stub, or from no driver (a hold's unbind), to driver
+ * drv, probed: "\n" clears the override for the driver its ids match
+ * (pci-stub's id for its class removed).
  */
 static void
 gpu_release_fn(const char *sysroot, struct gpu_fn *f, const char *drv)
@@ -3605,11 +3607,57 @@ gpu_release_fn(const char *sysroot, struct gpu_fn *f, const char *drv)
 	(void)snprintf(rel, sizeof(rel), "bus/pci/devices/%s/driver_override",
 	    f->addr);
 	if (device_write(sysroot, rel, drv) != 0 ||
-	    device_write(sysroot, "bus/pci/drivers/pci-stub/unbind",
-	    f->addr) != 0)
+	    (strcmp(f->drv, "pci-stub") == 0 && device_write(sysroot,
+	    "bus/pci/drivers/pci-stub/unbind", f->addr) != 0))
 		return;
 	(void)device_write(sysroot, "bus/pci/drivers_probe", f->addr);
 	gpu_driver(sysroot, f->addr, f->drv, sizeof(f->drv));
+}
+
+/* Whether box's function j is a VM GPU's: in a non-display GPU's slot. */
+static int
+dev_vm_card_fn(const struct dev_box *box, size_t j)
+{
+	size_t	i;
+
+	for (i = 0; i < box->n; i++)
+		if (gpu_is_gpu(&box->fn[i]) && !box->fn[i].boot &&
+		    gpu_same_slot(box->fn[i].addr, box->fn[j].addr))
+			return (1);
+	return (0);
+}
+
+/*
+ * The onboard sound on, given its driver as at boot, or off, held by
+ * pci-stub (gpu_hold_fn), each onboard function (gpu_is_onboard_sound)
+ * that no VM GPU's slot holds.  The first one's address, NULL for none
+ * and on byol, whose box holds nothing.
+ */
+const char *
+device_sound_onboard(const char *sysroot, int on)
+{
+	struct gpu_fn	*f;
+	const char	*first = NULL;
+	size_t		 j;
+
+	/* byol's box holds nothing: its host keeps its sound. */
+	if (devs.nohold)
+		return (NULL);
+	for (j = 0; j < devs.n; j++) {
+		f = &devs.fn[j];
+		if (!gpu_is_onboard_sound(f) || f->gone ||
+		    dev_vm_card_fn(&devs, j))
+			continue;
+		if (first == NULL)
+			first = f->addr;
+		gpu_driver(sysroot, f->addr, f->drv, sizeof(f->drv));
+		if (on && strcmp(f->drv, SND_ONBOARD_DRIVER) != 0) {
+			gpu_release_fn(sysroot, f, SND_ONBOARD_DRIVER);
+			f->held = 0;
+		} else if (!on && strcmp(f->drv, SND_ONBOARD_DRIVER) == 0)
+			gpu_hold_fn(sysroot, f);
+	}
+	return (first);
 }
 
 /* Every GPU not in the display GPU's slot, with its card's functions. */
@@ -5982,7 +6030,8 @@ handle_disk_give(int ctl_fd)
  * SETTINGS: F12's, read from the world's record, or set in it whole
  * (helper.h): a SET's body checked first, the record's other fields kept,
  * its rename the commit before the answer.  The log says what, never a
- * value.
+ * value.  Either way the onboard sound is put as they say
+ * (mon_sound_apply): the compositor's first GET is the boot's.
  */
 static int
 handle_settings(int ctl_fd)
@@ -6016,6 +6065,10 @@ handle_settings(int ctl_fd)
 	explicit_bzero(&r, sizeof(r));	/* held the place's keys */
 	if (sfd >= 0)
 		(void)close(sfd);
+	/* The sound as the world's settings say: at the first GET too. */
+	if (why == NULL)
+		mon_sound_apply("/sys", "/dev", device_sound_onboard("/sys",
+		    b.s.sound != KEYS_SET_OFF), &b.s);
 	if (why != NULL) {
 		warnx("monitor: settings: F12 refused: %s", why);
 		send_error(ctl_fd, why);

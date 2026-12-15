@@ -53,7 +53,10 @@
 #
 # and the sound (the multimedia class pci-stub holds too): an HD Audio
 # controller on the root bus (a chipset's) given snd_hda_intel, its card
-# made; one behind a root port (a sound card) kept on pci-stub for a VM.
+# made, its master's volume and mute set by the monitor's own call and
+# read back, then F12's off and on (the onboard function held, then given
+# its driver and its card again); one behind a root port (a sound card)
+# kept on pci-stub for a VM.
 #
 # Not here: a function of the GPU's own vendor on a dom0 driver in its
 # slot, moved off it (qemu has no GPU with an audio or USB-C function of
@@ -186,8 +189,31 @@ expect sound "pci-stub 0000:00:1b.0: claimed by stub" \
 expect sound "$(after 0000:00:1b.0 snd_hda_intel snd_hda_intel)" \
     "the onboard sound given its driver"
 expect sound "gpuhold: sound 0 \\[" "its card made"
+# 30% of the range, as sound_master rounds down: max * 30 / 100.
+if grep -Eq "gpuhold: master 30 mute vol [0-9]+ of [0-9]+ switch 0" \
+    "$OUT/sound.log" && awk '/gpuhold: master 30 mute/ {
+	exit !($6 == int($8 * 30 / 100)) }' "$OUT/sound.log"; then
+	echo "PASS: sound: the master at 30% and muted, read back"
+else
+	echo "FAIL: sound: the master at 30% and muted, read back"
+	fail=1
+fi
+expect sound "gpuhold: master 100 vol ([0-9]+) of \\1 switch 1" \
+    "the master at 100% and not muted, read back"
 expect sound "$(after 0000:01:00.0 pci-stub -)" \
     "a sound card behind a root port held for a VM"
+expect sound "gpuhold: off 0000:00:1b.0 class [0-9a-fx]+ boot_vga - driver none override pci-stub\$" \
+    "F12's off: the onboard sound held, no driver"
+expect sound "gpuhold: off 0000:01:00.0 class [0-9a-fx]+ boot_vga - driver pci-stub override -\$" \
+    "F12's off: the card for a VM untouched"
+expect sound "gpuhold: on 0000:00:1b.0 class [0-9a-fx]+ boot_vga - driver snd_hda_intel override snd_hda_intel\$" \
+    "F12's on: the onboard sound given its driver again"
+if [ "$(grep -c 'gpuhold: sound 0 \[' "$OUT/sound.log")" = 2 ]; then
+	echo "PASS: sound: F12's on: its card made again"
+else
+	echo "FAIL: sound: F12's on: its card made again"
+	fail=1
+fi
 
 
 # gate name addr first fails unproven why: the gate's line for addr.

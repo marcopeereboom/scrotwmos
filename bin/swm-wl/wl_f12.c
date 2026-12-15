@@ -41,6 +41,8 @@ static const char *const	f12_note[] = {
 	"cursor size: 16, 24, 32 or 48 px",
 	"repeat delay: 100 to 2000 ms, in steps of 50",
 	"repeat rate: 5 to 100 per second, in steps of 5",
+	"output: onboard or off; off frees the onboard card",
+	"volume: 0 to 100%, in steps of 5; also the volume keys",
 	"also: = and keypad + / -",
 };
 
@@ -52,7 +54,8 @@ const struct panel_keys	f12_keys = {
 
 static const char *const	f12_name[F12_ROWS] = {
 	"speed", "acceleration", "natural scroll", "tap to click",
-	"left-handed", "cursor size", "repeat delay", "repeat rate"
+	"left-handed", "cursor size", "repeat delay", "repeat rate",
+	"output", "volume", "mute"
 };
 
 /* The first line of F12's own: past the failed save and its blank. */
@@ -65,7 +68,8 @@ f12_top(bool msg)
 int
 f12_sel_line(int sel, bool msg)
 {
-	return (f12_top(msg) + 1 + sel + (sel >= F12_POINTER ? 2 : 0));
+	return (f12_top(msg) + 1 + sel + (sel >= F12_POINTER ? 2 : 0) +
+	    (sel >= F12_SOUND ? 2 : 0));
 }
 
 static const char *
@@ -88,12 +92,15 @@ f12_line(char *raw, size_t len, int idx, const struct keys_settings *s,
 		return;
 	}
 	i = idx - f12_top(msg[0] != '\0');
-	if (i == 0 || i == F12_POINTER + 2) {
-		(void)snprintf(raw, len, "%s", i == 0 ? "POINTER" : "KEYBOARD");
+	if (i == 0 || i == F12_POINTER + 2 || i == F12_SOUND + 4) {
+		(void)snprintf(raw, len, "%s", i == 0 ? "POINTER" :
+		    i == F12_POINTER + 2 ? "KEYBOARD" : "SOUND");
 		return;
 	}
-	row = i - 1 - (i > F12_POINTER + 2 ? 2 : 0);
-	if (i < 0 || i == F12_POINTER + 1 || row >= F12_ROWS)
+	row = i - 1 - (i > F12_POINTER + 2 ? 2 : 0) -
+	    (i > F12_SOUND + 4 ? 2 : 0);
+	if (i < 0 || i == F12_POINTER + 1 || i == F12_SOUND + 3 ||
+	    row >= F12_ROWS)
 		return;
 	switch (row) {
 	case F12_SPEED:
@@ -118,8 +125,18 @@ f12_line(char *raw, size_t len, int idx, const struct keys_settings *s,
 	case F12_DELAY:
 		(void)snprintf(v, sizeof(v), "%u ms", s->delay);
 		break;
-	default:
+	case F12_RATE:
 		(void)snprintf(v, sizeof(v), "%u per second", s->rate);
+		break;
+	case F12_OUTPUT:
+		(void)snprintf(v, sizeof(v), "%s", s->sound == KEYS_SET_OFF ?
+		    "off" : "onboard");
+		break;
+	case F12_VOLUME:
+		(void)snprintf(v, sizeof(v), "%u%%", s->volume - 1);
+		break;
+	default:
+		(void)snprintf(v, sizeof(v), "%s", f12_on(s->mute));
 		break;
 	}
 	(void)panel_status(raw, len, f12_name[row], v);
@@ -166,12 +183,41 @@ f12_step(struct keys_settings *s, int row, int dir)
 		    KEYS_SET_DELAY_MIN : v > KEYS_SET_DELAY_MAX ?
 		    KEYS_SET_DELAY_MAX : v);
 		break;
-	default:
+	case F12_RATE:
 		v = s->rate + dir * F12_RATE_STEP;
 		s->rate = (uint8_t)(v < F12_RATE_STEP ? F12_RATE_STEP :
 		    v > KEYS_SET_RATE_MAX ? KEYS_SET_RATE_MAX : v);
 		break;
+	case F12_OUTPUT:
+		s->sound = on;
+		break;
+	case F12_VOLUME:
+		v = s->volume + dir * F12_VOLUME_STEP;
+		s->volume = (uint8_t)(v < 1 ? 1 : v > KEYS_SET_VOLUME_MAX ?
+		    KEYS_SET_VOLUME_MAX : v);
+		break;
+	default:
+		s->mute = on;
+		break;
 	}
+}
+
+int
+f12_sound_key(struct keys_settings *s, xkb_keysym_t sym)
+{
+	if (sym != XKB_KEY_XF86AudioRaiseVolume &&
+	    sym != XKB_KEY_XF86AudioLowerVolume && sym != XKB_KEY_XF86AudioMute)
+		return (F12_NONE);
+	if (s->sound == KEYS_SET_OFF)
+		return (F12_REFUSED);
+	if (sym == XKB_KEY_XF86AudioMute)
+		s->mute = s->mute == KEYS_SET_ON ? KEYS_SET_OFF : KEYS_SET_ON;
+	else {
+		f12_step(s, F12_VOLUME, sym == XKB_KEY_XF86AudioRaiseVolume ?
+		    1 : -1);
+		s->mute = KEYS_SET_OFF;
+	}
+	return (F12_CHANGED);
 }
 
 int

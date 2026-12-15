@@ -822,6 +822,11 @@ test_settings(void)
 		{ offsetof(struct keys_settings, cursor), 2, 49, "cursor 49" },
 		{ offsetof(struct keys_settings, uplink), 1, 6, "uplink 6" },
 		{ offsetof(struct keys_settings, devvm), 1, 3, "devvm 3" },
+		{ offsetof(struct keys_settings, sound), 1, 3, "sound 3" },
+		{ offsetof(struct keys_settings, volume), 1, 102,
+		    "volume 102" },
+		{ offsetof(struct keys_settings, mute), 1, 3, "mute 3" },
+		{ offsetof(struct keys_settings, zero), 1, 1, "zero 1" },
 	};
 	struct keys_place_rec	r, s;
 	struct keys_settings	set;
@@ -841,6 +846,9 @@ test_settings(void)
 	set.cursor = KEYS_SET_CURSOR_MIN;
 	set.uplink = KEYS_SET_UPLINK_WIFI_ONLY;
 	set.devvm = KEYS_SET_ON;
+	set.sound = KEYS_SET_OFF;
+	set.volume = KEYS_SET_VOLUME_MAX;
+	set.mute = KEYS_SET_ON;
 	memset(&r, 0, sizeof(r));
 	r.settings = set;
 	tally_check(keys_place_rec_build(&r, buf) == 0 &&
@@ -1347,7 +1355,7 @@ test_phrase_shown(void)
 int
 main(void)
 {
-	tally_plan(178);
+	tally_plan(182);
 	(void)signal(SIGALRM, SIG_DFL);
 	(void)alarm(WATCHDOG_S);
 	printf("a backup place's keys:\n");

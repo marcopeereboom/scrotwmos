@@ -1090,7 +1090,7 @@ struct helper_settings {
 	uint32_t		zero;
 	struct keys_settings	s;
 };
-_Static_assert(sizeof(struct helper_settings) == 20,
+_Static_assert(sizeof(struct helper_settings) == 24,
     "helper_settings is packed");
 
 /*

@@ -21,8 +21,10 @@
  * driver_override, runs device_gpu_hold (lib/libsession/privsep.c) as the
  * monitor does, prints them again, runs the gate (device_gpu_gate) and
  * prints each held GPU's result, its bridges, its group's members and
- * its power state before and after the gate, and the sound cards the
- * kernel made; then powers off.
+ * its power state before and after the gate, and the sound card the
+ * kernel made, its master set by the monitor's own call (sound_master)
+ * and read back, the sound turned off and on again as F12 does
+ * (device_sound_onboard); then powers off.
  */
 
 #include <sys/mount.h>
@@ -35,7 +37,12 @@
 #include <unistd.h>
 
 #include "lib/libsession/gpu.h"
+#include "lib/libsession/mon_sound.h"
 #include "lib/libsession/privsep.h"
+
+#include <sys/ioctl.h>
+
+#include <sound/asound.h>
 
 static void
 cat1(const char *path, char *buf, size_t len)
@@ -193,6 +200,61 @@ cards(void)
 	(void)fflush(stdout);
 }
 
+/* Control name's first value on fd into *v: 0, or -1. */
+static int
+ctl_get(int fd, const char *name, long *v)
+{
+	struct snd_ctl_elem_value	val;
+
+	memset(&val, 0, sizeof(val));
+	val.id.iface = SNDRV_CTL_ELEM_IFACE_MIXER;
+	(void)snprintf((char *)val.id.name, sizeof(val.id.name), "%s", name);
+	if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_READ, &val) != 0)
+		return (-1);
+	*v = val.value.integer.value[0];
+	return (0);
+}
+
+/*
+ * Card 0's master: set to 30% and muted, then 100% and not, each read
+ * back.  The volume's range read for the line: its max.
+ */
+static void
+master(void)
+{
+	struct snd_ctl_elem_info	info;
+	long				vol, sw;
+	int				fd;
+
+	if ((fd = open("/dev/snd/controlC0", O_RDWR)) < 0) {
+		printf("gpuhold: master no control node\n");
+		(void)fflush(stdout);
+		return;
+	}
+	memset(&info, 0, sizeof(info));
+	info.id.iface = SNDRV_CTL_ELEM_IFACE_MIXER;
+	(void)snprintf((char *)info.id.name, sizeof(info.id.name),
+	    "Master Playback Volume");
+	if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_INFO, &info) != 0) {
+		printf("gpuhold: master none\n");
+		(void)close(fd);
+		(void)fflush(stdout);
+		return;
+	}
+	if (sound_master(fd, 30, 1) == 0 &&
+	    ctl_get(fd, "Master Playback Volume", &vol) == 0 &&
+	    ctl_get(fd, "Master Playback Switch", &sw) == 0)
+		printf("gpuhold: master 30 mute vol %ld of %ld switch %ld\n",
+		    vol, (long)info.value.integer.max, sw);
+	if (sound_master(fd, 100, 0) == 0 &&
+	    ctl_get(fd, "Master Playback Volume", &vol) == 0 &&
+	    ctl_get(fd, "Master Playback Switch", &sw) == 0)
+		printf("gpuhold: master 100 vol %ld of %ld switch %ld\n",
+		    vol, (long)info.value.integer.max, sw);
+	(void)close(fd);
+	(void)fflush(stdout);
+}
+
 int
 main(void)
 {
@@ -211,12 +273,22 @@ main(void)
 		(void)write(fd, "1\n", 2);
 		(void)close(fd);
 	}
+	(void)mount("devtmpfs", "/dev", "devtmpfs", 0, NULL);
 	show("before");
 	printf("gpuhold: held %d\n", device_gpu_hold("/sys", "/proc/iomem",
 	    "/proc/cmdline"));
 	(void)fflush(stdout);
 	show("after");
 	cards();
+	if (bound("snd_hda_intel")) {
+		master();
+		/* F12's output off, then on again, as the monitor does. */
+		(void)device_sound_onboard("/sys", 0);
+		show("off");
+		(void)device_sound_onboard("/sys", 1);
+		show("on");
+		cards();
+	}
 	b = device_box();
 	for (g = 0; g < b->ng && g < DEV_MAX; g++)
 		runtime(b, g, rt[g], sizeof(rt[g]));
