@@ -82,7 +82,7 @@ main(int argc, char *argv[])
 {
 	struct stat	 st;
 	char		 buf[1024], path[64], want[64];
-	const char	*ns[] = { "mnt", "ipc", "uts", "cgroup" };
+	const char	*ns[] = { "mnt", "ipc", "uts", "cgroup", "net" };
 	struct rlimit	 rl;
 	int		 bus = -1, kvm = -1, share = -1, ch, fd, ok;
 	int		 vfc = -1, vfg = -1;
@@ -135,6 +135,12 @@ main(int argc, char *argv[])
 	    "no host file by name: /etc/passwd, /home, /proc/sys");
 	say(open("/x", O_CREAT | O_WRONLY, 0600) == -1 && errno == EROFS,
 	    "the root is read-only");
+	/* Nowhere a file of its uid could outlive it on the host. */
+	say(access("/tmp", F_OK) == -1 && access("/dev/shm", F_OK) == -1 &&
+	    access("/run", F_OK) == -1 && access("/var/tmp", F_OK) == -1 &&
+	    mkdir("/d", 0700) == -1 && errno == EROFS &&
+	    open("/", O_TMPFILE | O_WRONLY, 0600) == -1 && errno == EROFS,
+	    "no /tmp, /dev/shm, /run or /var/tmp; no dir or O_TMPFILE on /");
 
 	/* The share: ".." stays at its root, by descriptor or by /proc. */
 	if (share >= 0) {

@@ -864,7 +864,9 @@ monitor_slot_held(const struct monitor_session *ms)
 
 /*
  * A uid for a disposable: the first of SESSION_DISP_UID's that no held
- * slot has, else 0.
+ * slot has, else 0.  No file of the uid holds it: its VMM's root is
+ * read-only, it gets no share, and no file of a disposable uid is
+ * opened for a VM (vm_file_open).
  */
 static uid_t
 monitor_disp_uid(void)

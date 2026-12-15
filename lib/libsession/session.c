@@ -2545,6 +2545,16 @@ vm_file_open(const char *what, const char *path, int flags, char *hash,
 	fd = open(path, flags | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
 	if (blob_fdcheck(fd, name, max, &st, errbuf, errlen) < 0)
 		return (-1);
+	/*
+	 * A disposable uid owns nothing on the host, so its slot is free as
+	 * its cgroup empties (monitor_disp_uid): a file of one would pass to
+	 * the next start that is given that uid.
+	 */
+	if (SESSION_DISP_UID_IS(st.st_uid) || SESSION_DISP_UID_IS(st.st_gid)) {
+		snprintf(errbuf, errlen, "%s: a disposable uid's", name);
+		(void)close(fd);
+		return (-1);
+	}
 	*len = st.st_size;
 	if (hash != NULL && vm_file_hash(fd, what, path, max, NULL, hash, len,
 	    errbuf, errlen) != 0) {

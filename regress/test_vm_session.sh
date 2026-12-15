@@ -42,18 +42,19 @@ SWM_WL="${1:?usage: $0 <swm-wl>}"
 # 5 before either leg — the session_uid collision, the missing
 # session_uid, the below-floor session_uid, session_env, and the
 # control that says the uid check does not refuse distinct uids
-# — then leg 1 (driver none) 56 and leg 2 (privsep) 62, its VMM's
+# — then leg 1 (driver none) 56 and leg 2 (privsep) 64, its VMM's
 # jail three of them (vmm_jail).  Each leg is
 # its own body plus the five per-leg cases: vm_pixels 15, vm_app 9
 # (three applications, three asserts each), vm_menu 6, vm_two 8,
 # vm_tiles 5.  Leg 2 alone: vm_load 5 and the cut 2, the disk under a
 # throttled write; vm_clip 5, the VM's clipboard; vm_disposable 10, a
 # disposable of vm1; vm_open 14, a file of vm1 opened in a disposable,
-# then saved and copied out of it into vm1; vm_shape_job 10, a shape
+# then saved and copied out of it into vm1; vm_shape_job 12, a shape
 # started for a job, what it wrote read while it runs and packed at its
 # end, its network the host's cap of its own, a networked one started,
-# its kernel the disposable flavor, and one its session_timeout ends.
-PLAN=170
+# its uid's host files (vm_disp_files 2), its kernel the disposable
+# flavor, and one its session_timeout ends.
+PLAN=172
 . "$(cd "$(dirname "$0")" && pwd)/tally.sh"
 
 set -u
@@ -815,7 +816,6 @@ vm_disposable() {
 		skip_note "wtype missing; the disposable not asserted ($_leg)" 10
 		return
 	fi
-	# The disk is the disposable uid's, 0600: read as root.
 	_sum=$(sudo -n sha256sum "$DISK3" | cut -d' ' -f1)
 	_sock=$(sed -n 's/.*Running on Wayland display \(.*\)$/\1/p' "$LOG" | head -1)
 	_wsn=$(lines_matching "$LOG" "workspace 2 shown")
@@ -1099,7 +1099,7 @@ vm_shape_job() {
 		    sed 's/^/    /'
 		sed 's/^/    approver: /' "$WORKDIR/approver.err" 2>/dev/null
 		fail "a job on a shape: no client approved from the keyboard ($_leg)"
-		skip_note "no approval: the rest of the shape's jobs not run ($_leg)" 7
+		skip_note "no approval: the rest of the shape's jobs not run ($_leg)" 11
 		return
 	fi
 	wait "$_bg"
@@ -1173,6 +1173,7 @@ vm_shape_job() {
 		    sed 's/^/    /'
 		fail "a job's shape's reach not its own ($_leg)"
 	fi
+	vm_disp_files "$_leg"
 	# Its nat /30 is its slot's, not its uid's, which is past the block:
 	# it starts, never refused its uid.  On nat its guest end is its
 	# slot's index's, BUS_NET_TAG_MAX + 1 + its uid's slot (net_tap.h);
@@ -1231,6 +1232,53 @@ vm_shape_job() {
 	else
 		grep -E "jbt" "$LOG" | tail -4 | sed 's/^/    /'
 		fail "the timed-out start not ended ($_leg)"
+	fi
+}
+
+# What a disposable uid owns on the host: nothing, while a job's shape
+# runs as it and after its end; no VM is given a file of one, so a
+# disk that is refuses the start.  The places named are those any uid
+# can write.  $1 the leg.
+vm_disp_files() {
+	_leg="$1"
+	_dirs="/tmp /var/tmp /dev/shm /run $WORKDIR $VOLDIR"
+	XDG_RUNTIME_DIR="$WORKDIR" timeout 300 "$_ctl" spawn jb -- \
+	    sleep 20 > /dev/null 2>&1 &
+	_bg=$!
+	_n=$(lines_matching "$LOG" "swm_user=jb-")
+	_e=$(lines_matching "$LOG" "session jb-[0-9]*: its job ended")
+	wait_lines_above "$LOG" "swm_user=jb-" "$_n" 600 || true
+	_u=$(sed -n "s/.*swm_user=jb-[0-9]*:\([0-9]*\):.*/\1/p" "$LOG" |
+	    tail -1)
+	_own=""
+	_ps=0
+	if [ -n "$_u" ]; then
+		_own=$(sudo -n find $_dirs -xdev -uid "$_u" 2>/dev/null)
+		_ps=$(ps -o pid= -u "$_u" | wc -l)
+	fi
+	wait "$_bg"
+	wait_lines_above "$LOG" "session jb-[0-9]*: its job ended" "$_e" \
+	    300 || true
+	[ -n "$_u" ] &&
+	    _own="$_own$(sudo -n find $_dirs -xdev -uid "$_u" 2>/dev/null)"
+	if [ -n "$_u" ] && [ "$_ps" -gt 0 ] && [ -z "$_own" ] &&
+	    [ "$(ps -o pid= -u "$_u" | wc -l)" -eq 0 ]; then
+		pass "a disposable uid owns no host file, live or reaped ($_leg)"
+	else
+		echo "$_own" | sed 's/^/    /'
+		fail "uid '${_u:-not in the log}' owns '$_own', or ran no VMM ($_leg)"
+	fi
+	sudo -n chown "$DISP_UID:$DISP_UID" "$DISK3"
+	XDG_RUNTIME_DIR="$WORKDIR" timeout 300 "$_ctl" spawn jb -- true \
+	    > /dev/null 2>&1
+	_rc=$?
+	sudo -n chown 0:0 "$DISK3"
+	if [ "$_rc" != 0 ] && grep -qE "session jb-[0-9]+: create failed: .*disk $DISK3: a disposable uid's\$" \
+	    "$LOG"; then
+		pass "a disk of a disposable uid's refuses the start ($_leg)"
+	else
+		grep -E "jb-[0-9]+: create" "$LOG" | tail -2 | sed 's/^/    /'
+		fail "a disposable uid's disk started: rc $_rc ($_leg)"
 	fi
 }
 
@@ -2413,13 +2461,13 @@ else
 	# 0600 to the invoking user is refused.  The volume directory is
 	# made passable, not readable: the session reaches its own disk
 	# by name and lists nothing.
-	# The uids are the config's session_uid[vm1] and [vm2], and the
-	# first a disposable is given (SESSION_DISP_UID(0)); the
-	# disposables' disk, read-only to each, readable by any slot's.
+	# The uids are the config's session_uid[vm1] and [vm2]; the
+	# disposables' disk root's, as no file is a disposable uid's,
+	# read-only to each, readable by any slot's.
 	chmod 0711 "$VOLDIR" &&
 	    sudo -n chown 500001:500001 "$DISK" &&
 	    sudo -n chown 500002:500002 "$DISK2" &&
-	    sudo -n chown "$DISP_UID:$DISP_UID" "$DISK3" &&
+	    sudo -n chown 0:0 "$DISK3" &&
 	    sudo -n chmod 0644 "$DISK3" ||
 	    echo "    cannot give the disks to their sessions; the launch will say so"
 	LOG="$WORKDIR/wm-priv.log"

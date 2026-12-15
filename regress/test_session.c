@@ -484,6 +484,25 @@ test_vm_files_open(void)
 	    strstr(errbuf, "must be absolute") != NULL,
 	    "vm files: the opener refuses a relative path, as the validator "
 	    "does");
+	/* A disposable uid's disk, by its owner or its group: root makes it. */
+	cfg.kernel_path = kernel;
+	cfg.disk_path = disk;
+	if (geteuid() == 0) {
+		ASSERT(chown(disk, SESSION_DISP_UID(0), 0) == 0 &&
+		    session_vm_files_open(&cfg, errbuf, sizeof(errbuf)) == -1 &&
+		    strstr(errbuf, "a disposable uid's") != NULL &&
+		    open_fds() == before,
+		    "vm files: a disposable uid's disk is refused");
+		ASSERT(chown(disk, 0, SESSION_DISP_UID(SESSION_DISP_UIDS - 1)) ==
+		    0 && session_vm_files_open(&cfg, errbuf, sizeof(errbuf)) ==
+		    -1 && strstr(errbuf, "a disposable uid's") != NULL &&
+		    open_fds() == before,
+		    "vm files: a disk in a disposable uid's group is refused");
+		ASSERT(chown(disk, 0, 0) == 0 &&
+		    session_vm_files_open(&cfg, errbuf, sizeof(errbuf)) == 0,
+		    errbuf);
+		session_vm_files_close(&cfg);
+	}
 
 	unlink(kernel);
 	unlink(disk);
@@ -9759,7 +9778,8 @@ out:
  * A VMM's jail from inside: a VM-kind session whose daemon is vmjail_probe,
  * with a share, /dev/kvm and a session uid, reports what an escaped guest
  * would find -- the root holds only proc, /proc only itself, no host file by
- * name, the share's ".."  stays at the share's root, nothing open but what
+ * name and nowhere to leave one, the share's ".." stays at the share's
+ * root, nothing open but what
  * its options name -- and its namespaces, which must not be ours.  Each fails
  * on a launcher that leaves the VMM in the host's mount namespace.  Its
  * memory lock limit the launcher's own, and with a whole GPU its RAM.
@@ -9895,10 +9915,10 @@ test_vm_jail(void)
 	}
 	if (!end)
 		why = "the probe ran in its jail and reported";
-	else if (bads != 0 || oks != 8)
+	else if (bads != 0 || oks != 9)
 		why = "the jail holds from inside";
-	else if (nss != 4)
-		why = "mnt, ipc, uts and cgroup namespaces its own";
+	else if (nss != 5)
+		why = "mnt, ipc, uts, cgroup and net namespaces its own";
 	else if (getrlimit(RLIMIT_MEMLOCK, &rl) != 0 ||
 	    mlc != (unsigned long long)rl.rlim_cur ||
 	    mlm != (unsigned long long)rl.rlim_max)
