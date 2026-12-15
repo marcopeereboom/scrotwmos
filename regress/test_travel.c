@@ -237,11 +237,12 @@
 #include <time.h>
 #include <unistd.h>
 
-#define PLAN		29
+#define LOCAL_PLAN	16		/* TRAVEL_ONLY=local: its checks */
 #define NFS_PLAN	6		/* TRAVEL_ONLY=nfs: its checks */
 #define HOT_PLAN	4		/* TRAVEL_ONLY=hotdisk: its checks */
 #define DEVVM_PLAN	2		/* TRAVEL_ONLY=devvm: its checks */
 #define DISP_PLAN	6		/* TRAVEL_ONLY=disposable: its checks */
+#define PLAN		(LOCAL_PLAN + NFS_PLAN + HOT_PLAN + DISP_PLAN)
 #define BOOTS		37
 #define QZ_BOOT		27		/* the quiesce's: an hour passes in it */
 #define ROOT_BOOT	28		/* the root's copy to the place */
@@ -3241,9 +3242,8 @@ main(int argc, char *argv[])
 	    strcmp(getenv("TRAVEL_ONLY"), "devvm") == 0;
 	only_disp = getenv("TRAVEL_ONLY") != NULL &&
 	    strcmp(getenv("TRAVEL_ONLY"), "disposable") == 0;
-	plan = only_nfs ? NFS_PLAN : only_local ? PLAN - NFS_PLAN - HOT_PLAN -
-	    DISP_PLAN : only_hot ? HOT_PLAN : only_devvm ? DEVVM_PLAN :
-	    only_disp ? DISP_PLAN : PLAN;
+	plan = only_nfs ? NFS_PLAN : only_local ? LOCAL_PLAN : only_hot ?
+	    HOT_PLAN : only_devvm ? DEVVM_PLAN : only_disp ? DISP_PLAN : PLAN;
 	tally_plan(plan);
 	e2e_signals();
 	if (argc != 3) {
