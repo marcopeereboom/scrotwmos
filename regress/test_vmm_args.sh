@@ -34,7 +34,7 @@
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/regress/tally.sh"
-PLAN=51
+PLAN=53
 
 [ $# -eq 1 ] || { echo "usage: test_vmm_args.sh swm-vmm" >&2; exit 1; }
 VMM=$1
@@ -69,7 +69,9 @@ refused() {
 : > "$WORK/c"
 TOGETHER="-C, -V and -A go together"
 refused "-V without -C or -A" "$TOGETHER" -V 8
-refused "-U without the GPU" "-U needs the GPU" -U
+refused "-U without the GPU" "-U and -e need the GPU" -U
+refused "-e without the GPU" "-U and -e need the GPU" -e
+refused "-U with -e" "-U and -e: one use" -U -e
 refused "-C and -V without -A" "$TOGETHER" -C 7 -V 8
 refused "-A alone" "$TOGETHER" -A "$FN"
 refused "-A with nine functions" "-A $NINE: more than 8 functions" \
@@ -113,7 +115,7 @@ refused "-x with -f" "-x takes no -f, -b, -r, -p, -T, -W or -O" \
     -x 7 -f 9 $U -Q 9 -H 8
 refused "-x with -b" "-x takes no -f, -b, -r, -p, -T, -W or -O" \
     -x 7 -b 8 $U -Q 9 -H 8
-refused "-x with -G" "-x takes no -G, -R, -E, -U, -n, -N, -s, -g, -S" \
+refused "-x with -G" "-x takes no -G, -R, -E, -U, -e, -n, -N, -s, -g, -S" \
     -x 7 -G none $U -Q 9 -H 8
 refused "-x without -u" "-x needs -u and -H" -x 7 -Q 9 -H 8
 refused "-x without -H" "-x needs -u and -H" -x 7 $U -Q 9
@@ -121,7 +123,7 @@ refused "-x without -H" "-x needs -u and -H" -x 7 $U -Q 9
 # another VM's devices, and no share.
 refused "-O without -V" "-O needs -V" -O
 refused "-O with -T" "-O takes no -T, -W or -p" -O -T 9
-refused "-O with -G" "-O takes no -G, -R, -E or -U" -O -G none
+refused "-O with -G" "-O takes no -G, -R, -E, -U or -e" -O -G none
 refused "-O with -N" "-O takes no -N, -s, -g or -S" -O -N ip=1
 refused "-O with -b" "-O takes no -b or -u" -O -b 8
 # The wipe VM: its seed whole, its card's groups and a bus, none of
@@ -131,7 +133,7 @@ refused "-w with a short seed" "-w: not a seed of 64" -w 0123:4096
 refused "-w with no least" "-w: not a seed of 64" -w $WS
 refused "-w without -V" "-w needs -V" -w $WS:4096
 refused "-w with -T" "-w takes no -T, -W, -p, -O or -x" -w $WS:4096 -T 9
-refused "-w with -G" "-w takes no -G, -R, -E, -U, -n, -N, -s" \
+refused "-w with -G" "-w takes no -G, -R, -E, -U, -e, -n, -N, -s" \
     -w $WS:4096 -G none
 refused "-w with two vcpus" "-w takes one vcpu" -w $WS:4096 -C 8 -V 9 \
     -A "$FN" -c 2

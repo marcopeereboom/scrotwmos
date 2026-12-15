@@ -1164,10 +1164,11 @@ mesa_bind(int mesa)
  * primary node, which NVIDIA's EGL opens for a Wayland client
  * (ggpu_cards); with compute, uvm's two device files too, said.  gnv,
  * the archive's compositor, back when all of it holds; else closed,
- * said, and -1: the agent draws, with pixman.
+ * said, and -1: the agent draws, with pixman, or with egpu the guest
+ * halts (egpu_stop).
  */
 static int
-nv_ready(int gnv, const struct guest_user *u, int compute)
+nv_ready(int gnv, const struct guest_user *u, int compute, int egpu)
 {
 	struct gnv_node	nodes[GNV_NODES_MAX];
 	char		ver[GNV_VERSION_MAX], line[GNV_LINE];
@@ -1202,8 +1203,9 @@ nv_ready(int gnv, const struct guest_user *u, int compute)
 	if (dev >= 0)
 		(void)close(dev);
 	if (ok != 0) {
-		guest_say("gpu: no compositor on NVIDIA's stack: the agent, "
-		    "with pixman\n");
+		guest_say(egpu ? "gpu: no compositor on NVIDIA's stack\n" :
+		    "gpu: no compositor on NVIDIA's stack: the agent, with "
+		    "pixman\n");
 		(void)close(gnv);
 		return (-1);
 	}
@@ -1216,6 +1218,25 @@ nv_ready(int gnv, const struct guest_user *u, int compute)
 		guest_say(line);
 	}
 	return (gnv);
+}
+
+/*
+ * An eGPU's disposable (swm_gpu=egpu) draws on NVIDIA's stack or not at
+ * all: at the first step of it that fails, why said, it halts, before
+ * any fall to nouveau or pixman.  Any other use returns.
+ */
+static void	guest_halt(int) __attribute__((__noreturn__));
+static void
+egpu_stop(int use, const char *why)
+{
+	char	line[GNV_LINE];
+
+	if (use != GPU_USE_EGPU)
+		return;
+	(void)snprintf(line, sizeof(line), "gpu: an eGPU's, %s: halted\n",
+	    why);
+	guest_say(line);
+	guest_halt(RB_POWER_OFF);
 }
 
 /* The root holds NVIDIA's libraries of the kernel driver's version. */
@@ -4259,7 +4280,7 @@ guest_init(void)
 	uint32_t		dns, ntp[NET_NTP_MAX];
 	pid_t			pid;
 	int			oldroot, switched, logp[2], fd, mesa, dri, gfx;
-	int			fw, fwkept = 0, newroot, gnv, nv = 1, compute;
+	int			fw, fwkept = 0, newroot, gnv, nv = 1, compute, use;
 	int			probe = -1, mkfs, dsk;
 	uint8_t			seed[WIPE_SEED];
 
@@ -4358,7 +4379,10 @@ guest_init(void)
 	 * And NVIDIA's kernel driver, the blob's modules, uvm's with it on
 	 * the session's word; then no more.
 	 */
-	compute = fw >= 0 && gpu_cmdline_compute(cmdline);
+	use = gpu_cmdline_use(cmdline);
+	if (gnv < 0)
+		egpu_stop(use, "no GSP firmware or compositor given");
+	compute = fw >= 0 && use == GPU_USE_COMPUTE;
 	if (fw >= 0)
 		modules_load(MODULES_GPU);
 	if (compute) {
@@ -4382,6 +4406,9 @@ guest_init(void)
 		 */
 		if (gnv >= 0)
 			nv = nv_libs();
+		if (!nv)
+			egpu_stop(use, "its root's NVIDIA libraries not the "
+			    "driver's");
 		if (nv)
 			fwkept = gfw_bind(fw, newroot) == 0;
 		else
@@ -4456,7 +4483,10 @@ guest_init(void)
 	if (mesa >= 0)
 		mesa_bind(mesa);
 	if (gnv >= 0 && nv)
-		gnv = nv_ready(gnv, &u, compute);
+		gnv = nv_ready(gnv, &u, compute, use == GPU_USE_EGPU);
+	if (gnv < 0)
+		egpu_stop(use, "its driver's device files or compositor not "
+		    "ready");
 
 	/* Lift the fd/process ceilings before the compositor and its apps
 	 * are forked, so they inherit an init's headroom, not PID 1's floor. */

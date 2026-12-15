@@ -403,6 +403,9 @@ and
 .Li rescue .
 .Li nvidia
 is what a VM given a whole NVIDIA GPU needs.
+Its nvidia package is the version of the NVIDIA driver the release's
+kernels build, any revision of it; a mirror without that version fails
+the install.
 The wizard adds it to the VM that takes one.
 The default is
 .Li shell ,
@@ -436,7 +439,8 @@ Rescue and decoy worlds take
 separated by commas:
 .Li viewer ,
 .Li browser ,
-or both.
+.Li egpu ,
+or more than one.
 Each one is a disposable VM, made new for each start and gone when it
 ends; see
 .Sx Shapes .
@@ -520,11 +524,24 @@ has no network, runs
 and has mupdf;
 .Li browser
 has its owner's network at most, a GPU the VMs share, and runs
-.Li firefox .
+.Li firefox ;
+.Li egpu
+has no network, an approved Thunderbolt eGPU whole, NVIDIA's libraries
+of the kernels' driver version, and runs
+.Li foot .
 A world or a session cannot have a shape's name.
 The install offers
 .Li browser
 only on a box with a display GPU, which the VMs share.
+The install offers
+.Li egpu
+only with
+.Ic thunderbolt
+.Li yes ;
+a plan that lists it with
+.Ic thunderbolt
+.Li no ,
+and a byol plan that lists it, is refused.
 Each key takes the shape's name as its selector:
 .Bl -tag -width Ds
 .It Ic shape_packages Ns Bq Ar shape
@@ -536,7 +553,11 @@ for
 and
 .Li shell,firefox
 for
-.Li browser .
+.Li browser ,
+and
+.Li shell,nvidia
+for
+.Li egpu .
 .It Ic shape_apps Ns Bq Ar shape
 More packages, as for a world; none by default.
 .It Ic shape_program Ns Bq Ar shape

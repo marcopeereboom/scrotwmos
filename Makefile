@@ -418,9 +418,8 @@ KPATCHES := $(sort $(wildcard kernel/patches/*.patch))
 # kernel/nvidia/upstream, fetched once and held to its sha256 as the
 # kernel's is, and its patches, kernel/nvidia/patches.  The version is
 # the guest root's nvidia package's, one version for both: the graft
-# refuses a MIRROR whose nvidia is another.
-NVUPSTREAM := $(shell cat kernel/nvidia/upstream 2>/dev/null)
-NVVER = $(word 1,$(NVUPSTREAM))
+# refuses a MIRROR whose nvidia is another.  NVVER and NVUPSTREAM are
+# mk/cc.mk's.
 NVSHA = $(word 2,$(NVUPSTREAM))
 NVTAR = $(KCACHE)/dl/open-gpu-kernel-modules-$(NVVER).tar.gz
 NVPATCHES := $(sort $(wildcard kernel/nvidia/patches/*.patch))

@@ -195,23 +195,35 @@ share_cmdline_gid(const char *line)
 	return (g);
 }
 
+/* Does p start with word, whole: then the line's end or a space?  1 or 0. */
+static int
+cmdline_word(const char *p, const char *word)
+{
+	size_t	n = strlen(word);
+
+	if (strncmp(p, word, n) != 0)
+		return (0);
+	p += n;
+	return (*p == '\0' || *p == ' ' || *p == '\n');
+}
+
 /*
- * The GPU for computing: the token "swm_gpu=compute", whole, at the line
- * start or after a space; any other value of the token, or none, is
- * graphics alone.  1 or 0.
+ * The GPU's use: the token "swm_gpu=<word>", whole, at the line start or
+ * after a space; any other value of the token, or none, is graphics
+ * alone.
  */
 int
-gpu_cmdline_compute(const char *line)
+gpu_cmdline_use(const char *line)
 {
 	const char	*p;
 
-	if (line == NULL)
-		return (0);
-	p = cmdline_token(line, "swm_gpu=");
-	if (p == NULL || strncmp(p, "compute", 7) != 0)
-		return (0);
-	p += 7;
-	return (*p == '\0' || *p == ' ' || *p == '\n');
+	if (line == NULL || (p = cmdline_token(line, GPU_USE_KEY)) == NULL)
+		return (GPU_USE_GRAPHICS);
+	if (cmdline_word(p, GPU_USE_COMPUTE_WORD))
+		return (GPU_USE_COMPUTE);
+	if (cmdline_word(p, GPU_USE_EGPU_WORD))
+		return (GPU_USE_EGPU);
+	return (GPU_USE_GRAPHICS);
 }
 
 /*

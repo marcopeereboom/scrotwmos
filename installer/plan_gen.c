@@ -1017,32 +1017,40 @@ plan_ask_gpu(const struct plan_held *h, const char *def, char **v,
 	return (0);
 }
 
+/* Why shape d is not offered on this box (gpu), or NULL: answer_shape_why. */
+static const char *
+shape_why(const struct install_shape_def *d, const struct plan_held *gpu)
+{
+	return (answer_shape_why(d, gpu->dom0, gpu->egpu, gpu->shared));
+}
+
 /*
  * Session s's disposables (the install's question) into *list, "none" or
- * a comma list; a disposable that needs a GPU the VMs share (its
- * session_gpu) offered only when the box has one (gpu).  Each listed that
- * have[] has not: its package sets and packages asked as a session's are
- * (ask_pkgs: each package in the repo) and its program, into got[] by its
- * place, have[] then set.  0; -1 when a question gave nothing, *list NULL.
+ * a comma list; each shape offered only when the box has what it needs
+ * (shape_why).  Each listed that have[] has not: its package sets and
+ * packages asked as a session's are (ask_pkgs: each package in the repo)
+ * and its program, into got[] by its place, have[] then set.  0; -1 when
+ * a question gave nothing, *list NULL.
  */
 static int
 ask_disposables(const char *s, const char *fetch, const char *query,
-    const char *repo, int gpu, char **list, int have[INSTALL_SHAPES],
-    struct install_shape got[INSTALL_SHAPES])
+    const char *repo, const struct plan_held *gpu, char **list,
+    int have[INSTALL_SHAPES], struct install_shape got[INSTALL_SHAPES])
 {
 	const struct install_shape_def	*d;
 	struct install_shape		*g;
+	const char			*why;
 	char				 q[ASK_PROMPT_MAX];
 	size_t				 i, k, n, off = 0;
 	int				 r, no;
 
 	/* Each one offered, then 'none': "(viewer, browser or 'none')". */
 	for (i = 0, n = 1; (d = answer_shape_def(i)) != NULL; i++)
-		n += gpu || d->gpu == NULL;
+		n += shape_why(d, gpu) == NULL;
 	r = list_add(q, sizeof(q), &off, 0, 1, "", "Disposables for %s? (",
 	    s);
 	for (i = 0, k = 0; (d = answer_shape_def(i)) != NULL; i++)
-		if (gpu || d->gpu == NULL)
+		if (shape_why(d, gpu) == NULL)
 			r |= list_add(q, sizeof(q), &off, k++, n, " or ",
 			    "%s", d->name);
 	r |= list_add(q, sizeof(q), &off, k, n, " or ", "'none'");
@@ -1052,12 +1060,10 @@ ask_disposables(const char *s, const char *fetch, const char *query,
 		if ((*list = ask_valid(q, "none", "world_disposables", 0)) ==
 		    NULL)
 			return (-1);
-		for (i = 0, no = 0; !gpu && (d = answer_shape_def(i)) != NULL;
-		    i++)
-			if (d->gpu != NULL && answer_has_set(*list, d->name) &&
-			    !no++)
-				say("'%s': no GPU here that VMs share.",
-				    d->name);
+		for (i = 0, no = 0; (d = answer_shape_def(i)) != NULL; i++)
+			if ((why = shape_why(d, gpu)) != NULL &&
+			    answer_has_set(*list, d->name) && !no++)
+				say("'%s': %s.", d->name, why);
 		if (no == 0)
 			break;
 		free(*list);
@@ -1104,7 +1110,7 @@ plan_disposables(const char *s, const char *repo,
 {
 	int	r;
 
-	r = ask_disposables(s, "xbps-fetch", "xbps-query", repo, gpu->shared,
+	r = ask_disposables(s, "xbps-fetch", "xbps-query", repo, gpu,
 	    list, have, got);
 	repo_done();
 	return (r);
@@ -1125,7 +1131,7 @@ plan_gen_disposables(FILE *f, const char *key, const char *s,
 	size_t			 i;
 
 	memset(got, 0, sizeof(got));
-	if (ask_disposables(s, fetch, query, repo, box_gpu.shared, &list,
+	if (ask_disposables(s, fetch, query, repo, &box_gpu, &list,
 	    asked, got) != 0)
 		return (-1);
 	fprintf(f, "%s[%s]\t= %s\n", key, s, list);
@@ -1737,9 +1743,13 @@ ask_advanced(FILE *f, int dom0, const char *fetch, int *advp)
 			fprintf(f, "allow_hotplug  = %s\n", wizard_yes("Take a "
 			    "keyboard plugged in after boot?", 0) ? "yes" :
 			    "no");
-		if (dom0)
-			fprintf(f, "thunderbolt    = %s\n", wizard_yes("Use "
-			    "Thunderbolt devices?", 0) ? "yes" : "no");
+		/* Asked before the worlds: an eGPU's shape needs it. */
+		if (dom0) {
+			box_gpu.egpu = wizard_yes("Use Thunderbolt devices?",
+			    0);
+			fprintf(f, "thunderbolt    = %s\n", box_gpu.egpu ?
+			    "yes" : "no");
+		}
 		/*
 		 * The swap, a dom0's or a byol's, auto by default (the RAM
 		 * and a tenth: room for a dump of all of RAM); install
@@ -2007,6 +2017,7 @@ cmd_plan(int argc, char **argv)
 		base = wizard(ask_choice("Install?", iommu ? bases : byol,
 		    iommu ? "dom0" : "byol"));
 	dom0 = strcmp(base, "dom0") == 0;
+	box_gpu.dom0 = dom0;
 	/*
 	 * The keyboard, a dom0's as a byol's, here: one the boot reads its
 	 * passwords in (answer_console), and a dom0's one the release

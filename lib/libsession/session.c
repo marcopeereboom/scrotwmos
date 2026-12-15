@@ -4420,9 +4420,14 @@ session_bus_argv(const struct session_config *cfg, char **argv, char *buf,
 		}
 		argv[ac++] = (char *)"-A";
 		argv[ac++] = (char *)cfg->vfio_fns;
-		/* For computing too: the guest hears it and makes uvm's nodes. */
+		/*
+		 * For computing too: the guest hears it and makes uvm's
+		 * nodes.  An eGPU's: the guest has NVIDIA's stack or halts.
+		 */
 		if (cfg->gpu_use == SESSION_GPU_COMPUTE)
 			argv[ac++] = (char *)"-U";
+		else if (cfg->gpu_use == SESSION_GPU_EGPU)
+			argv[ac++] = (char *)"-e";
 	}
 	/*
 	 * The pinned share dirfd the VMM roots its FUSE server on, and the

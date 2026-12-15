@@ -509,6 +509,10 @@ test_worlds(void)
 	    "user = wheel\npassword_hash = $6$abc$def\ntimezone = UTC\n") &&
 	    parses(B "session[dev-a] = container\nsession_ws[dev-a] = 3\n"),
 	    "byol: a session or user by a system account's name is refused");
+	tally_check(refused_with(B "session[dev-a] = container\n"
+	    "session_ws[dev-a] = 3\nsession_disposables[dev-a] = egpu\n",
+	    "an eGPU's shape is a dom0's alone"),
+	    "byol: the egpu shape is refused, as a dom0's alone");
 	/* WiFi: byol's, the network and its key together. */
 	tally_check(parse(B "wifi_ssid = Home Net\nwifi_psk = secret123\n",
 	    &ans) == 0 && streq(ans.wifi_ssid, "Home Net") &&
@@ -838,6 +842,19 @@ test_world_sessions(void)
 	    !parses(D "world[browser] = ab\nworld_users[browser] = a,b\n"),
 	    "refused: no shape, a shape twice, rescue's or the decoy's, a "
 	    "command not plain, a session or world named as a shape");
+	/* An eGPU's shape: a dom0 with Thunderbolt on, its defaults. */
+	tally_check(parse(D W4 "thunderbolt = yes\n"
+	    "world_disposables[ab] = egpu\n", &ans) == 0 &&
+	    streq(answer_shape(&ans, "egpu")->packages, "shell,nvidia") &&
+	    streq(answer_shape(&ans, "egpu")->program, "foot") &&
+	    refused_with(D W4 "world_disposables[ab] = egpu\n",
+	    "egpu: Thunderbolt is off here") &&
+	    refused_with(D W4 "thunderbolt = no\n"
+	    "world_disposables[ab] = egpu\n", "Thunderbolt is off here") &&
+	    !parses(D "world[egpu] = ab\nworld_users[egpu] = a,b\n"),
+	    "egpu: a dom0's with thunderbolt yes, shell,nvidia and foot; "
+	    "refused without thunderbolt, why said, and as a world's name");
+	answer_free(&ans);
 #undef V2
 #undef V1
 #undef ST
@@ -1098,7 +1115,7 @@ main(void)
 	struct install_answer	ans;
 	struct sigaction	sa;
 
-	tally_plan(173);
+	tally_plan(175);
 	memset(&sa, 0, sizeof(sa));
 	sa.sa_handler = fatal_handler;
 	(void)sigaction(SIGSEGV, &sa, NULL);

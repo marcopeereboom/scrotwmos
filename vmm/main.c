@@ -529,7 +529,7 @@ static void
 build_cmdline(char *buf, size_t len, int fb, int share, unsigned share_gid,
     const char *peers, const struct guest_user *user, const char *ipcfg,
     int trunk, int devlink, int gfx, int dev, int dsk, const char *wipe,
-    uint32_t dns, const uint32_t *ntp, int nntp, int hvc, int compute)
+    uint32_t dns, const uint32_t *ntp, int nntp, int hvc, int gpuuse)
 {
 	struct in_addr	in;
 	char		a[INET_ADDRSTRLEN];
@@ -672,9 +672,10 @@ build_cmdline(char *buf, size_t len, int fb, int share, unsigned share_gid,
 	 * none of the words above but the console's goes beside it.  The
 	 * disk VM is told its role by -x alone, its user's word beside it.
 	 * swm_gpu=compute (-U, with the whole GPU): the guest inserts
-	 * nvidia-uvm and makes its nodes.  The wipe VM is told its role and
-	 * its seed by -w alone, never the least it must fill: that is the
-	 * VMM's to hold the guest to.
+	 * nvidia-uvm and makes its nodes; swm_gpu=egpu (-e): an eGPU's
+	 * disposable, NVIDIA's stack or a halt.  The wipe VM is told its
+	 * role and its seed by -w alone, never the least it must fill: that
+	 * is the VMM's to hold the guest to.
 	 */
 	wipearg[0] = '\0';
 	if (wipe != NULL && snprintf(wipearg, sizeof(wipearg), " " WIPE_ROLE_KEY
@@ -689,7 +690,8 @@ build_cmdline(char *buf, size_t len, int fb, int share, unsigned share_gid,
 	    dev ? " " DEV_ROLE_KEY DEV_ROLE_USB_WORD : "",
 	    dsk ? " " DISK_ROLE_KEY DISK_ROLE_FUSE_WORD : "", wipearg, dnsarg,
 	    ntparg, devlink ? " " NET_DEVVM_KEY NET_DEVVM_WORD : "",
-	    compute ? " swm_gpu=compute" : "");
+	    gpuuse == GPU_USE_COMPUTE ? " " GPU_USE_KEY GPU_USE_COMPUTE_WORD :
+	    gpuuse == GPU_USE_EGPU ? " " GPU_USE_KEY GPU_USE_EGPU_WORD : "");
 	if (n < 0 || n >= (int)len)
 		errx(VMM_EXIT_FAILURE, "cmdline too long");
 }
@@ -734,7 +736,7 @@ main(int argc, char **argv)
 	int			 vfc = -1;	/* -C: the VFIO container */
 	int			 vfg[VFIO_GROUP_MAX];	/* -V: the groups */
 	int			 nvfg = 0;
-	int			 compute = 0;	/* -U: and for computing */
+	int			 gpuuse = GPU_USE_GRAPHICS; /* -U, -e */
 	int			 devvm = 0;	/* -O: the device VM */
 	const char		*wipe = NULL;	/* -w: seed:least */
 	uint8_t			 wipe_seed[WIPE_SEED];
@@ -794,7 +796,7 @@ main(int argc, char **argv)
 		yrfd[i] = yffd[i] = yefd[i] = -1;
 	while ((ch = getopt(argc, argv,
 	    "A:Bb:C:c:D:d:E:F:f:G:g:H:I:i:K:k:LM:m:N:n:OP:pQ:R:r:S:s:T:t:"
-	    "Uu:V:W:w:Y:x:"))
+	    "Uu:V:W:w:Y:ex:"))
 	    != -1) {
 		switch (ch) {
 		case 'A':
@@ -813,7 +815,14 @@ main(int argc, char **argv)
 			vfg[nvfg++] = parse_num(optarg, 0, "V");
 			break;
 		case 'U':
-			compute = 1;
+			if (gpuuse != GPU_USE_GRAPHICS)
+				errx(VMM_EXIT_FAILURE, "-U and -e: one use");
+			gpuuse = GPU_USE_COMPUTE;
+			break;
+		case 'e':
+			if (gpuuse != GPU_USE_GRAPHICS)
+				errx(VMM_EXIT_FAILURE, "-U and -e: one use");
+			gpuuse = GPU_USE_EGPU;
 			break;
 		case 'L':
 			devlink = 1;
@@ -955,7 +964,8 @@ main(int argc, char **argv)
 			    " [-m bytes]"
 			    " [-c vcpus] [-G path [-R fd [-E fd]]]"
 			    " [-u name:uid:gid]"
-			    " [-C fd -V fd [-V fd ...] -A addr[,addr...] [-U]]"
+			    " [-C fd -V fd [-V fd ...] -A addr[,addr...]"
+			    " [-U | -e]]"
 			    " [[-f fd] [-s fd -g gid [-S peers]] [-n fd [-N ip]]"
 			    " [-Q fd [-H fd]] |"
 			    " -x fd -u name:uid:gid -Q fd -H fd |"
@@ -1025,8 +1035,9 @@ main(int argc, char **argv)
 		errx(VMM_EXIT_FAILURE,
 		    "-C, -V and -A go together: a container, a group, its "
 		    "functions");
-	if (compute && nvfg == 0)
-		errx(VMM_EXIT_FAILURE, "-U needs the GPU: -C, -V and -A");
+	if (gpuuse != GPU_USE_GRAPHICS && nvfg == 0)
+		errx(VMM_EXIT_FAILURE, "-U and -e need the GPU: -C, -V and "
+		    "-A");
 	/*
 	 * No GPU device at all beside a whole GPU, -G none too: the guest
 	 * copies its frames into the window itself, and a 3D path would
@@ -1069,12 +1080,13 @@ main(int argc, char **argv)
 		    "-x takes no -f, -b, -r, -p, -T, -W or -O: the disk VM's "
 		    "bus is /dev/fuse and its disk the hot-plug one");
 	if (fuse >= 0 && (gpath != NULL || gfx >= 0 || efd >= 0 ||
-	    compute || net >= 0 || netip != NULL || share >= 0 ||
+	    gpuuse != GPU_USE_GRAPHICS || net >= 0 || netip != NULL ||
+	    share >= 0 ||
 	    share_gid != 0 || peers != NULL || nvfg > 0 || vfc >= 0 ||
 	    vfa != NULL))
 		errx(VMM_EXIT_FAILURE,
-		    "-x takes no -G, -R, -E, -U, -n, -N, -s, -g, -S, -V, -C or "
-		    "-A: the disk VM has no screen, network, share or device");
+		    "-x takes no -G, -R, -E, -U, -e, -n, -N, -s, -g, -S, -V, "
+		    "-C or -A: the disk VM has no screen, network, share or device");
 	if (fuse >= 0 && (user == NULL || hot < 0))
 		errx(VMM_EXIT_FAILURE,
 		    "-x needs -u and -H: the disk's user, and the disk");
@@ -1105,9 +1117,11 @@ main(int argc, char **argv)
 	if (devvm && (ctl >= 0 || wct >= 0 || place))
 		errx(VMM_EXIT_FAILURE,
 		    "-O takes no -T, -W or -p: the device VM is none of them");
-	if (devvm && (gpath != NULL || gfx >= 0 || efd >= 0 || compute))
+	if (devvm && (gpath != NULL || gfx >= 0 || efd >= 0 ||
+	    gpuuse != GPU_USE_GRAPHICS))
 		errx(VMM_EXIT_FAILURE,
-		    "-O takes no -G, -R, -E or -U: the device VM has no GPU");
+		    "-O takes no -G, -R, -E, -U or -e: the device VM has no "
+		    "GPU");
 	if (devvm && (netip != NULL || share >= 0 || share_gid != 0 ||
 	    peers != NULL))
 		errx(VMM_EXIT_FAILURE,
@@ -1126,11 +1140,13 @@ main(int argc, char **argv)
 		errx(VMM_EXIT_FAILURE, "-w takes no -T, -W, -p, -O or -x: the "
 		    "wipe VM is none of them");
 	if (wipe != NULL && (gpath != NULL || gfx >= 0 || efd >= 0 ||
-	    compute || net >= 0 || netip != NULL || share >= 0 ||
+	    gpuuse != GPU_USE_GRAPHICS || net >= 0 || netip != NULL ||
+	    share >= 0 ||
 	    share_gid != 0 || peers != NULL || disk >= 0 || rodisk >= 0 ||
 	    user != NULL))
-		errx(VMM_EXIT_FAILURE, "-w takes no -G, -R, -E, -U, -n, -N, "
-		    "-s, -g, -S, -b, -r or -u: the wipe VM has its card alone");
+		errx(VMM_EXIT_FAILURE, "-w takes no -G, -R, -E, -U, -e, -n, "
+		    "-N, -s, -g, -S, -b, -r or -u: the wipe VM has its card "
+		    "alone");
 	if (wipe != NULL && nvfg == 0)
 		errx(VMM_EXIT_FAILURE,
 		    "-w needs -V: the wipe VM's card is its group");
@@ -1359,7 +1375,7 @@ main(int argc, char **argv)
 		errx(VMM_EXIT_FAILURE, "GPU device setup failed");
 	build_cmdline(cmdline, sizeof(cmdline), fb, share, share_gid, peers,
 	    user, netip, ctl >= 0, devlink, wct >= 0, devvm, fuse >= 0, wipe,
-	    ntohl(dns.s_addr), ntp, nntp, !as_is || signed_blob, compute);
+	    ntohl(dns.s_addr), ntp, nntp, !as_is || signed_blob, gpuuse);
 	/* Part of the record: what the guest was told, on our stream. */
 	warnx("cmdline: %s", cmdline);
 	devs = ACPI_DEV_CONSOLE;	/* hvc0; port 0 is the bus, if any */

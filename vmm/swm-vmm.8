@@ -33,7 +33,7 @@
 .Op Fl u Ar name : Ns Ar uid : Ns Ar gid
 .Oo
 .Fl C Ar fd Fl V Ar fd Oo Fl V Ar fd ... Oc
-.Fl A Ar addr Ns Oo , Ns Ar addr ... Oc Op Fl U
+.Fl A Ar addr Ns Oo , Ns Ar addr ... Oc Op Fl U | Fl e
 .Oc
 .Oo
 .Op Fl f Ar fd
@@ -154,6 +154,19 @@ With
 .Fl R :
 the write end of a pipe, closed when the GPU device ends, so the
 root monitor learns of it.
+.It Fl e
+With
+.Fl C ,
+.Fl V ,
+and
+.Fl A :
+the GPU is an eGPU's, given to a disposable.
+The guest is told so on its command line.
+It draws on NVIDIA's stack or halts: it halts when it has no GSP
+firmware or compositor, when its root has not NVIDIA's libraries of
+the driver's version, or when the driver's device files are not ready.
+Not with
+.Fl U .
 .It Fl f Ar fd
 The bus to the host compositor, wired to a port of the guest's virtio
 console.
@@ -242,6 +255,7 @@ and takes no
 .Fl R ,
 .Fl E ,
 .Fl U ,
+.Fl e ,
 .Fl T ,
 .Fl W ,
 .Fl p ,
@@ -384,6 +398,7 @@ and takes no
 .Fl R ,
 .Fl E ,
 .Fl U ,
+.Fl e ,
 .Fl n ,
 .Fl N ,
 .Fl s ,

@@ -133,7 +133,7 @@ struct install_session {
  * own packages and its program are the owner's to pick (shape_*[name]);
  * not given, the shape's (answer_shape_def).
  */
-#define INSTALL_SHAPES		2
+#define INSTALL_SHAPES		3
 struct install_shape {
 	char	*name;		/* the selector: a shape's name	*/
 	char	*packages;	/* its sets				*/
@@ -389,6 +389,8 @@ struct plan_held {
 	int	kind;			/* PLAN_GPU_* */
 	char	name[48];		/* "dddd:bb:dd.f vvvv:dddd", "" none */
 	int	shared;			/* a display GPU, which VMs share */
+	int	egpu;			/* thunderbolt yes: an eGPU may come */
+	int	dom0;			/* a dom0's: byol has no eGPU shape */
 };
 /*
  * One world's questions, the install's (ask_world): its kind -- A/B,
@@ -503,6 +505,15 @@ int	answer_has_set(const char *sets, const char *set);
 int	answer_shape_named(const char *s);
 /* Shape i, NULL past the last. */
 const struct install_shape_def	*answer_shape_def(size_t i);
+/*
+ * Why shape d cannot be on this box, or NULL: a shape with a GPU the VMs
+ * share (session_gpu graphics) needs one (shared); an eGPU's needs a
+ * dom0 (dom0) with Thunderbolt on (thunderbolt).
+ */
+const char	*answer_shape_why(const struct install_shape_def *d, int dom0,
+	    int thunderbolt, int shared);
+/* The shapes' names as a choice, "viewer, browser or egpu": static. */
+const char	*answer_shape_names(void);
 /* The answer's shape of that name (its defaults filled); NULL none. */
 const struct install_shape	*answer_shape(const struct install_answer *ans,
 	    const char *name);

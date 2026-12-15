@@ -60,6 +60,14 @@ BANNED_H = $(TOP)/lib/libcompat/banned.h
 BANNED = -include $(BANNED_H)
 TREE_CFLAGS = $(STRICT) $(TREE_FLAGS) $(BANNED)
 TREE_BASE = $(TREE_LEVEL) $(TREE_FLAGS)
+# NVIDIA's driver pin, kernel/nvidia/upstream: "<version> <sha256>", the
+# kernels' driver (the top Makefile) and the installer's nvidia set (a
+# root's NVIDIA libraries are that version).  A pin missing or with no
+# version stops the build where it is read.
+NVPIN = $(TOP)/kernel/nvidia/upstream
+NVUPSTREAM = $(file <$(NVPIN))
+NVVER = $(or $(word 1,$(NVUPSTREAM)),$(error $(NVPIN): no NVIDIA version))
+NVPIN_CFLAGS = -DINSTALL_NVVER='"$(NVVER)"'
 BUILDDIR ?= $(TOP)/build
 override BUILDDIR := $(abspath $(BUILDDIR))
 HOST_PC_PATH := $(shell pkg-config --variable=pc_path pkg-config 2>/dev/null)

@@ -41,6 +41,12 @@
 #include <string.h>
 #include <sys/stat.h>
 
+/* The kernels' NVIDIA driver version (mk/cc.mk NVPIN_CFLAGS): no default. */
+#ifndef INSTALL_NVVER
+#error "INSTALL_NVVER: build with NVPIN_CFLAGS (mk/cc.mk)"
+#endif
+_Static_assert(sizeof(INSTALL_NVVER) > 1, "INSTALL_NVVER: no version");
+
 /*
  * Value validators.  Every answer value flows into a root command or a
  * generated root-owned script, so nothing is trusted: each field is
@@ -544,13 +550,17 @@ v_dns(const char *s)
 /*
  * The shapes a session may start: a viewer with no network, a browser
  * with its owner's at most and a GPU path the VMs share (design-disposable
- * rules 5 and 7).  Their packages and program are the owner's to change.
+ * rules 5 and 7), and an approved Thunderbolt eGPU's, whole, with no
+ * network, a terminal to start what the owner wants on it.  Their
+ * packages and program are the owner's to change.
  */
 static const struct install_shape_def	shape_defs[INSTALL_SHAPES] = {
 	{ "viewer",	"shell,documents",	"",		"gvim -f",
 	    "none",	NULL,		"*" },
 	{ "browser",	"shell,firefox",	"",		"firefox",
 	    "full",	"graphics",	NULL },
+	{ "egpu",	"shell,nvidia",		"",		"foot",
+	    "none",	"egpu",		NULL },
 };
 
 const struct install_shape_def *
@@ -559,16 +569,53 @@ answer_shape_def(size_t i)
 	return (i < INSTALL_SHAPES ? &shape_defs[i] : NULL);
 }
 
+const char *
+answer_shape_why(const struct install_shape_def *d, int dom0,
+    int thunderbolt, int shared)
+{
+	if (d->gpu == NULL)
+		return (NULL);
+	if (strcmp(d->gpu, "egpu") == 0)
+		return (!dom0 ? "an eGPU's shape is a dom0's alone" :
+		    !thunderbolt ? "Thunderbolt is off here" : NULL);
+	return (shared ? NULL : "no GPU here that VMs share");
+}
+
+/*
+ * The shapes' names as a choice: "viewer, browser or egpu", from the
+ * table alone.
+ */
+const char *
+answer_shape_names(void)
+{
+	static char	names[128];
+	size_t		i, off = 0;
+	int		n;
+
+	if (names[0] != '\0')
+		return (names);
+	for (i = 0; i < INSTALL_SHAPES; i++, off += (size_t)n)
+		if ((n = snprintf(names + off, sizeof(names) - off, "%s%s",
+		    i == 0 ? "" : i + 1 == INSTALL_SHAPES ? " or " : ", ",
+		    shape_defs[i].name)) < 0 ||
+		    (size_t)n >= sizeof(names) - off)
+			errx(1, "the shapes' names: past %zu bytes",
+			    sizeof(names));
+	return (names);
+}
+
 /* A shape's name. */
 static const char *
 v_shape(const char *s)
 {
-	size_t	i;
+	static char	why[sizeof("not ") + 128];
+	size_t		i;
 
 	for (i = 0; i < INSTALL_SHAPES; i++)
 		if (strcmp(s, shape_defs[i].name) == 0)
 			return (NULL);
-	return ("not viewer or browser");
+	(void)snprintf(why, sizeof(why), "not %s", answer_shape_names());
+	return (why);
 }
 
 int
@@ -671,9 +718,12 @@ static const struct {
 	 * libcuda are its), nouveau's if that is not the guest kernel's
 	 * version, what the compositor links, and nvtop, the card watched
 	 * (212 KB; the OpenCL ICD, 83 MB, and the toolkit stay out, a
-	 * home's if wanted).
+	 * home's if wanted).  nvidia is the kernels' driver version, any
+	 * revision of it (xbps's pattern), or the fill fails: the guest
+	 * finds no other.
 	 */
-	{ "nvidia",		"nvidia mesa-vulkan-nouveau linux-firmware-nvidia "
+	{ "nvidia",		"nvidia>=" INSTALL_NVVER "_1<" INSTALL_NVVER ".1 "
+	    "mesa-vulkan-nouveau linux-firmware-nvidia "
 	    "wlroots0.20 fontconfig xkeyboard-config nvtop" },
 };
 
@@ -1332,8 +1382,8 @@ answer_apply(const char *name, const char *selector, enum conf_asop op,
 	} else if ((f = field_in(shape_fields, NSHAPE_FIELDS, name)) != NULL) {
 		/* A shape's key: the selector one of the shapes. */
 		if (selector == NULL || v_shape(selector) != NULL) {
-			if (asprintf(emsg, "%s: needs shape, %s[viewer] or "
-			    "%s[browser]", name, name, name) == -1)
+			if (asprintf(emsg, "%s: needs a shape, %s[<shape>]: "
+			    "%s", name, name, answer_shape_names()) == -1)
 				*emsg = NULL;
 			return (-1);
 		}
@@ -1819,9 +1869,10 @@ answer_world_shape(const struct install_answer *ans,
 int
 answer_parse(const char *path, struct install_answer *ans)
 {
-	FILE	*fp;
-	size_t	 i;
-	int	 dom0;
+	FILE		*fp;
+	const char	*why;
+	size_t		 i;
+	int		 dom0;
 
 	memset(ans, 0, sizeof(*ans));
 
@@ -1949,6 +2000,15 @@ answer_parse(const char *path, struct install_answer *ans)
 	answer_default(&ans->allow_hotplug, "no");
 	answer_default(&ans->dev_vm, "no");
 	answer_default(&ans->thunderbolt, "no");
+	/* Each shape listed has what it needs (a GPU the VMs share: asked). */
+	for (i = 0; i < INSTALL_SHAPES; i++)
+		if (answer_shape_listed(ans, shape_defs[i].name) &&
+		    (why = answer_shape_why(&shape_defs[i], dom0,
+		    strcmp(ans->thunderbolt, "yes") == 0, 1)) != NULL) {
+			warnx("%s: %s: %s", path, shape_defs[i].name, why);
+			answer_free(ans);
+			return (-1);
+		}
 	answer_default(&ans->erase, "no");
 	answer_default(&ans->unattended, "no");
 	/* A home's points: the monitor's, a dom0's (byol's home is a dir). */

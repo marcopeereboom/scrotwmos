@@ -7573,7 +7573,8 @@ session_add_legs(char *espdev, const char *efi, const char *store,
 		char	 smnt[600], vm2[64], got[900], *sl;
 		const char *const nv = "-R /.swmrepo -R "
 		    INSTALL_REPO_DEFAULT " -R " INSTALL_REPO_DEFAULT
-		    "/nonfree nvidia mesa-vulkan-nouveau "
+		    "/nonfree nvidia>=" INSTALL_NVVER "_1<" INSTALL_NVVER
+		    ".1 mesa-vulkan-nouveau "
 		    "linux-firmware-nvidia wlroots0.20 fontconfig "
 		    "xkeyboard-config nvtop\n";
 

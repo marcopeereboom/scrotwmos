@@ -75,7 +75,7 @@
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SWMTOOL="${1:-$ROOT/build/installer/swmtool}"
 . "$ROOT/regress/tally.sh"
-PLAN=85
+PLAN=87
 
 [ -x "$SWMTOOL" ] || skip "swmtool not built (make -C installer)"
 
@@ -764,6 +764,17 @@ grep -q "Use Thunderbolt devices? \[no\] " "$W/dom0r.out" &&
     grep -qx "thunderbolt    = no" "$W/dom0r.plan" &&
     pass "dom0: advanced asks thunderbolt, no by default, writes it" ||
     { show "$W/dom0r.out"; fail "dom0: thunderbolt not asked or not written"; }
+grep -q "Disposables for " "$W/dom0r.out" &&
+    ! grep "Disposables for " "$W/dom0r.out" | grep -q egpu &&
+    pass "dom0: thunderbolt no, egpu not offered" ||
+    { show "$W/dom0r.out"; fail "dom0: egpu offered with thunderbolt off"; }
+printf '%s\n' "" "" yes "" yes 8G no "" "" a b "" "" "" "" "" "" "" "" done \
+    > "$W/dom0t.in"
+wizard "$W/dom0t.in" "$W/dom0t.out" "$W/dom0t.plan"
+[ "$_rc" = 0 ] && grep -qx "thunderbolt    = yes" "$W/dom0t.plan" &&
+    grep "Disposables for " "$W/dom0t.out" | grep -q "egpu or 'none')" &&
+    pass "dom0: thunderbolt yes, egpu offered" ||
+    { show "$W/dom0t.out"; fail "dom0: egpu not offered with thunderbolt"; }
 grep -q "Fill the swap with random data? \[yes\] " "$W/dom0r.out" &&
     ! grep -q "earlier system" "$W/dom0r.out" &&
     grep -qx "swap_fill      = no" "$W/dom0r.plan" &&

@@ -69,11 +69,19 @@ int	share_cmdline_peers(const char *line, char *out, size_t len);
 int	share_cmdline_present(const char *line);
 
 /*
- * Whether the machine's GPU is for computing too: the token swm_gpu=compute,
- * whole.  The guest inserts nvidia-uvm and makes its nodes only when this is
- * set.
+ * What the machine's whole GPU is for, from swm_gpu=<word>, whole:
+ * GPU_USE_COMPUTE for "compute" (-U): the guest inserts nvidia-uvm and
+ * makes its nodes; GPU_USE_EGPU for "egpu" (-e): an eGPU's disposable,
+ * which has NVIDIA's stack or halts.  Any other value, or none, is
+ * GPU_USE_GRAPHICS.
  */
-int	gpu_cmdline_compute(const char *line);
+#define GPU_USE_KEY		"swm_gpu="
+#define GPU_USE_COMPUTE_WORD	"compute"
+#define GPU_USE_EGPU_WORD	"egpu"
+#define GPU_USE_GRAPHICS	0
+#define GPU_USE_COMPUTE		1
+#define GPU_USE_EGPU		2
+int	gpu_cmdline_use(const char *line);
 
 /*
  * The machine's net role, from swm_net=<role>, which only the trunk's

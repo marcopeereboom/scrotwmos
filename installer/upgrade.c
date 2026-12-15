@@ -4023,6 +4023,13 @@ conf_networked(const char *conf)
 	    strstr(conf, "\nnet_uplink\t\t= ") != NULL);
 }
 
+/* Does conf let Thunderbolt devices in (appliance.c's line)?  1 or 0. */
+static int
+conf_thunderbolt(const char *conf)
+{
+	return (strstr(conf, "\nthunderbolt\t\t= 1\n") != NULL);
+}
+
 /* Is session nm of conf a disposable's (session_class)?  1 or 0. */
 static int
 conf_disposable(const char *conf, const char *nm)
@@ -4390,6 +4397,8 @@ sess_add(struct sess_in *in, int espfd, int sfd, const uint8_t *master,
 	}
 	/* Its disposables, as the install asks them: a new one made too. */
 	conf_disposables(conf[UPGRADE_A], have);
+	in->gpu.dom0 = 1;
+	in->gpu.egpu = conf_thunderbolt(conf[UPGRADE_A]);
 	if (plan_disposables(nm, in->repo, &in->gpu, &disp, have, got) != 0)
 		goto none;
 	if (fstatvfs(sfd, &sv) != 0)
@@ -4428,7 +4437,13 @@ sess_add(struct sess_in *in, int espfd, int sfd, const uint8_t *master,
 		    fill) != 0 || (made[(*nmade)++] = strdup(lab[t])) == NULL)
 			goto out;
 	}
-	/* Each new shape's root, as the install makes it (appliance_worlds). */
+	/*
+	 * Each new shape's root, as the install makes it (appliance_worlds).
+	 * XXX: an update fills no shape's root again, so a release with a
+	 * new NVIDIA driver leaves the egpu shape's libraries the old
+	 * version: its guest halts (swm_gpu=egpu) till the image is made
+	 * again.
+	 */
 	for (j = 0; (d = answer_shape_def(j)) != NULL; j++) {
 		if (got[j].name == NULL)
 			continue;
@@ -4982,8 +4997,10 @@ world_add(struct world_in *in, int espfd, int sfd, struct world_keys *k,
 	    (int)c->len[KEYS_CONFIG_HOST], (const char *)c->f[KEYS_CONFIG_HOST],
 	    strstr(conf, "\nallow_hotplug\t\t= 1\n") != NULL ? "yes" : "no",
 	    strstr(conf, "\ndev_vm\t\t\t= 1\n") != NULL ? "yes" : "no",
-	    strstr(conf, "\nthunderbolt\t\t= 1\n") != NULL ? "yes" : "no",
+	    conf_thunderbolt(conf) ? "yes" : "no",
 	    strstr(conf, "\npoints\t\t\t= 0\n") != NULL ? "no" : "yes");
+	in->gpu.dom0 = 1;
+	in->gpu.egpu = conf_thunderbolt(conf);
 	/* A question that gave nothing: out its own way, nothing written. */
 	if (plan_world(f, in->repo, &in->gpu) != 0) {
 		(void)fclose(f);
@@ -8762,7 +8779,7 @@ add_stack(const char *esp, const char *efi, const struct sess_in *si,
     const char *pass, const char *s)
 {
 	struct add_in	 in;
-	char		 set[128], *pk[16], *ucopy = NULL, *pcopy = NULL;
+	char		 set[256], *pk[16], *ucopy = NULL, *pcopy = NULL;
 	size_t		 ulen = 0, plen = 0;
 	int		 n, rc = 1;
 
@@ -8772,10 +8789,22 @@ add_stack(const char *esp, const char *efi, const struct sess_in *si,
 		in.r[n].fd = -1;
 	in.kr.fd = -1;
 	in.gfd = -1;
-	(void)strlcpy(set, answer_pkgset_packages("nvidia"), sizeof(set));
-	for (in.npkg = 0, pk[0] = strtok(set, " "); pk[in.npkg] != NULL;
+	/* The set whole, each word a package, or nothing done. */
+	if (strlcpy(set, answer_pkgset_packages("nvidia"), sizeof(set)) >=
+	    sizeof(set)) {
+		warnx("session %s: the nvidia set is past %zu bytes", s,
+		    sizeof(set));
+		return (1);
+	}
+	for (in.npkg = 0, pk[0] = strtok(set, " "); pk[in.npkg] != NULL &&
+	    in.npkg + 1 < sizeof(pk) / sizeof(pk[0]);
 	    pk[++in.npkg] = strtok(NULL, " "))
 		;
+	if (pk[in.npkg] != NULL) {
+		warnx("session %s: the nvidia set is past %zu packages", s,
+		    sizeof(pk) / sizeof(pk[0]) - 1);
+		return (1);
+	}
 	in.pkg = pk;
 	in.nvidia = 1;
 	in.sess = s;

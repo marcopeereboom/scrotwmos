@@ -22,6 +22,10 @@ include ../lib/libtpm/libtpm.mk
 include ../mk/testbox.mk
 export VM_VOLUME_GB
 CFLAGS += $(TREE_CFLAGS)
+# The installer's nvidia set, in each test that builds answer.c: a flag
+# of every test here, so each is made again with a new pin.
+CFLAGS += $(NVPIN_CFLAGS)
+MKDEPS += $(NVPIN)
 LDFLAGS += -Wl,--gc-sections -Wl,-z,now
 
 # The invoking desktop's spectrwm variables must not reach a test: with
