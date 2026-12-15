@@ -61,13 +61,36 @@ BANNED = -include $(BANNED_H)
 TREE_CFLAGS = $(STRICT) $(TREE_FLAGS) $(BANNED)
 TREE_BASE = $(TREE_LEVEL) $(TREE_FLAGS)
 # NVIDIA's driver pin, kernel/nvidia/upstream: "<version> <sha256>", the
-# kernels' driver (the top Makefile) and the installer's nvidia set (a
-# root's NVIDIA libraries are that version).  A pin missing or with no
-# version stops the build where it is read.
+# kernels' driver (the top Makefile), and the version of every package
+# in kernel/nvidia/packages (a root's NVIDIA libraries are that
+# version).  A pin missing or with no version stops the build where it
+# is read.
 NVPIN = $(TOP)/kernel/nvidia/upstream
 NVUPSTREAM = $(file <$(NVPIN))
 NVVER = $(or $(word 1,$(NVUPSTREAM)),$(error $(NVPIN): no NVIDIA version))
-NVPIN_CFLAGS = -DINSTALL_NVVER='"$(NVVER)"'
+# NVIDIA's packages a root takes, kernel/nvidia/packages: a line each,
+# "<pkgver> <sha256>", every pkgver of NVVER.  The release carries them
+# (the Makefile's NVSTORE) and a fill asks each by its pkgver.  Parsed
+# once, at its first use, into NVPKGS_PAIRS, a word "<pkgver>=<sha256>"
+# each: a pkgver of another version, a line not of two words or a sum
+# with a dash in it (a pkgver: a line's words shifted) stops the build.
+NVPKGS_PIN = $(TOP)/kernel/nvidia/packages
+NVPKGS_PAIRS = $(eval NVPKGS_PAIRS := $$(strip $$(call nvpkgs_pairs,$$(file \
+	<$$(NVPKGS_PIN)))))$(or $(NVPKGS_PAIRS),$(error $(NVPKGS_PIN): no \
+	NVIDIA packages))
+nvpkgs_pairs = $(if $(1),$(if $(word 2,$(1)),,$(error $(NVPKGS_PIN): \
+	"$(1)" is not "<pkgver> <sha256>"))$(if $(findstring -$(NVVER)_,$(word \
+	1,$(1))),,$(error $(NVPKGS_PIN): $(word 1,$(1)) is not NVIDIA $(NVVER) \
+	(kernel/nvidia/upstream)))$(if $(findstring -,$(word 2,$(1))),$(error \
+	$(NVPKGS_PIN): $(word 2,$(1)) is not a sha256))$(word 1,$(1))=$(word \
+	2,$(1)) $(call nvpkgs_pairs,$(wordlist 3,$(words $(1)),$(1))))
+NVPKGS = $(foreach p,$(NVPKGS_PAIRS),$(firstword $(subst =, ,$(p))))
+# A pkgver's sha256 in the pin.
+nvpkg_sum = $(lastword $(subst =, ,$(filter $(1)=%,$(NVPKGS_PAIRS))))
+# The pkgvers a C string, each space C's \040: a word with no space, so a
+# shell that splits CFLAGS (regress/test_dhcp_flags.sh) keeps it whole.
+NVPIN_CFLAGS = -DINSTALL_NVPKGS='"$(subst $(nvpkgs_space),\040,$(NVPKGS))"'
+nvpkgs_space := $(subst ,, )
 BUILDDIR ?= $(TOP)/build
 override BUILDDIR := $(abspath $(BUILDDIR))
 HOST_PC_PATH := $(shell pkg-config --variable=pc_path pkg-config 2>/dev/null)

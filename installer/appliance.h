@@ -64,6 +64,17 @@
 #define APPLIANCE_KERNELS_NAME	"kernels"
 #define APPLIANCE_KERNELS	"../release/" APPLIANCE_KERNELS_NAME
 /*
+ * NVIDIA's packages a root takes (make release, $(REL)/nvidia): an xbps
+ * repo of the pkgvers kernel/nvidia/packages pins, beside the worlds'
+ * repo, and in rescue's root a copy at the same place.  A fill and an
+ * update bind it after the worlds' repo and before the mirror, so xbps
+ * takes the pin over a mirror's newer nvidia.
+ */
+#define APPLIANCE_NVIDIA_NAME	"nvidia"
+/* Its index, and the most of it read: two packages' is 2 KB. */
+#define APPLIANCE_NVIDIA_INDEX	"x86_64-repodata"
+#define APPLIANCE_NVIDIA_INDEX_MAX	(256 * 1024)
+/*
  * A world's kernel store, the image keys_blob_name(master,
  * KEYS_BLOB_KERNELS) names: the kernels at KERNELS_DIR in it, each
  * <sha256>, with the index and index.sig, as the launcher reads a blob
@@ -163,6 +174,24 @@ struct appliance {
 int	appliance_media(const char *dir, struct appliance_media *m);
 /* Is dir a local xbps repo, its x86_64 index there?  0, or -1. */
 int	repo_is(const char *dir);
+/*
+ * NVIDIA's packages of the release in buf (len): the directory
+ * APPLIANCE_NVIDIA_NAME beside own, the worlds' repo, a path with a
+ * slash.  0, or -1 when own has none or it does not fit.
+ */
+int	nvidia_of(const char *own, char *buf, size_t len);
+/*
+ * Is dir NVIDIA's packages of a release: its index (at most
+ * APPLIANCE_NVIDIA_INDEX_MAX) signed by the kernel key built in?  xbps
+ * holds each package to the index's sha256, so nothing the release did
+ * not carry is taken.  0, or -1 said.
+ */
+int	nvidia_is(const char *dir);
+/*
+ * Is own the worlds' repo of a release (repo_is), and NVIDIA's packages
+ * beside it (nvidia_is)?  0, or -1.
+ */
+int	own_is(const char *own);
 /* Is dir a release's VM kernels, its index there?  0, or -1. */
 int	kernels_is(const char *dir);
 
@@ -602,9 +631,10 @@ int	fill_ssh_client(int rootfd);
  */
 int	regular_at(int dirfd, const char *name, int flags, mode_t mode);
 /*
- * The directory from, the worlds' repo or the VM kernels, copied into
- * the root rootfd (mounted at mnt) at APPLIANCE_REPO_DIR/name
- * (APPLIANCE_REPO_NAME, APPLIANCE_KERNELS_NAME), beside the place of its
+ * The directory from, the worlds' repo, NVIDIA's packages or the VM
+ * kernels, copied into the root rootfd (mounted at mnt) at
+ * APPLIANCE_REPO_DIR/name (APPLIANCE_REPO_NAME, APPLIANCE_NVIDIA_NAME,
+ * APPLIANCE_KERNELS_NAME), beside the place of its
  * swmtool, replacing one there whole or not at all.  0, or -1 said.
  */
 int	fill_repo_copy(int rootfd, const char *mnt, const char *from,

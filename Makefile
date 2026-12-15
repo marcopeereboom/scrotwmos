@@ -417,9 +417,10 @@ KPATCHES := $(sort $(wildcard kernel/patches/*.patch))
 # (kernel/patches/0011; the graft below): its source pinned in
 # kernel/nvidia/upstream, fetched once and held to its sha256 as the
 # kernel's is, and its patches, kernel/nvidia/patches.  The version is
-# the guest root's nvidia package's, one version for both: the graft
-# refuses a MIRROR whose nvidia is another.  NVVER and NVUPSTREAM are
-# mk/cc.mk's.
+# the guest root's nvidia packages', one version for both: the packages
+# the release carries (NVSTORE) are pinned in kernel/nvidia/packages,
+# each of this version or the build stops.  NVVER, NVUPSTREAM and NVPKGS
+# are mk/cc.mk's.
 NVSHA = $(word 2,$(NVUPSTREAM))
 NVTAR = $(KCACHE)/dl/open-gpu-kernel-modules-$(NVVER).tar.gz
 NVPATCHES := $(sort $(wildcard kernel/nvidia/patches/*.patch))
@@ -484,21 +485,6 @@ nvsdk: $(NVSDK_DONE)
 # reads a prerequisite where it stands.
 $(SCROTWMD_BIN): $(NVSDK_DONE)
 .PHONY: nvsdk
-
-# MIRROR's nvidia, given or the default: the graft's version, or the
-# build stops.  Its line when it is.  MIRROR's index is synced into a
-# root of its own, checked with the host's keys, as gpu-fw's is: the
-# host's own sync names other mirrors.
-nvidia_pin_said = @r=$(KOUT)/nvpin; rm -rf $$r && install -d \
-	$$r/var/db/xbps/keys && cp /var/db/xbps/keys/*.plist \
-	$$r/var/db/xbps/keys/ && XBPS_ARCH=x86_64 xbps-install -S -i -r $$r \
-	-R $(MIRROR)/nonfree >/dev/null 2>&1; v=$$(XBPS_ARCH=x86_64 \
-	xbps-query -i -r $$r -R --repository=$(MIRROR)/nonfree -p pkgver \
-	nvidia 2>/dev/null); rm -rf $$r; \
-	[ "$$v" = "nvidia-$(NVVER)_$${v\#\#*_}" ] \
-	&& [ -n "$${v\#\#*_}" ] || { echo "kernel: $(MIRROR)/nonfree has" \
-	"'$$v', the graft is nvidia $(NVVER) (kernel/nvidia/upstream)" >&2; \
-	exit 1; }; echo "kernel: nvidia $(NVVER) is $(MIRROR)'s ($$v)"
 
 # The pin by content, the patches' digests in it, is the source's name in
 # KCACHE: a checkout's new mtime on kernel/upstream is not a new kernel,
@@ -581,7 +567,6 @@ endef
 
 define nv_unpack
 	$(nv_tar_check)
-	$(nvidia_pin_said)
 	rm -rf $(NVSRC) $@ && mkdir -p $(NVG)
 	tar -C $(NVG) -xmzf $(NVTAR)
 	$(call patches_apply,$(NVPATCHES),$(NVSRC),open-gpu-kernel-modules-$(NVVER))
@@ -2756,7 +2741,8 @@ RELEASE_OUT ?= $(BUILDDIR)/release
 REL = $(RELEASE_OUT)
 RELEASE_FILES = $(REL)/swmstub.efi $(REL)/swmstub.signed $(REL)/keymaps/.made \
 	$(REL)/dom0.signed $(REL)/byol/.made \
-	$(REL)/repo/$(WORLD_ARCH)-repodata $(REL)/kernels/index.sig
+	$(REL)/repo/$(WORLD_ARCH)-repodata $(REL)/kernels/index.sig \
+	$(NVSTORE_SIG)
 # What runs that the release carries: byol's programs, the dom0 image's
 # (the package's, dom0.signed's initramfs) and the gfx VM's vmm-gfx.  The
 # worlds' repo packs byol's scrotwmd and swmtool.
@@ -2768,6 +2754,58 @@ REL_BINS = $(addprefix $(REL)/byol/build/,bin/swm-wl/swm-wl \
 	vmm/swm-vmm vmm-gfx/vmm-gfx) \
 	$(addprefix $(KOUT)/dom0root/usr/local/bin/,swm-wl swm-vmm vmm-gfx) \
 	$(KOUT)/vmm-gfx
+# NVIDIA's packages a root takes (kernel/nvidia/packages, mk/cc.mk's
+# NVPKGS): an xbps repo of their own beside the worlds' repo and the
+# kernels, on the stick beside the kernels, never in the installer's
+# memory.  A fill and an update bind it after the worlds' repo and
+# before the mirror, so xbps takes the pin over a mirror's newer nvidia
+# (installer/fill.c).  Each package is fetched once into NVSTORE_DL by
+# its pkgver and held to its pin's sha256 there and again here: the tree
+# is the anchor, not the builder's xbps keys.  A cached package that is
+# not its pin's is removed, said, so the next make fetches it again.  A
+# mirror keeps its newest nvidia alone, so once it is past the pin it
+# has none to give and the build stops, said.  The index is signed by
+# the kernel key, as the kernels' is: swmtool takes the repo only when
+# it verifies (installer/appliance.c nvidia_is), and xbps holds each
+# package to the index's sha256.  NVSTORE_MAX_MIB bounds the repo.
+NVSTORE_NAME = nvidia
+NVSTORE = $(REL)/$(NVSTORE_NAME)
+NVSTORE_INDEX = $(NVSTORE)/$(WORLD_ARCH)-repodata
+NVSTORE_SIG = $(NVSTORE_INDEX).sig
+NVSTORE_NEW = $(NVSTORE).new/$(WORLD_ARCH)-repodata
+NVSTORE_DL = $(KCACHE)/dl/nvidia
+nvpkg_dl = $(NVSTORE_DL)/$(1).$(WORLD_ARCH).xbps
+NVSTORE_XBPS = $(foreach p,$(NVPKGS),$(call nvpkg_dl,$(p)))
+NVSTORE_MAX_MIB = 256
+# The file $(1) held to pkgver $(2)'s sha256 in the pin (nvpkg_sum).
+nvpkg_check = { got=$$(sha256sum $(1) | cut -d' ' -f1) && \
+	[ "$$got" = "$(call nvpkg_sum,$(2))" ]; } || { echo "nvidia: $(2):" \
+	"sha256 $$got, the pin's $(call nvpkg_sum,$(2))" \
+	"(kernel/nvidia/packages)" >&2; false; }
+$(NVSTORE_XBPS): $(NVSTORE_DL)/%.$(WORLD_ARCH).xbps:
+	mkdir -p $(@D)
+	t=$@.$$$$; curl -fsSL --retry 3 --retry-all-errors --max-time 1800 \
+	    -o $$t $(MIRROR)/nonfree/$*.$(WORLD_ARCH).xbps || { rm -f $$t; \
+	    echo "nvidia: $(MIRROR)/nonfree has no $*: a mirror keeps its" \
+	    "newest nvidia alone; move kernel/nvidia/upstream and" \
+	    "kernel/nvidia/packages" >&2; exit 1; }; \
+	    $(call nvpkg_check,$$t,$*) || { rm -f $$t; exit 1; }; mv $$t $@
+$(NVSTORE_SIG): $(NVSTORE_XBPS) $(NVPKGS_PIN) $(KPIN)
+	rm -rf $(NVSTORE).new
+	mkdir -p $(NVSTORE).new
+	@$(foreach p,$(NVPKGS),f=$(call nvpkg_dl,$(p)) && { \
+	    $(call nvpkg_check,$$f,$(p)) || { rm -f $$f; echo "nvidia: $$f" \
+	    "removed: the next make fetches it again" >&2; false; }; } && \
+	    cp $$f $(NVSTORE).new/ &&) true
+	XBPS_ARCH=$(WORLD_ARCH) xbps-rindex -a $(NVSTORE).new/*.xbps >/dev/null
+	$(call ksign,$(NVSTORE_NEW),$(NVSTORE_NEW).sig)
+	@mib=$$(du -sm $(NVSTORE).new | cut -f1); \
+	    [ "$$mib" -le $(NVSTORE_MAX_MIB) ] || { echo "nvidia: the" \
+	    "packages are $$mib MiB, past NVSTORE_MAX_MIB" \
+	    "($(NVSTORE_MAX_MIB))" >&2; exit 1; }
+	rm -rf $(NVSTORE)
+	mv $(NVSTORE).new $(NVSTORE)
+	@echo "nvidia: $(NVSTORE): $(NVPKGS)"
 MEDIA_DIR = $(BUILDDIR)/media
 LIVE = $(MEDIA_DIR)/live
 # $(call pkgdb_dates,root,time): each install-date in root's xbps
@@ -2886,11 +2924,13 @@ $(MEDIA_DIR)/media-key: $(VERSION_FILE) \
 
 # swmtool and its manuals (man swmtool, man swmtool-answer: mandoc as
 # man), the release (byol's tree and the worlds' repo with it; its VM
-# kernels a link to the stick's, media-init mounts it), and media-init
+# kernels and NVIDIA's packages links to the stick's, media-init mounts
+# it, so the installer's memory holds neither), and media-init
 # as /init; poweroff, halt and reboot, as the media has no init
 # system to ask.
 $(LIVE)/.staged: $(LIVE)/.base $(SWMTOOL_STATIC) $(MEDIA_DIR)/media-key \
-    $(filter-out $(REL)/kernels/index.sig,$(RELEASE_FILES)) scripts/appliance/media-init scripts/appliance/media-power \
+    $(filter-out $(REL)/kernels/index.sig $(NVSTORE_SIG),$(RELEASE_FILES)) \
+    scripts/appliance/media-init scripts/appliance/media-power \
     installer/swmtool.8 installer/swmtool-answer.5
 	@echo "install-media: swmtool, the release, media-init"
 	@$(call no_test_build,$(RELEASE_KEY),install-media,$(SWMTOOL_STATIC) \
@@ -2913,6 +2953,8 @@ $(LIVE)/.staged: $(LIVE)/.base $(SWMTOOL_STATIC) $(MEDIA_DIR)/media-key \
 	rm -f $(LIVE)/opt/scrotwmos/release/byol/.made
 	cp -R $(REL)/repo $(LIVE)/opt/scrotwmos/release/repo
 	ln -s /run/stick/kernels $(LIVE)/opt/scrotwmos/release/kernels
+	ln -s /run/stick/$(NVSTORE_NAME) \
+	    $(LIVE)/opt/scrotwmos/release/$(NVSTORE_NAME)
 	install -m 0755 scripts/appliance/media-init $(LIVE)/init
 	install -m 0755 scripts/appliance/media-power \
 	    $(LIVE)/opt/scrotwmos/bin/poweroff
@@ -2985,8 +3027,9 @@ $(MEDIA_DIR)/installer.signed: $(call KDONE,installer) \
 # The image.  The partition is filled as root, through a loop device; the
 # signed PE is read as the user and written by root.
 $(MEDIA_OUT): $(MEDIA_DIR)/installer.signed $(BUILDDIR)/swmstub/swminstall.efi \
-    $(HOST_MANIFEST) $(REL)/kernels/index.sig
-	@mib=$$(( ($$(stat -c %s $<) + $$(du -sb $(REL)/kernels | cut -f1)) / \
+    $(HOST_MANIFEST) $(REL)/kernels/index.sig $(NVSTORE_SIG)
+	@mib=$$(( ($$(stat -c %s $<) + $$(du -sbc $(REL)/kernels $(NVSTORE) | \
+	    tail -n 1 | cut -f1)) / \
 	    1048576 + 64 )); [ $$mib -ge 256 ] || \
 	    mib=256; echo "install-media: $@ (ESP $$mib MiB)"; \
 	rm -f $@ $@.tmp && truncate -s "$$(( mib + 2 ))M" $@.tmp && \
@@ -3006,8 +3049,10 @@ $(MEDIA_OUT): $(MEDIA_DIR)/installer.signed $(BUILDDIR)/swmstub/swminstall.efi \
 		install -d "$$mnt/EFI/BOOT"; \
 		cp "$$2" "$$mnt/EFI/BOOT/BOOTX64.EFI"; \
 		cp -R "$$3" "$$mnt/kernels"; \
+		cp -R "$$4" "$$mnt/$(NVSTORE_NAME)"; \
 		cat > "$$mnt/installer.signed"; sync' \
-	    sh $@.tmp $(BUILDDIR)/swmstub/swminstall.efi $(REL)/kernels
+	    sh $@.tmp $(BUILDDIR)/swmstub/swminstall.efi $(REL)/kernels \
+	    $(NVSTORE)
 	mv $@.tmp $@
 	@echo "install-media: done -> $@"
 # Its digest beside it, by its own name: sha256sum -c in its directory
@@ -3060,9 +3105,12 @@ manifest_whole = n=$$($(2)); [ "$$n" -gt 0 ] && \
 # A key directory that is a release's (no not-a-release) signs no media
 # of a dirty tree: what it ships must be a commit's.  The key lines name
 # the keys; they are no reason to trust them.
-MEDIA_PINS = kernel/upstream kernel/nvidia/upstream bin/swm-wl/upstream
+MEDIA_PINS = kernel/upstream kernel/nvidia/upstream kernel/nvidia/packages \
+	bin/swm-wl/upstream
 MEDIA_REL_SUMS = swmstub.efi swmstub.signed dom0.signed kernels/index \
-	kernels/index.sig repo/$(WORLD_ARCH)-repodata
+	kernels/index.sig repo/$(WORLD_ARCH)-repodata \
+	$(NVSTORE_NAME)/$(WORLD_ARCH)-repodata \
+	$(NVSTORE_NAME)/$(WORLD_ARCH)-repodata.sig
 ifeq ($(RELEASE_KEY),test)
 MANIFEST_PUBS = regress/signify/test-release.pub \
 	regress/signify/test-installer.pub $(KERNEL_PUB)
@@ -3226,7 +3274,9 @@ release-files: $(RELEASE_FILES) $(VERSION_FILE)
 	    byol/kernel/TREE byol/build/bin/swm-wl/swm-wl \
 	    byol/build/static/swmtool byol/build/vmm-gfx/vmm-gfx \
 	    byol/build/swmstub/byolstub.efi repo/$(WORLD_ARCH)-repodata \
-	    kernels/index kernels/index.sig; do \
+	    kernels/index kernels/index.sig \
+	    $(NVSTORE_NAME)/$(WORLD_ARCH)-repodata \
+	    $(NVSTORE_NAME)/$(WORLD_ARCH)-repodata.sig; do \
 	    [ -s $(REL)/$$f ] || \
 	    { echo "release: $$f is missing" >&2; exit 1; }; done
 	@$(call no_test_build,$(RELEASE_KEY),release,$(REL_BINS))

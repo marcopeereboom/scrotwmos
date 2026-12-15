@@ -51,9 +51,11 @@ REL=$W/rel
 IMG=$W/img/install-media.img
 SIG=$IMG.SHA256.sig
 MAN=$IMG.manifest
-mkdir -p $REL/kernels $REL/repo $REL/keymaps $REL/byol $W/img $W/build
+mkdir -p $REL/kernels $REL/repo $REL/nvidia $REL/keymaps $REL/byol $W/img \
+    $W/build
 for f in swmstub.efi swmstub.signed dom0.signed kernels/index \
-    kernels/index.sig repo/x86_64-repodata keymaps/.made byol/.made; do
+    kernels/index.sig repo/x86_64-repodata nvidia/x86_64-repodata \
+    nvidia/x86_64-repodata.sig keymaps/.made byol/.made; do
 	echo "$f" > "$REL/$f"
 done
 echo image > "$IMG"
@@ -75,6 +77,7 @@ mk() {
 	    -o //.base -o $REL/swmstub.efi -o $REL/swmstub.signed \
 	    -o $REL/dom0.signed -o $REL/keymaps/.made -o $REL/byol/.made \
 	    -o $REL/repo/x86_64-repodata -o $REL/kernels/index.sig \
+	    -o $REL/nvidia/x86_64-repodata.sig \
 	    "$@" $SIG
 }
 # signify -C in the image's directory, under the public key $1.
@@ -146,7 +149,8 @@ else
 fi
 if section 'files release' &&
     grep -qE '^[0-9a-f]{64}  dom0.signed$' $MAN &&
-    grep -qE '^[0-9a-f]{64}  kernels/index$' $MAN; then
+    grep -qE '^[0-9a-f]{64}  kernels/index$' $MAN &&
+    grep -qE '^[0-9a-f]{64}  nvidia/x86_64-repodata.sig$' $MAN; then
 	pass "manifest: the release's files by sha256"
 else
 	fail "manifest: the release's files by sha256"

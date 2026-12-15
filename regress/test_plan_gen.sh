@@ -765,7 +765,7 @@ grep -q "Use Thunderbolt devices? \[no\] " "$W/dom0r.out" &&
     pass "dom0: advanced asks thunderbolt, no by default, writes it" ||
     { show "$W/dom0r.out"; fail "dom0: thunderbolt not asked or not written"; }
 grep -q "Disposables for " "$W/dom0r.out" &&
-    ! grep "Disposables for " "$W/dom0r.out" | grep -q egpu &&
+    ! grep -o "Disposables for [^?]*? ([^)]*)" "$W/dom0r.out" | grep -q egpu &&
     pass "dom0: thunderbolt no, egpu not offered" ||
     { show "$W/dom0r.out"; fail "dom0: egpu offered with thunderbolt off"; }
 printf '%s\n' "" "" yes "" yes 8G no "" "" a b "" "" "" "" "" "" "" "" done \

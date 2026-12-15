@@ -435,6 +435,16 @@ release_of(const char *name, int sigflip, unsigned int version,
 	(void)snprintf(p, sizeof(p), "%s/%s/x86_64-repodata", d,
 	    APPLIANCE_REPO_NAME);
 	puts_to(p, "the test repo\n", 0644);
+	/* NVIDIA's packages beside it, its index signed as the kernels'. */
+	(void)snprintf(p, sizeof(p), "%s/%s", d, APPLIANCE_NVIDIA_NAME);
+	(void)mkdir(p, 0755);
+	(void)snprintf(p, sizeof(p), "%s/%s/" APPLIANCE_NVIDIA_INDEX, d,
+	    APPLIANCE_NVIDIA_NAME);
+	puts_to(p, "the test nvidia repo\n", 0644);
+	(void)snprintf(cmd, sizeof(cmd), "signify -S -s '%s' -m '%s' -x "
+	    "'%s.sig'", KF_SEC, p, p);
+	if (system(cmd) != 0)
+		errx(1, "%s: not signed", p);
 	/* The VM kernels, signed with the TEST kernel key. */
 	(void)snprintf(p, sizeof(p), "%s/%s", d, APPLIANCE_KERNELS_NAME);
 	if (kernels_fixture(p, 2, 4096, 'k', NULL) != 0)
@@ -3598,14 +3608,16 @@ out:
  * first, then every package, from the worlds' repo bound in, and by
  * --repo too (UPDATED_R).
  */
-#define MIRROR_R	"-R /.swmrepo -R https://mirror.lan/current " \
+/* The worlds' repo and NVIDIA's beside it, bound in: every xbps's first. */
+#define OWN_R		"-R /.swmrepo -R /.swmnvidia"
+#define MIRROR_R	OWN_R " -R https://mirror.lan/current " \
 			"-R https://mirror.lan/current/nonfree"
 
 /*
  * update's second line is every package, the repos alone; its third is
  * -Sy, the session essentials after the repos (answer_essentials, the
  * list fill uses): built here from the same list, so a tool that joins
- * it changes no test.  repos is each line's repos, "-R /.swmrepo" or
+ * it changes no test.  repos is each line's repos, OWN_R or
  * MIRROR_R; before, what the root's /added held already (add's lines),
  * or "".
  */
@@ -3626,7 +3638,7 @@ updated(const char *before, const char *repos)
 		errx(1, "updated: the essentials overflow the line");
 	return (buf);
 }
-#define UPDATED		updated("", "-R /.swmrepo")
+#define UPDATED		updated("", OWN_R)
 #define UPDATED_R	updated("", MIRROR_R)
 
 /* Where the stand-in xbps-install lies in a root (SWM_XBPS, the hook). */
@@ -4796,7 +4808,7 @@ add_on_install(const char *espdev, const char *efi, const char *dev,
 	struct stat		 sb;
 	uint64_t		 h0;
 	char			 p3[80], smnt[256], store[300], img[600];
-	char			 pf[600], got[600], fake[300], p[300];
+	char			 pf[600], got[1024], fake[300], p[300];
 	char			 keep[320];
 	char			*av[12];
 	uint8_t			*was = NULL;
@@ -4848,7 +4860,7 @@ add_on_install(const char *espdev, const char *efi, const char *dev,
 	    no_mappers() && store_one_time(store) &&
 	    dev_hash(espdev) == h0 && h0 != 0;
 	ok = ok && root_holds(smnt, master, roots[0], "added", got,
-	    sizeof(got)) && strcmp(got, "-R /.swmrepo htop\n"
+	    sizeof(got)) && strcmp(got, OWN_R " htop\n"
 	    MIRROR_R " htop mpv\n") == 0 &&
 	    !root_holds(smnt, wm[1], roots[2], "added", got, sizeof(got));
 	if (ok)
@@ -4892,7 +4904,7 @@ add_on_install(const char *espdev, const char *efi, const char *dev,
 	    !logged_quiet("lu0", "xbps: done") &&
 	    no_mappers() && store_one_time(store) && dev_hash(espdev) == h0 &&
 	    root_holds(smnt, master, roots[0], "added", got, sizeof(got)) &&
-	    strcmp(got, updated("-R /.swmrepo htop\n" MIRROR_R " htop mpv\n",
+	    strcmp(got, updated(OWN_R " htop\n" MIRROR_R " htop mpv\n",
 	    MIRROR_R)) == 0;
 	/* A package named is add's, not update's. */
 	av[9] = (char *)"htop";
@@ -4966,12 +4978,15 @@ add_on_install(const char *espdev, const char *efi, const char *dev,
 	    root_standin(smnt, wm[2], roots[3]) == 0;
 	/*
 	 * Rescue's root as the packages leave it: its swmtool, and the
-	 * worlds' repo and the VM kernels beside it, here stale (an old
-	 * package): update replaces each whole with the one it laid from.
+	 * worlds' repo, NVIDIA's packages and the VM kernels beside it,
+	 * here stale (an old package): update replaces each whole with the
+	 * one it laid from.
 	 */
 	ok = ok && root_plant(smnt, wm[1], roots[2], APPLIANCE_TOOL_DIR "/"
 	    APPLIANCE_TOOL, "#!/bin/sh\n") == 0 && root_plant(smnt, wm[1],
 	    roots[2], APPLIANCE_REPO_DIR "/" APPLIANCE_REPO_NAME "/old.xbps",
+	    "old\n") == 0 && root_plant(smnt, wm[1], roots[2],
+	    APPLIANCE_REPO_DIR "/" APPLIANCE_NVIDIA_NAME "/old.xbps",
 	    "old\n") == 0 && root_plant(smnt, wm[1], roots[2],
 	    APPLIANCE_REPO_DIR "/" APPLIANCE_KERNELS_NAME "/old.zst",
 	    "old\n") == 0;
@@ -4991,7 +5006,13 @@ add_on_install(const char *espdev, const char *efi, const char *dev,
 	    APPLIANCE_KERNELS_NAME "/index.sig") &&
 	    !root_has(smnt, wm[1], roots[2], APPLIANCE_REPO_DIR "/"
 	    APPLIANCE_KERNELS_NAME "/old.zst") &&
+	    root_holds(smnt, wm[1], roots[2], APPLIANCE_REPO_DIR "/"
+	    APPLIANCE_NVIDIA_NAME "/x86_64-repodata", got, sizeof(got)) &&
+	    strcmp(got, "the test nvidia repo\n") == 0 &&
+	    !root_has(smnt, wm[1], roots[2], APPLIANCE_REPO_DIR "/"
+	    APPLIANCE_NVIDIA_NAME "/old.xbps") &&
 	    !root_has(smnt, wm[1], roots[2], ".swmrepo") &&
+	    !root_has(smnt, wm[1], roots[2], ".swmnvidia") &&
 	    root_holds(smnt, wm[1], roots[2], "added", got, sizeof(got)) &&
 	    strcmp(got, UPDATED_R) == 0;
 	puts_to(pf, "decoy decoy123\n", 0600);
@@ -7571,12 +7592,11 @@ session_add_legs(char *espdev, const char *efi, const char *store,
 	{
 		uint8_t	 m[KEYS_MASTER_LEN];
 		char	 smnt[600], vm2[64], got[900], *sl;
-		const char *const nv = "-R /.swmrepo -R "
+		const char *const nv = OWN_R " -R "
 		    INSTALL_REPO_DEFAULT " -R " INSTALL_REPO_DEFAULT
-		    "/nonfree nvidia>=" INSTALL_NVVER "_1<" INSTALL_NVVER
-		    ".1 mesa-vulkan-nouveau "
-		    "linux-firmware-nvidia wlroots0.20 fontconfig "
-		    "xkeyboard-config nvtop\n";
+		    "/nonfree " INSTALL_NVPKGS " wlroots0.20 fontconfig "
+		    "xkeyboard-config nvtop mesa-vulkan-nouveau "
+		    "linux-firmware-nvidia\n";
 
 		(void)strlcpy(smnt, store, sizeof(smnt));
 		if ((sl = strrchr(smnt, '/')) != NULL)
@@ -7686,7 +7706,7 @@ session_add_legs(char *espdev, const char *efi, const char *store,
 		ok = ok && mount(espdev, efi, "vfat", MS_RDONLY, NULL) == 0;
 		ok = ok && unwrap(efi, users[0], passes[0], m) == 0;
 		(void)umount(efi);
-		want = updated("", "-R /.swmrepo -R " INSTALL_REPO_DEFAULT
+		want = updated("", OWN_R " -R " INSTALL_REPO_DEFAULT
 		    " -R " INSTALL_REPO_DEFAULT "/nonfree");
 		ok = ok && in_store(store, c[0], "session_image", "ab", own,
 		    sizeof(own)) && root_holds(smnt, m, own, "added", got,
@@ -8922,7 +8942,7 @@ add_session(char *espdev, const char *efi, const char *smnt,
 	ok = ok && run_log("las0", NULL, NULL, av) == 0 &&
 	    logged("las0", "chromium: ok\n") && no_mappers() &&
 	    root_holds(smnt, master, lab[0][0], "added", got, sizeof(got)) &&
-	    strcmp(got, "-R /.swmrepo chromium\n") == 0 &&
+	    strcmp(got, OWN_R " chromium\n") == 0 &&
 	    !root_has(smnt, master, root, "added") &&
 	    !root_has(smnt, master, lab[0][1], "added");
 	/*
@@ -8935,7 +8955,7 @@ add_session(char *espdev, const char *efi, const char *smnt,
 	ok = ok && run_log("las3", NULL, NULL, av) == 0 &&
 	    logged("las3", "world is open, read-only, at /mnt/marco\n");
 	b = ok ? slurp("/mnt/marco/root/added", &bl) : NULL;
-	ok = ok && b != NULL && strcmp((char *)b, "-R /.swmrepo chromium\n") ==
+	ok = ok && b != NULL && strcmp((char *)b, OWN_R " chromium\n") ==
 	    0 && access("/mnt/marco/home", F_OK) != 0 &&
 	    (fd = open("/mnt/marco/root/w", O_WRONLY | O_CREAT | O_CLOEXEC,
 	    0600)) < 0 && errno == EROFS;
@@ -9567,6 +9587,14 @@ release_refused(struct built *b)
 			    0, 0, "worlds' repo" },
 			{ APPLIANCE_REPO_NAME "/x86_64-repodata", LINK, NULL,
 			    0, 0, "worlds' repo" },
+			/* NVIDIA's: its index gone, or not what was signed. */
+			{ APPLIANCE_NVIDIA_NAME "/" APPLIANCE_NVIDIA_INDEX,
+			    GONE, NULL, 0, 0, "NVIDIA's packages" },
+			{ APPLIANCE_NVIDIA_NAME "/" APPLIANCE_NVIDIA_INDEX,
+			    PUT, "another repo\n", 13, 0644,
+			    "NVIDIA's packages" },
+			{ APPLIANCE_NVIDIA_NAME "/" APPLIANCE_NVIDIA_INDEX
+			    ".sig", GONE, NULL, 0, 0, "NVIDIA's packages" },
 			{ APPLIANCE_IMAGE, PUT, "short", 5, 0644,
 			    APPLIANCE_IMAGE },
 			{ APPLIANCE_IMAGE, LINK, NULL, 0, 0, APPLIANCE_IMAGE },

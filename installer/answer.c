@@ -41,11 +41,14 @@
 #include <string.h>
 #include <sys/stat.h>
 
-/* The kernels' NVIDIA driver version (mk/cc.mk NVPIN_CFLAGS): no default. */
-#ifndef INSTALL_NVVER
-#error "INSTALL_NVVER: build with NVPIN_CFLAGS (mk/cc.mk)"
+/*
+ * NVIDIA's packages of the kernels' driver version, each its pkgver
+ * (kernel/nvidia/packages, mk/cc.mk NVPIN_CFLAGS): no default.
+ */
+#ifndef INSTALL_NVPKGS
+#error "INSTALL_NVPKGS: build with NVPIN_CFLAGS (mk/cc.mk)"
 #endif
-_Static_assert(sizeof(INSTALL_NVVER) > 1, "INSTALL_NVVER: no version");
+_Static_assert(sizeof(INSTALL_NVPKGS) > 1, "INSTALL_NVPKGS: no packages");
 
 /*
  * Value validators.  Every answer value flows into a root command or a
@@ -559,7 +562,7 @@ static const struct install_shape_def	shape_defs[INSTALL_SHAPES] = {
 	    "none",	NULL,		"*" },
 	{ "browser",	"shell,firefox",	"",		"firefox",
 	    "full",	"graphics",	NULL },
-	{ "egpu",	"shell,nvidia",		"",		"foot",
+	{ "egpu",	"shell,nvidia-egpu", "",		"foot",
 	    "none",	"egpu",		NULL },
 };
 
@@ -687,6 +690,17 @@ v_isolation(const char *s)
  * one is, from the Void repo: the one list.  They will never be exactly
  * right; per-user environments come later.
  */
+/*
+ * NVIDIA's stack, for a VM given a whole NVIDIA GPU: NVIDIA's user side,
+ * each package by the pkgver the release carries (INSTALL_NVPKGS:
+ * nvidia, its kernel side kept out by ROOT_NVIDIA_IGNORE, nvidia-smi and
+ * libcuda its; nvidia-libs), or the fill fails: the guest finds no
+ * other.  What the compositor links, and nvtop, the card watched
+ * (212 KB; the OpenCL ICD, 83 MB, and the toolkit stay out, a home's if
+ * wanted).
+ */
+#define PKGSET_NVIDIA	INSTALL_NVPKGS " wlroots0.20 fontconfig " \
+	"xkeyboard-config nvtop"
 static const struct {
 	const char	*name;
 	const char	*packages;	/* space-separated */
@@ -715,18 +729,16 @@ static const struct {
 	    "man-pages mdocml file htop lsof strace iputils bind-utils openssh "
 	    "jq zip unzip psmisc procps-ng pciutils usbutils tree ripgrep" },
 	/*
-	 * A VM given a whole NVIDIA GPU: NVIDIA's user side (nvidia, its
-	 * kernel side kept out by ROOT_NVIDIA_IGNORE; nvidia-smi and
-	 * libcuda are its), nouveau's if that is not the guest kernel's
-	 * version, what the compositor links, and nvtop, the card watched
-	 * (212 KB; the OpenCL ICD, 83 MB, and the toolkit stay out, a
-	 * home's if wanted).  nvidia is the kernels' driver version, any
-	 * revision of it (xbps's pattern), or the fill fails: the guest
-	 * finds no other.
+	 * A VM given a whole NVIDIA GPU: NVIDIA's stack (PKGSET_NVIDIA)
+	 * and nouveau's, if that is not the guest kernel's version.
 	 */
-	{ "nvidia",		"nvidia>=" INSTALL_NVVER "_1<" INSTALL_NVVER ".1 "
-	    "mesa-vulkan-nouveau linux-firmware-nvidia "
-	    "wlroots0.20 fontconfig xkeyboard-config nvtop" },
+	{ "nvidia",		PKGSET_NVIDIA " mesa-vulkan-nouveau "
+	    "linux-firmware-nvidia" },
+	/*
+	 * An eGPU's disposable: NVIDIA's stack alone, since its guest halts
+	 * when that is not there and never falls to nouveau.
+	 */
+	{ "nvidia-egpu",	PKGSET_NVIDIA },
 };
 
 /* The session essentials (install.h): world roots and byol both. */

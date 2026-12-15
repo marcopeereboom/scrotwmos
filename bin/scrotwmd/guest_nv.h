@@ -44,6 +44,10 @@
 
 /* Where the root's libraries and the firmware are looked for. */
 #define GNV_EGL		"usr/lib/libEGL_nvidia.so."
+/* What finds NVIDIA's EGL: glvnd's vendor file, and GBM's platform. */
+#define GNV_EGL_VENDOR	"usr/share/glvnd/egl_vendor.d/10_nvidia.json"
+#define GNV_EGL_GBM	\
+	"usr/share/egl/egl_external_platform.d/15_nvidia_gbm.json"
 #define GNV_FIRMWARE	"lib/firmware/nvidia/"
 #define GNV_NVK		"usr/share/vulkan/icd.d/nouveau_icd.x86_64.json"
 #define GNV_PCI		"bus/pci/devices"
@@ -85,10 +89,10 @@ int	gnv_probe_take(int oldroot);
 
 /*
  * The kernel driver's version, read from proc's GNV_VERSION into ver;
- * then the root's GNV_EGL<version>, a regular file looked up under the
- * root by no link at all.  0 when they agree, the version in ver; -1
- * with one line said: the root has not NVIDIA's stack, and the GPU is
- * nouveau's.
+ * then the root's GNV_EGL<version>, GNV_EGL_VENDOR and GNV_EGL_GBM,
+ * regular files looked up under the root by no link at all.  0 when
+ * they agree and are there, the version in ver; -1 with one line said:
+ * the root has not NVIDIA's stack, and the GPU is nouveau's.
  */
 int	gnv_libs(int proc, int root, char *ver, size_t len);
 

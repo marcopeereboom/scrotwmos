@@ -1602,10 +1602,10 @@ own_repo(const char *esp, int kernels, char **p)
 	}
 	own = hook(esp, kernels ? "SWM_KERNELS" : "SWM_OWN_REPO", *p, kernels ?
 	    "VM kernels are" : "worlds' repo is");
-	if ((kernels ? kernels_is(own) : repo_is(own)) != 0) {
+	if ((kernels ? kernels_is(own) : own_is(own)) != 0) {
 		warnx("%s: %s", own, kernels ? "no VM kernels beside swmtool "
-		    "(make release)" : "no worlds' repo beside swmtool (agent, "
-		    "rescue swmtool)");
+		    "(make release)" : "no worlds' repo, or NVIDIA's packages "
+		    "beside it, beside swmtool (agent, rescue swmtool)");
 		return (NULL);
 	}
 	return (own);
@@ -4439,10 +4439,8 @@ sess_add(struct sess_in *in, int espfd, int sfd, const uint8_t *master,
 	}
 	/*
 	 * Each new shape's root, as the install makes it (appliance_worlds).
-	 * XXX: an update fills no shape's root again, so a release with a
-	 * new NVIDIA driver leaves the egpu shape's libraries the old
-	 * version: its guest halts (swm_gpu=egpu) till the image is made
-	 * again.
+	 * An update's -Syu takes it as every root of the world (conf_take),
+	 * NVIDIA's packages to the release's pin (add_xbps_run).
 	 */
 	for (j = 0; (d = answer_shape_def(j)) != NULL; j++) {
 		if (got[j].name == NULL)
@@ -6729,14 +6727,33 @@ add_at(char *p, const char *mnt, const char *rel)
 	return (p);
 }
 
-/* Where the worlds' repo is in add's jail, read-only. */
+/* Where the worlds' repo is in add's jail, read-only; NVIDIA's beside. */
 #define ADD_OWN_AT	"/.swmrepo"
+#define ADD_NV_AT	"/.swmnvidia"
+
+/*
+ * The directory from bound at at, a directory of the root's own made
+ * when it is not there, read-only.  0, or -1.
+ */
+static int
+add_ro(const char *from, const char *at)
+{
+	struct stat	ds;
+
+	if ((mkdir(at, 0755) != 0 && errno != EEXIST) || lstat(at, &ds) != 0 ||
+	    !S_ISDIR(ds.st_mode) || mount(from, at, NULL, MS_BIND, NULL) != 0 ||
+	    mount(NULL, at, NULL, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID |
+	    MS_NODEV, NULL) != 0)
+		return (-1);
+	return (0);
+}
 
 /*
  * Pid 1 of its own: the root at mnt made /, and nothing of rescue left
  * in sight but its resolver, read-only, and own, the worlds' repo, when
- * there is one, read-only at ADD_OWN_AT (the caller removes the mount
- * point after); a fresh /dev of the four nodes sb (rescue's) and the fd
+ * there is one, read-only at ADD_OWN_AT, and NVIDIA's packages beside it
+ * (nvidia_of) at ADD_NV_AT (the caller removes the mount points after);
+ * a fresh /dev of the four nodes sb (rescue's) and the fd
  * links; a read-only proc of this pid namespace's processes alone
  * (subset=pid); no /sys.  0, or -1.
  */
@@ -6766,11 +6783,9 @@ add_jail(const char *mnt, const struct stat sb[4], const char *own)
 	    "/proc"), "proc", MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC,
 	    "subset=pid") != 0)
 		return (-1);
-	if (own != NULL && ((mkdir(add_at(p, mnt, ADD_OWN_AT), 0755) != 0 &&
-	    errno != EEXIST) || lstat(p, &ds) != 0 || !S_ISDIR(ds.st_mode) ||
-	    mount(own, p, NULL, MS_BIND, NULL) != 0 || mount(NULL, p, NULL,
-	    MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV, NULL) !=
-	    0))
+	if (own != NULL && (add_ro(own, add_at(p, mnt, ADD_OWN_AT)) != 0 ||
+	    nvidia_of(own, q, sizeof(q)) != 0 || add_ro(q, add_at(p, mnt,
+	    ADD_NV_AT)) != 0))
 		return (-1);
 	for (i = 0; i < 4; i++)
 		st |= mknod(add_at(p, mnt, add_node[i]), S_IFCHR | 0666,
@@ -6874,12 +6889,13 @@ static int
 add_xbps_run(struct add_in *in, const char *mnt, const char *how,
     char *const *pkg, size_t npkg)
 {
-	const char	**av;
-	char		  at[PATH_MAX], nonfree[ADD_CONF_MAX];
-	size_t		  n = 0;
-	int		  rc;
+	static const char *const	  bound[] = { ADD_OWN_AT, ADD_NV_AT };
+	const char			**av;
+	char				  at[PATH_MAX], nonfree[ADD_CONF_MAX];
+	size_t				  n = 0, i;
+	int				  rc;
 
-	if ((av = calloc(npkg + 9, sizeof(*av))) == NULL) {
+	if ((av = calloc(npkg + 11, sizeof(*av))) == NULL) {
 		warn("calloc");
 		return (-1);
 	}
@@ -6888,9 +6904,13 @@ add_xbps_run(struct add_in *in, const char *mnt, const char *how,
 	/*
 	 * Ours, the agent and swmtool, from the worlds' repo, bound in:
 	 * first, so no mirror's package of the same name stands in for it.
+	 * NVIDIA's pinned packages second: a mirror's newer nvidia does not
+	 * stand in for the release's.
 	 */
 	av[n++] = "-R";
 	av[n++] = ADD_OWN_AT;
+	av[n++] = "-R";
+	av[n++] = ADD_NV_AT;
 	if (in->repo != NULL) {
 		(void)snprintf(nonfree, sizeof(nonfree), "%s/nonfree", in->repo);
 		av[n++] = "-R";
@@ -6901,12 +6921,13 @@ add_xbps_run(struct add_in *in, const char *mnt, const char *how,
 	memcpy(av + n, pkg, (npkg + 1) * sizeof(*av));
 	rc = jail_exec(mnt, NULL, in->own, av, ADD_CAPS_KEEP, "add",
 	    "root: xbps-install");
-	/* Its mount point: the jail's namespace and the bind are gone. */
-	if ((size_t)snprintf(at, sizeof(at), "%s%s", mnt, ADD_OWN_AT) >=
-	    sizeof(at) || (rmdir(at) != 0 && errno != ENOENT)) {
-		warn("%s", at);
-		rc = -1;
-	}
+	/* Its mount points: the jail's namespace and the binds are gone. */
+	for (i = 0; i < sizeof(bound) / sizeof(bound[0]); i++)
+		if ((size_t)snprintf(at, sizeof(at), "%s%s", mnt, bound[i]) >=
+		    sizeof(at) || (rmdir(at) != 0 && errno != ENOENT)) {
+			warn("%s", at);
+			rc = -1;
+		}
 	free(av);
 	return (rc);
 }
@@ -7537,11 +7558,11 @@ out:
 }
 
 /*
- * Rescue's root (its swmtool there, a package's) has the worlds' repo and
- * the VM kernels beside it replaced by in's, the ones this update laid
- * from, so the roots and kernel stores rescue makes take the same -- one
- * lost or half made is laid anew.  Another root: nothing.  0, or -1
- * said.
+ * Rescue's root (its swmtool there, a package's) has the worlds' repo,
+ * NVIDIA's packages and the VM kernels beside it replaced by in's, the
+ * ones this update laid from, so the roots and kernel stores rescue
+ * makes take the same -- one lost or half made is laid anew.  Another
+ * root: nothing.  0, or -1 said.
  */
 static int
 add_repo_refresh(struct add_in *in, const char *mnt)
@@ -7563,6 +7584,8 @@ add_repo_refresh(struct add_in *in, const char *mnt)
 		return (-1);
 	}
 	rc = fill_repo_copy(fd, mnt, in->own, APPLIANCE_REPO_NAME) != 0 ||
+	    nvidia_of(in->own, p, sizeof(p)) != 0 ||
+	    fill_repo_copy(fd, mnt, p, APPLIANCE_NVIDIA_NAME) != 0 ||
 	    fill_repo_copy(fd, mnt, in->kernels, APPLIANCE_KERNELS_NAME) != 0 ?
 	    -1 : 0;
 	(void)close(fd);
@@ -8698,8 +8721,14 @@ byol_session(const char *esp, const char *efi, const char *passfile,
 	b.tool = hook(b.esp, "SWM_FILL", self, "roots are filled by");
 	b.own = hook(b.esp, "SWM_OWN_REPO", own, "worlds' repo is");
 	b.kernels = hook(b.esp, "SWM_KERNELS", kern, "VM kernels are");
-	if (access(b.own, F_OK) != 0 || repo_is(b.own) != 0)
+	/* None beside swmtool: the mirror's alone; one there must be whole. */
+	if (access(b.own, F_OK) != 0)
 		b.own = NULL;
+	else if (own_is(b.own) != 0) {
+		warnx("%s: not a release's worlds' repo and NVIDIA's packages",
+		    b.own);
+		goto out;
+	}
 	if (esp == NULL) {
 		b.root = "";
 		b.cgroot = SESSION_CGROUP_ROOT;

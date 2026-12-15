@@ -137,7 +137,7 @@ $(PROG_FILE): | $(PROGDIR)
 $(B)/net_dhcp.o: CFLAGS += -DSWM_DOM0_DHCP
 # The nvidia set's version, the kernels' (mk/cc.mk): made again with it.
 $(B)/answer.o: CFLAGS += $(NVPIN_CFLAGS)
-$(B)/answer.o: $(NVPIN)
+$(B)/answer.o: $(NVPIN) $(NVPKGS_PIN)
 $(APP_OBJ): CFLAGS += $(KEY_CFLAGS)
 $(APP_OBJ): appliance.c $(call value_file,$(PROG_FILE).release,RELEASE_STAMP) \
     $(MKDEPS) | $(PROGDIR)

@@ -18,10 +18,11 @@
  * xbps_standin -- the root's own xbps-install, as test_appliance lays it
  * in a world root for swmtool add, which runs it in its sandbox:
  *
- *   xbps_standin -Syu [-R <url>] -R /.swmrepo [<pkg> ...]
- *   xbps_standin -Sy [-R <url>] -R /.swmrepo <pkg> ...
+ *   xbps_standin -Syu -R /.swmrepo -R /.swmnvidia [-R <url>] [<pkg> ...]
+ *   xbps_standin -Sy -R /.swmrepo -R /.swmnvidia [-R <url>] <pkg> ...
  *	(update's essentials: install alone)
- *	(no pkg: swmtool update-root; /.swmrepo: the worlds' repo, bound in)
+ *	(no pkg: swmtool update-root; /.swmrepo: the worlds' repo, bound in;
+ *	/.swmnvidia: NVIDIA's packages beside it, bound in)
  *
  * Static, so it runs in a root with no libc of its own.  First it holds
  * the sandbox to what it must be, and says which check fails: / is the
@@ -183,13 +184,24 @@ main(int argc, char **argv)
 	 * and read-only: no write reaches the release.
 	 */
 	for (i = 2; i + 1 < argc && strcmp(argv[i], "-R") == 0; i += 2) {
-		if (strcmp(argv[i + 1], "/.swmrepo") != 0)
-			continue;
-		if (access("/.swmrepo/x86_64-repodata", R_OK) != 0)
+		if (strcmp(argv[i + 1], "/.swmrepo") == 0 &&
+		    access("/.swmrepo/x86_64-repodata", R_OK) != 0)
 			no("the worlds' repo is not in the jail");
-		if (open("/.swmrepo/w", O_WRONLY | O_CREAT, 0644) >= 0 ||
-		    errno != EROFS)
+		if (strcmp(argv[i + 1], "/.swmrepo") == 0 &&
+		    (open("/.swmrepo/w", O_WRONLY | O_CREAT, 0644) >= 0 ||
+		    errno != EROFS))
 			no("the worlds' repo takes a write");
+		/* NVIDIA's, second: the same. */
+		if (strcmp(argv[i + 1], "/.swmnvidia") == 0 && (i != 4 ||
+		    strcmp(argv[3], "/.swmrepo") != 0))
+			no("NVIDIA's repo is not second, after the worlds'");
+		if (strcmp(argv[i + 1], "/.swmnvidia") == 0 &&
+		    access("/.swmnvidia/x86_64-repodata", R_OK) != 0)
+			no("NVIDIA's repo is not in the jail");
+		if (strcmp(argv[i + 1], "/.swmnvidia") == 0 &&
+		    (open("/.swmnvidia/w", O_WRONLY | O_CREAT, 0644) >= 0 ||
+		    errno != EROFS))
+			no("NVIDIA's repo takes a write");
 	}
 	if (unlink("/broke") == 0) {
 		printf("xbps: broke\n");

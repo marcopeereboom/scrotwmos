@@ -338,9 +338,9 @@ byol_release_why(const char *rel, int sessions)
 	if (!sessions)
 		return (0);
 	(void)snprintf(p, sizeof(p), "%s/" APPLIANCE_REPO_NAME, rel);
-	if (repo_is(p) != 0) {
-		warnx("%s: worlds' repo is not there, for sessions' "
-		    "roots", p);
+	if (own_is(p) != 0) {
+		warnx("%s: worlds' repo or NVIDIA's packages beside it "
+		    "not there, for sessions' roots", p);
 		return (-1);
 	}
 	(void)snprintf(p, sizeof(p), "%s/" APPLIANCE_KERNELS_NAME, rel);

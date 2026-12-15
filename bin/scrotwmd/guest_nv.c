@@ -120,10 +120,28 @@ gnv_version(const char *line, char *ver, size_t len)
 	return (-1);
 }
 
+/*
+ * The root's regular file rel, looked up by no link at all: 0, or -1 with
+ * one line said, why and rel.
+ */
+static int
+gnv_file(int root, const char *rel, const char *why)
+{
+	struct stat	st;
+	int		fd, ok;
+
+	fd = gnv_lookup(root, rel, O_PATH, RESOLVE_NO_SYMLINKS);
+	ok = fd != -1 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
+	if (!ok)
+		gnv_say(why, rel, fd == -1 ? errno : 0);
+	if (fd != -1)
+		(void)close(fd);
+	return (ok ? 0 : -1);
+}
+
 int
 gnv_libs(int proc, int root, char *ver, size_t len)
 {
-	struct stat	st;
 	char		buf[512], path[GNV_LINE];
 	ssize_t		n;
 	int		fd;
@@ -141,16 +159,13 @@ gnv_libs(int proc, int root, char *ver, size_t len)
 		gnv_say("no NVIDIA driver", "its version unreadable", 0);
 		return (-1);
 	}
+	/* The library of the driver's version, then what finds it. */
 	(void)snprintf(path, sizeof(path), "%s%s", GNV_EGL, ver);
-	fd = gnv_lookup(root, path, O_PATH, RESOLVE_NO_SYMLINKS);
-	if (fd == -1 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-		gnv_say("the root's NVIDIA libraries are not the driver's",
-		    path, fd == -1 ? errno : 0);
-		if (fd != -1)
-			(void)close(fd);
+	if (gnv_file(root, path, "the root's NVIDIA libraries are not the "
+	    "driver's") != 0 || gnv_file(root, GNV_EGL_VENDOR, "the root has "
+	    "not NVIDIA's EGL loader file") != 0 || gnv_file(root, GNV_EGL_GBM,
+	    "the root has not NVIDIA's EGL loader file") != 0)
 		return (-1);
-	}
-	(void)close(fd);
 	return (0);
 }
 

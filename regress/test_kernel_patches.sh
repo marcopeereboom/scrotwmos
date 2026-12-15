@@ -165,41 +165,67 @@ done
 [ $_n = 0 ] && pass "every NVIDIA patch checks a line it adds" ||
     fail "$_n NVIDIA patches do not check a line they add"
 
-# The build's version check (the Makefile's nvidia_pin_said), on an
-# xbps-install and xbps-query of our own first in PATH, so no mirror is
-# read: MIRROR's index synced into the check's own root and read from it;
-# the mirror's nvidia at the pin's version passes, another refuses, and with
-# no MIRROR given the default mirror is the one asked.
+# NVIDIA's packages the release carries (the Makefile's NVSTORE), from a
+# mirror of our own (file://), so no network is read: each package of
+# the pin fetched and held to its sha256, then indexed and the index
+# signed by the TEST kernel key; a fetched sum that is not the pin's, a
+# cached package that is not, and a mirror without the pkgver each stop
+# it, said; a pin of another version stops the make before anything runs.
 _w=$(mktemp -d "${TMPDIR:-/tmp}/tkp.XXXXXX")
 _v=$(cut -d' ' -f1 "$ROOT/kernel/nvidia/upstream")
-_def=$(sed -n 's/^MIRROR ?= //p' "$ROOT/Makefile")
-pin_said() {
-	printf '#!/bin/sh\necho "$*" > %s/sync\n' "$_w" > "$_w/xbps-install"
-	printf '#!/bin/sh\necho "$*" > %s/args\necho %s\n' "$_w" "$1" \
-	    > "$_w/xbps-query"
-	chmod 0755 "$_w/xbps-install" "$_w/xbps-query"
-	env -u MAKEFLAGS -u MFLAGS -u MIRROR PATH="$_w:$PATH" make -s \
-	    -C "$ROOT" BUILDDIR="$_w/b" MUSLROOT="$_w/m" $2 \
-	    --eval 'tkp_pin: ; $(nvidia_pin_said)' tkp_pin 2>&1 | grep '^kernel:'
+_zero=$(head -c 64 /dev/zero | tr '\0' 0)
+mkdir -p "$_w/mirror/nonfree" "$_w/p/usr/share/doc"
+: > "$_w/pin"
+for _p in "nvidia-${_v}_1" "nvidia-libs-${_v}_1"; do
+	echo "$_p" > "$_w/p/usr/share/doc/$_p"
+	(cd "$_w/p" && xbps-create -A x86_64 -n "$_p" -s test . >/dev/null) &&
+	    mv "$_w/p/$_p.x86_64.xbps" "$_w/mirror/nonfree/" &&
+	    echo "$_p $(sha256sum < "$_w/mirror/nonfree/$_p.x86_64.xbps" |
+	    cut -d' ' -f1)" >> "$_w/pin"
+done
+_ix="$_w/rel/nvidia/x86_64-repodata"
+_dl="$_w/k/dl/nvidia/nvidia-${_v}_1.x86_64.xbps"
+store() {
+	env -u MAKEFLAGS -u MFLAGS make -s -C "$ROOT" BUILDDIR="$_w/b" \
+	    MUSLROOT="$_w/m" KCACHE="$_w/k" RELEASE_OUT="$_w/rel" \
+	    RELEASE_KEY=test KPIN="$_w/kpin" MIRROR="file://$_w/mirror" \
+	    NVPKGS_PIN="$1" "$_ix.sig" 2>&1
 }
-pin_said "nvidia-${_v}_1" MIRROR=http://mirror.test/current |
-    grep -q "nvidia $_v is http://mirror.test/current's (nvidia-${_v}_1)" &&
-    pass "the version check passes the mirror's nvidia $_v" ||
-    fail "the version check refused the mirror's nvidia $_v"
-grep -qxF -- "-S -i -r $_w/b/kernel/nvpin -R http://mirror.test/current/nonfree" \
-    "$_w/sync" &&
-    grep -qF -- "-i -r $_w/b/kernel/nvpin -R" "$_w/args" &&
-    pass "the version check syncs MIRROR's index into its own root, reads it" ||
-    fail "the version check read an index it did not sync from MIRROR"
-pin_said "nvidia-0.0.1_1" MIRROR=http://mirror.test/current |
-    grep -q "has 'nvidia-0.0.1_1', the graft is nvidia $_v" &&
-    pass "the version check refuses another nvidia" ||
-    fail "the version check passed another nvidia"
-[ -n "$_def" ] && pin_said "nvidia-${_v}_1" "" |
-    grep -qF "nvidia $_v is $_def's (nvidia-${_v}_1)" &&
-    grep -qF -- "--repository=$_def/nonfree" "$_w/args" &&
-    pass "with no MIRROR the version check asks the default mirror" ||
-    fail "with no MIRROR the version check did not ask the default"
+store "$_w/pin" > "$_w/out" &&
+    [ "$(XBPS_ARCH=x86_64 xbps-query -i --repository="$_w/rel/nvidia" \
+    -s nvidia 2>/dev/null | wc -l)" = 2 ] &&
+    signify -Vq -p "$ROOT/regress/signify/test-kernel.pub" -m "$_ix" \
+    -x "$_ix.sig" &&
+    pass "the release's NVIDIA packages: the pin's, indexed, signed" ||
+    fail "the release's NVIDIA packages not made: $(tail -n 2 "$_w/out")"
+# A cached package not the pin's (the pin moved, the pkgver kept):
+# removed at the index, said, and fetched again at the next make.
+echo x >> "$_dl"
+touch "$_w/pin"
+! store "$_w/pin" > "$_w/out" &&
+    grep -q "^nvidia: $_dl removed: the next make fetches it again" \
+    "$_w/out" && [ ! -e "$_dl" ] && store "$_w/pin" > "$_w/out" &&
+    [ -e "$_dl" ] &&
+    pass "a cached package not the pin's: removed, said, fetched again" ||
+    fail "a cached package not the pin's: $(tail -n 2 "$_w/out")"
+sed "1s/ .*/ $_zero/" "$_w/pin" > "$_w/pin.bad"
+rm -rf "$_w/k"
+! store "$_w/pin.bad" > "$_w/out" &&
+    grep -q "^nvidia: nvidia-${_v}_1: sha256 .*, the pin's $_zero" \
+    "$_w/out" && [ ! -e "$_dl" ] &&
+    pass "a fetched package not the pin's: refused, said, not kept" ||
+    fail "a fetched package not the pin's: $(tail -n 2 "$_w/out")"
+sed "1s/_1 /_2 /" "$_w/pin" > "$_w/pin.gone"
+! store "$_w/pin.gone" > "$_w/out" &&
+    grep -q "has no nvidia-${_v}_2: a mirror keeps its newest nvidia" \
+    "$_w/out" &&
+    pass "a pkgver the mirror has not: refused, said" ||
+    fail "a pkgver the mirror has not: $(tail -n 2 "$_w/out")"
+printf 'nvidia-0.0.1_1 %s\n' "$_zero" > "$_w/pin.other"
+! store "$_w/pin.other" > "$_w/out" &&
+    grep -q "nvidia-0.0.1_1 is not NVIDIA $_v" "$_w/out" &&
+    pass "a pinned package of another version stops the make" ||
+    fail "a pinned package of another version: $(tail -n 2 "$_w/out")"
 rm -rf "$_w"
 
 # NVIDIA's SDK headers (the Makefile's NVSDK) follow the pin, its version

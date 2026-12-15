@@ -4123,6 +4123,10 @@ asks
 .It Pa /usr/local/release/kernels
 in rescue's root: the release's VM kernels, for the worlds it adds;
 update-root replaces it with the kernels it laid
+.It Pa /usr/local/release/nvidia
+in rescue's root: the NVIDIA packages the release carries, of its
+kernels' driver version; a fill and an update take them before a
+mirror's, and update-root replaces it with the ones it laid from
 .It Pa /scrotwmos
 in rescue, dom0's tree, read-only: ttvm
 .Cm place

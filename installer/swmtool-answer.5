@@ -399,13 +399,19 @@ Package sets, separated by commas, each once:
 .Li documents
 (mupdf),
 .Li nvidia ,
+.Li nvidia-egpu ,
 and
 .Li rescue .
 .Li nvidia
-is what a VM given a whole NVIDIA GPU needs.
-Its nvidia package is the version of the NVIDIA driver the release's
-kernels build, any revision of it; a mirror without that version fails
-the install.
+is what a VM given a whole NVIDIA GPU needs;
+.Li nvidia-egpu
+is the same without nouveau's packages, for the
+.Li egpu
+shape.
+Their NVIDIA packages are the ones the release carries, of the version
+of the NVIDIA driver the release's kernels build; xbps takes them before
+a mirror's.
+A release that does not carry them fails the install.
 The wizard adds it to the VM that takes one.
 The default is
 .Li shell ,
@@ -555,7 +561,7 @@ and
 for
 .Li browser ,
 and
-.Li shell,nvidia
+.Li shell,nvidia-egpu
 for
 .Li egpu .
 .It Ic shape_apps Ns Bq Ar shape

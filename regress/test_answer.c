@@ -846,14 +846,14 @@ test_world_sessions(void)
 	/* An eGPU's shape: a dom0 with Thunderbolt on, its defaults. */
 	tally_check(parse(D W4 "thunderbolt = yes\n"
 	    "world_disposables[ab] = egpu\n", &ans) == 0 &&
-	    streq(answer_shape(&ans, "egpu")->packages, "shell,nvidia") &&
+	    streq(answer_shape(&ans, "egpu")->packages, "shell,nvidia-egpu") &&
 	    streq(answer_shape(&ans, "egpu")->program, "foot") &&
 	    refused_with(D W4 "world_disposables[ab] = egpu\n",
 	    "egpu: Thunderbolt is off here") &&
 	    refused_with(D W4 "thunderbolt = no\n"
 	    "world_disposables[ab] = egpu\n", "Thunderbolt is off here") &&
 	    !parses(D "world[egpu] = ab\nworld_users[egpu] = a,b\n"),
-	    "egpu: a dom0's with thunderbolt yes, shell,nvidia and foot; "
+	    "egpu: a dom0's with thunderbolt yes, shell,nvidia-egpu and foot; "
 	    "refused without thunderbolt, why said, and as a world's name");
 	answer_free(&ans);
 #undef V2

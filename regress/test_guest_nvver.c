@@ -160,6 +160,8 @@ versions(void)
 	    "  Thu Jan  1 00:00:00 UTC 1970\nGCC version:  gcc version "
 	    "14.2.1 20250405 (GCC)\n");
 	put("root/usr/lib/libEGL_nvidia.so." VER, "ELF");
+	put("root/" GNV_EGL_VENDOR, "{}");
+	put("root/" GNV_EGL_GBM, "{}");
 	mk("root/lib");
 	mk("root/lib/firmware");
 	mk("root/lib/firmware/nvidia");
@@ -170,6 +172,22 @@ versions(void)
 	tally_check(gnv_check(proc, root, ver, sizeof(ver)) == 0 &&
 	    strcmp(ver, VER) == 0 && said[0] == '\0',
 	    "check: the driver, the libraries and the firmware one version");
+
+	/* Each loader file gone: refused, named; the libraries alone. */
+	(void)snprintf(p, sizeof(p), "%s/root/" GNV_EGL_VENDOR, top);
+	(void)unlink(p);
+	said[0] = '\0';
+	tally_check(gnv_check(proc, root, ver, sizeof(ver)) == -1 &&
+	    lines() == 1 && strstr(said, GNV_EGL_VENDOR) != NULL,
+	    "check: no EGL vendor file: refused, named, one line");
+	put("root/" GNV_EGL_VENDOR, "{}");
+	(void)snprintf(p, sizeof(p), "%s/root/" GNV_EGL_GBM, top);
+	(void)unlink(p);
+	said[0] = '\0';
+	tally_check(gnv_check(proc, root, ver, sizeof(ver)) == -1 &&
+	    lines() == 1 && strstr(said, GNV_EGL_GBM) != NULL,
+	    "check: no GBM platform file: refused, named, one line");
+	put("root/" GNV_EGL_GBM, "{}");
 
 	(void)snprintf(p, sizeof(p), "%s/root/lib/firmware/nvidia/" VER, top);
 	(void)rmdir(p);
@@ -502,7 +520,7 @@ main(void)
 {
 	char	cmd[128];
 
-	tally_plan(36);
+	tally_plan(38);
 	printf("=== test_guest_nvver ===\n");
 	(void)snprintf(top, sizeof(top), "%s/swmnv.XXXXXX",
 	    getenv("TMPDIR") != NULL ? getenv("TMPDIR") : "/tmp");

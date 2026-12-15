@@ -974,8 +974,8 @@ dmesg -n 1
 
 # The stick's FAT partition (labelled SWMINSTALL, as make install-media
 # labels it), mounted read-only at /run/stick while this runs: the
-# release's VM kernels are on it, not in memory, each checked against
-# their signed index as they are laid (a 2 GiB box holds the rest).
+# release's VM kernels and NVIDIA's packages are on it, not in memory,
+# each checked against its signed index (a 2 GiB box holds the rest).
 # Sticks written from one image are alike: of two, either.
 #
 # A plan on it, on metal: swm/plan, and beside it, if there,
@@ -1009,7 +1009,8 @@ done
 mkdir -p /run/stick
 [ "$_n" -gt 0 ] && mount -t vfat -o ro,nosuid,nodev,noexec,umask=077 \
     "$_dev" /run/stick >> "$LOG" 2>&1 ||
-    failed "the stick (SWMINSTALL) does not mount: the VM kernels are on it"
+    failed "the stick (SWMINSTALL) does not mount: the VM kernels" \
+    "and NVIDIA's packages are on it"
 stick_plan() {
 	[ "$_n" -eq 1 ] || { tell "stick: $_n partitions labelled SWMINSTALL:" \
 	    "no plan read ($(ls /sys/class/block | tr '\n' ' '))"; return 0; }

@@ -36,6 +36,7 @@
 #include "lib/libsession/gpu.h"	/* gpu_scan, gpu_is_net */
 #include "lib/libsession/session.h"	/* SESSION_IMAGE_ROOT, _AGENT_PATH */
 #include "lib/libsession/sysfs.h"	/* sys_line */
+#include "lib/libsignify/verify.h"	/* signify_verify_key: nvidia_is */
 
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -223,6 +224,66 @@ repo_is(const char *dir)
 	return (0);
 }
 
+int
+nvidia_of(const char *own, char *buf, size_t len)
+{
+	const char	*slash = strrchr(own, '/');
+	int		 n;
+
+	if (slash == NULL)
+		return (-1);
+	n = snprintf(buf, len, "%.*s/" APPLIANCE_NVIDIA_NAME,
+	    (int)(slash - own), own);
+	return (n < 0 || (size_t)n >= len ? -1 : 0);
+}
+
+int
+nvidia_is(const char *dir)
+{
+	const uint8_t	*pub;
+	uint8_t		*idx = NULL;
+	size_t		 publen, ilen;
+	char		 why[256];
+	int		 dfd, sfd = -1, rc = -1;
+
+	if ((pub = appliance_kernel_key(&publen)) == NULL)
+		return (-1);
+	if ((dfd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0) {
+		warn("%s", dir);
+		return (-1);
+	}
+	if ((idx = provision_read(dfd, APPLIANCE_NVIDIA_INDEX,
+	    "NVIDIA's packages: index", 1, APPLIANCE_NVIDIA_INDEX_MAX,
+	    &ilen)) == NULL)
+		goto out;
+	if ((sfd = openat(dfd, APPLIANCE_NVIDIA_INDEX ".sig", O_RDONLY |
+	    O_NOFOLLOW | O_CLOEXEC)) < 0) {
+		warn("%s/" APPLIANCE_NVIDIA_INDEX ".sig", dir);
+		goto out;
+	}
+	if (signify_verify_key(pub, publen, sfd, APPLIANCE_NVIDIA_INDEX
+	    ".sig", idx, ilen, why, sizeof(why)) != 0) {
+		warnx("%s: NVIDIA's packages: %s", dir, why);
+		goto out;
+	}
+	rc = 0;
+out:
+	if (sfd >= 0)
+		(void)close(sfd);
+	(void)close(dfd);
+	free(idx);
+	return (rc);
+}
+
+int
+own_is(const char *own)
+{
+	char	nv[PATH_MAX];
+
+	return (repo_is(own) != 0 || nvidia_of(own, nv, sizeof(nv)) != 0 ||
+	    nvidia_is(nv) != 0 ? -1 : 0);
+}
+
 /* Is dir a release's VM kernels, its index a regular file?  0, or -1. */
 int
 kernels_is(const char *dir)
@@ -262,9 +323,9 @@ appliance_media(const char *dir, struct appliance_media *m)
 		goto out;
 	}
 	m->stubsize = (size_t)sb.st_size;
-	if (repo_is(m->repo) != 0) {
-		warnx("%s: worlds' repo is not there (make release)",
-		    m->repo);
+	if (own_is(m->repo) != 0) {
+		warnx("%s: worlds' repo or NVIDIA's packages beside it "
+		    "not there (make release)", m->repo);
 		goto out;
 	}
 	if (kernels_is(m->kernels) != 0) {

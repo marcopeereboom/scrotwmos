@@ -25,7 +25,7 @@ CFLAGS += $(TREE_CFLAGS)
 # The installer's nvidia set, in each test that builds answer.c: a flag
 # of every test here, so each is made again with a new pin.
 CFLAGS += $(NVPIN_CFLAGS)
-MKDEPS += $(NVPIN)
+MKDEPS += $(NVPIN) $(NVPKGS_PIN)
 LDFLAGS += -Wl,--gc-sections -Wl,-z,now
 
 # The invoking desktop's spectrwm variables must not reach a test: with

@@ -324,21 +324,23 @@ read_at(int dirfd, const char *name, size_t *lenp)
 
 /*
  * A root's packages, one command (sh -c, embedded: no file to change
- * under us): <root> <repo> <own> <cache> <package>....  The repo keys this
- * system trusts, then the packages from repo and own (the worlds' repo, a
- * local one; "" for none; first, so no mirror's package of a name of
- * ours stands in for it) into root, fetched into cache: a world's, this
- * system's, so a second world installs locally; a byol's, its own disk's,
- * never the install media's memory.  The root's own repositories are the
- * mirror it was filled from and its nonfree, whose indexes the fill
- * synced: its first xbps-install finds its packages, no -S first.  A
- * local repo (a path) is no repository for the root: Void's default
- * stays.
+ * under us): <root> <repo> <own> <nvidia> <cache> <package>....  The
+ * repo keys this system trusts, then the packages from repo, own (the
+ * worlds' repo, a local one; "" for none; first, so no mirror's package
+ * of a name of ours stands in for it) and nvidia (NVIDIA's packages
+ * beside own, nvidia_of; "" with own; second, so a mirror's newer nvidia
+ * does not stand in for the pinned one) into root, fetched into cache:
+ * a world's, this system's, so a second world installs locally; a
+ * byol's, its own disk's, never the install media's memory.  The root's
+ * own repositories are the mirror it was filled from and its nonfree,
+ * whose indexes the fill synced: its first xbps-install finds its
+ * packages, no -S first.  A local repo (a path) is no repository for the
+ * root: Void's default stays.
  */
 static const char	packages_script[] =
 	"set -eu\n"
-	"root=$1 repo=$2 own=$3 cache=$4\n"
-	"shift 4\n"
+	"root=$1 repo=$2 own=$3 nv=$4 cache=$5\n"
+	"shift 5\n"
 	"mkdir -p \"$root/var/db/xbps/keys\"\n"
 	"cp /var/db/xbps/keys/*.plist \"$root/var/db/xbps/keys/\"\n"
 	"mkdir -p \"$root/etc/xbps.d\"\n"
@@ -350,8 +352,9 @@ static const char	packages_script[] =
 	"esac\n"
 	"printf '" ROOT_NVIDIA_IGNORE "' > "
 	"\"$root/etc/xbps.d/" ROOT_NVIDIA_FILE "\"\n"
-	"xbps-install -S -y -r \"$root\" ${own:+-R \"$own\"} -R \"$repo\" "
-	"-R \"$repo/nonfree\" -c \"$cache\" \"$@\"\n";
+	"xbps-install -S -y -r \"$root\" ${own:+-R \"$own\"} "
+	"${nv:+-R \"$nv\"} -R \"$repo\" -R \"$repo/nonfree\" -c \"$cache\" "
+	"\"$@\"\n";
 
 /*
  * The same packages resolved, nothing installed (xbps-install -n): on
@@ -365,11 +368,12 @@ static const char	packages_script[] =
  */
 static const char	check_script[] =
 	"set -eu\n"
-	"root=$1 repo=$2 own=$3 cache=$4 pin=$5\n"
-	"shift 5\n"
+	"root=$1 repo=$2 own=$3 nv=$4 cache=$5 pin=$6\n"
+	"shift 6\n"
 	"x() {\n"
-	"\txbps-install -y -r \"$root\" ${own:+-R \"$own\"} -R \"$repo\" "
-	"-R \"$repo/nonfree\" -c \"$cache\" \"$@\" 2>&1 >/dev/null\n"
+	"\txbps-install -y -r \"$root\" ${own:+-R \"$own\"} "
+	"${nv:+-R \"$nv\"} -R \"$repo\" -R \"$repo/nonfree\" -c \"$cache\" "
+	"\"$@\" 2>&1 >/dev/null\n"
 	"}\n"
 	"said() {\n"
 	"\tprintf '%s\\n' \"$out\" >&2\n"
@@ -411,10 +415,15 @@ root_packages(const char *script, const char *repo, const char *own,
     const char *mnt, const char *cache, const char *pin)
 {
 	const char	*av[FILL_ARGS_MAX + 1];
-	char		*words = NULL, *set, *p, *setlist;
+	char		*words = NULL, *set, *p, *setlist, nv[PATH_MAX];
 	size_t		 n = 0, i;
 	int		 rc = -1;
 
+	nv[0] = '\0';
+	if (own[0] != '\0' && nvidia_of(own, nv, sizeof(nv)) != 0) {
+		warnx("%s: too long", own);
+		return (-1);
+	}
 	av[n++] = "sh";
 	av[n++] = "-c";
 	av[n++] = script;
@@ -422,6 +431,7 @@ root_packages(const char *script, const char *repo, const char *own,
 	av[n++] = mnt;
 	av[n++] = repo;
 	av[n++] = own;
+	av[n++] = nv;
 	av[n++] = cache;
 	if (pin != NULL)
 		av[n++] = pin;
@@ -860,13 +870,15 @@ static int
 root_session(int rootfd, const char *mnt, const char *own,
     const char *kernels, const char *session, int home, int rescue)
 {
-	char	rel[PATH_MAX];
+	char	rel[PATH_MAX], nv[PATH_MAX];
 	int	d, i, rc = 0;
 
 	if (rescue) {
-		if (fill_repo_copy(rootfd, mnt, own,
+		if (nvidia_of(own, nv, sizeof(nv)) != 0 ||
+		    fill_repo_copy(rootfd, mnt, own,
 		    APPLIANCE_REPO_NAME) != 0 || fill_repo_copy(rootfd, mnt,
-		    kernels, APPLIANCE_KERNELS_NAME) != 0)
+		    nv, APPLIANCE_NVIDIA_NAME) != 0 || fill_repo_copy(rootfd,
+		    mnt, kernels, APPLIANCE_KERNELS_NAME) != 0)
 			return (-1);
 		for (i = 0; rc == 0 && i < 2; i++) {
 			if (dirs_in(rootfd, rescue_says[i][0]) != 0 ||
