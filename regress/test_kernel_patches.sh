@@ -21,7 +21,8 @@
 # checks in the patched source, a line the patch itself adds; the blame
 # patch's three other lines too; so are the patches to NVIDIA's source,
 # kernel/nvidia/patches, as the graft checks them (the Makefile's
-# graft), and its pin's form.  The patches are one series, numbered in
+# graft), and its pin's form; NVIDIA's SDK headers follow that pin, a
+# new tarball at one version too.  The patches are one series, numbered in
 # the order they apply, applied to the one pinned source every kernel
 # is built from (the host's, guest-std and netvm).  A kernel bump that
 # drops one fails here; one that no longer applies fails the build.
@@ -36,7 +37,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export LC_ALL=C
 . "$ROOT/regress/tally.sh"
 BUILDDIR=${1:-$ROOT/build}
-PLAN=45
+PLAN=46
 
 # The patches, by name: what each keeps dom0's frame from.
 PURGE=0001-i915-no-purge-of-a-shared-object.patch
@@ -199,6 +200,36 @@ pin_said "nvidia-0.0.1_1" MIRROR=http://mirror.test/current |
     grep -qF -- "--repository=$_def/nonfree" "$_w/args" &&
     pass "with no MIRROR the version check asks the default mirror" ||
     fail "with no MIRROR the version check did not ask the default"
+rm -rf "$_w"
+
+# NVIDIA's SDK headers (the Makefile's NVSDK) follow the pin, its version
+# and its sha256: a new tarball at one version is extracted again.  On
+# fake tarballs and a pin of their own, in a KCACHE of their own.
+_w=$(mktemp -d "${TMPDIR:-/tmp}/tkp.XXXXXX")
+_t=open-gpu-kernel-modules-9.9.9
+_u=$_t/src/nvidia/arch/nvalloc/unix/include
+# sdk_tar text: the tarball, tkp.h in its SDK holding text, and its pin.
+sdk_tar() {
+	rm -rf "$_w/s"
+	mkdir -p "$_w/s/$_t/src/common/sdk/nvidia/inc" "$_w/s/$_u" \
+	    "$_w/kc/dl"
+	echo "$1" > "$_w/s/$_t/src/common/sdk/nvidia/inc/tkp.h"
+	for _h in nv-ioctl.h nv-ioctl-numbers.h nv-ioctl-numa.h nv_escape.h \
+	    nv-unix-nvos-params-wrappers.h; do
+		: > "$_w/s/$_u/$_h"
+	done
+	tar -C "$_w/s" -czf "$_w/kc/dl/$_t.tar.gz" "$_t"
+	echo "9.9.9 $(sha256sum "$_w/kc/dl/$_t.tar.gz" | cut -d' ' -f1)" \
+	    > "$_w/pin"
+}
+sdk_make() {
+	env -u MAKEFLAGS -u MFLAGS make -s -C "$ROOT" BUILDDIR="$_w/b" \
+	    KCACHE="$_w/kc" NVPIN="$_w/pin" nvsdk > "$_w/log" 2>&1
+}
+sdk_tar one && sdk_make && grep -qx one "$_w/b/nvsdk-9.9.9/tkp.h" &&
+    sdk_tar two && sdk_make && grep -qx two "$_w/b/nvsdk-9.9.9/tkp.h" &&
+    pass "a new NVIDIA tarball at one version makes the SDK again" ||
+    { cat "$_w/log"; fail "the SDK kept an old tarball at one version"; }
 rm -rf "$_w"
 
 # dom0 offers modifiers on a part with no LLC only with the ASYNC patch.

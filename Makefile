@@ -469,8 +469,10 @@ NVSDK_UNIX = $(addprefix $(NVSDK_TOP)/src/nvidia/arch/nvalloc/unix/include/, \
 nvsdk_root = /scrotwmos/$(patsubst $(CURDIR)/%,%,$(if $(filter \
 	$(CURDIR)/%,$(NVSDK)),$(NVSDK),$(error NVSDK $(NVSDK) is not under \
 	the tree: a build root cannot see it)))
-NVSDK_PARTS = $(NVSDK_INC) $(NVSDK_UNIX)
-$(NVSDK)/.done: $(call value_file,$(BUILDDIR)/.nvsdk-parts,NVSDK_PARTS) \
+# The pin is in its key, version and sha256: a new tarball at one
+# version is a new SDK.
+NVSDK_KEY = $(NVUPSTREAM) $(NVSDK_INC) $(NVSDK_UNIX)
+$(NVSDK)/.done: $(call value_file,$(BUILDDIR)/.nvsdk-parts,NVSDK_KEY) \
     | $(NVTAR)
 	$(nv_tar_check)
 	rm -rf $(NVSDK) && mkdir -p $(NVSDK)
