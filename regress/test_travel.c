@@ -351,6 +351,13 @@ static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
 #define DECOY		"decoy"
 #define RESCUE		"rescue"
 /*
+ * A copy to the place: its time is the disk's and the box's load, not
+ * the console's, so a step waits for it longer than qemu_console's 120 s.
+ */
+#define COPY_SECS	"600"
+#define UNTIL_COPIED	"--within", COPY_SECS, "--until", \
+			"monitor: place: copied"
+/*
  * The session's spawn of MOD+Shift+F6's program (the hour added to
  * travel.log) and MOD+Shift+F5's (the mounted point's travel.log copied
  * to opened.probe), as its compositor logs the spawn: a press taken.
@@ -2017,8 +2024,8 @@ smb_why(char *why, size_t len)
 	/* Each boot's steps end at the job's end it expects, not its start. */
 	const char *const	*steps = (const char *[]){ "--tap",
 	    NETPLACE_TAP1, "--until", "session vm3: launched", "--key",
-	    "meta_l shift f6", "--until", F6_SPAWNED, "--until",
-	    "monitor: place: copied", "--powerdown", NULL };
+	    "meta_l shift f6", "--until", F6_SPAWNED, UNTIL_COPIED,
+	    "--powerdown", NULL };
 	const char *const	*steps_there = (const char *[]){ "--tap",
 	    NETPLACE_TAP1, "--until", "session vm3: launched", "--key",
 	    "meta_l shift f6", "--until", F6_SPAWNED, "--until",
@@ -2085,19 +2092,19 @@ copy_boot_why(int k, const char *const *pre, int root,
     const char *const *want, const char *was, char *why, size_t len)
 {
 	static const char *const	press[] = { "--key", "meta_l shift f6",
-	    "--until", F6_SPAWNED, "--until", "monitor: place: copied", NULL };
+	    "--until", F6_SPAWNED, UNTIL_COPIED, NULL };
 	static const char *const	ab_root[] = { "--until",
 	    "monitor: place (root): the copy is being written", "--within",
-	    "600", "--until", "monitor: place (ab, root): copied", NULL };
+	    COPY_SECS, "--until", "monitor: place (ab, root): copied", NULL };
 	const char *const	*part[] = { pre, press, root ? ab_root : NULL };
-	const char		*t, *steps[32] = { "--tap", NETPLACE_TAP1 };
+	const char		*t, *steps[40] = { "--tap", NETPLACE_TAP1 };
 	char			*c = NULL;
 	int			 r, n = 2;
 	size_t			 p;
 
 	for (p = 0; p < sizeof(part) / sizeof(part[0]); p++)
 		for (; part[p] != NULL && *part[p] != NULL; part[p]++) {
-			if (n == 30) {
+			if (n == (int)(sizeof(steps) / sizeof(steps[0])) - 2) {
 				(void)snprintf(why, len, "boot %d: too many "
 				    "steps", k);
 				return;
@@ -3530,7 +3537,7 @@ main(int argc, char *argv[])
 		    "--powerdown", NULL } :
 		    (const char *[]){ "--until", "session vm3: launched",
 		    "--key", "meta_l shift f6", "--until", F6_SPAWNED,
-		    "--until", "monitor: place: copied", "--powerdown", NULL },
+		    UNTIL_COPIED, "--powerdown", NULL },
 		    k == 0 ? (const char *[]){
 		    "monitor: points: a point taken",
 		    "monitor: place: copied, whole",
@@ -3556,7 +3563,7 @@ main(int argc, char *argv[])
 	    "--until", "session vm3: launched", "--key", "meta_l shift f6",
 	    "--wait", "10", "--plug", "--wait", "5", "--key", "meta_l f7",
 	    "--wait", "3", "--key", "a", "--wait", "2", "--type-env",
-	    "SWM_TEST_PASS", "--until", "monitor: place: copied", "--key",
+	    "SWM_TEST_PASS", UNTIL_COPIED, "--key",
 	    "esc", "--powerdown", NULL }, (const char *[]){
 	    "monitor: points: a point taken",
 	    "runtime hotplug allowed (allow_hotplug=1)",
@@ -3583,7 +3590,7 @@ main(int argc, char *argv[])
 	    (const char *[]){ "monitor: place: copied", NULL });
 	boot(6, WORLD, pass1, "session ab: launched", 0, (const char *[]){
 	    "--until", "session vm3: launched", "--key", "meta_l shift f6",
-	    "--until", F6_SPAWNED, "--until", "monitor: place: copied",
+	    "--until", F6_SPAWNED, UNTIL_COPIED,
 	    "--powerdown",
 	    NULL }, (const char *[]){ "monitor: points: a point taken",
 	    "monitor: place: copied, its base read back whole first",
@@ -3615,7 +3622,7 @@ main(int argc, char *argv[])
 	}
 	boot(8, WORLD, pass1, "session ab: launched", 0, (const char *[]){
 	    "--until", "session vm3: launched", "--key", "meta_l shift f6",
-	    "--until", F6_SPAWNED, "--until", "monitor: place: copied",
+	    "--until", F6_SPAWNED, UNTIL_COPIED,
 	    "--powerdown",
 	    NULL }, (const char *[]){ "monitor: points: a point taken",
 	    "monitor: place: copied, its base read back whole first",
@@ -3772,7 +3779,7 @@ main(int argc, char *argv[])
 	 */
 	boot(12, WORLD, pass1, "session ab: launched", 0, (const char *[]){
 	    "--until", "session vm3: launched", "--key", "meta_l shift f6",
-	    "--until", F6_SPAWNED, "--until", "monitor: place: copied",
+	    "--until", F6_SPAWNED, UNTIL_COPIED,
 	    "--key", "meta_l f11", "--key", "ret", "--key", "b",
 	    "--until", "monitor: points: a point mounted in its session",
 	    "--until", "panel 11: a page of the point",
@@ -3844,7 +3851,7 @@ main(int argc, char *argv[])
 		    "--key", "p", "--wait", "2", "--key",
 		    "ret", "--wait", "2", "--type-env", "SWM_TEST_PASS",
 		    "--until", "monitor: place: F11: the place is made",
-		    "--until", "monitor: place: copied", "--key", "esc",
+		    UNTIL_COPIED, "--key", "esc",
 		    "--powerdown", NULL }, (const char *[]){
 		    "panel 11: asking for a place",
 		    "monitor: place: F11: the place is made",
@@ -3875,7 +3882,7 @@ main(int argc, char *argv[])
 		boot(14, WORLD, pass1, "session ab: launched", 1,
 		    (const char *[]){ "--until", "session vm3: launched",
 		    "--wait", "10", "--plug",
-		    "--until", "monitor: place: copied", "--powerdown",
+		    UNTIL_COPIED, "--powerdown",
 		    NULL },
 		    (const char *[]){ "monitor: points: a point taken",
 		    "qemu_console: the place plugged", ": recorded: let in",
@@ -3931,7 +3938,7 @@ main(int argc, char *argv[])
 	     */
 	    (const char *[]){ "--until", "session vm3: launched", "--until",
 	    "monitor: place (root): the copy is being written", "--within",
-	    "600", "--until", "monitor: place (ab, root): copied",
+	    COPY_SECS, "--until", "monitor: place (ab, root): copied",
 	    "--powerdown", NULL },
 	    (const char *[]){ "monitor: place (ab, root): copied", NULL },
 	    (const char *[]){ "launch failed", NULL });
