@@ -3166,7 +3166,8 @@ $(MEDIA_SIG): $(MEDIA_OUT) $(MEDIA_MANIFEST) $(MANIFEST_PUB)
 # asks for its passphrase when it has one.  Run as the user (the kernel's
 # signify keys are the user's).  The dom0 image needs the scrotwmos
 # package current (make kernel-host remakes it when it is not).  The
-# header's nonce is fresh, so no two signings match.
+# header's nonce is a digest of the rest of the header, so one image
+# signs to one file.
 SWM_KEYMAP_LAYOUT ?= us
 # Refused before anything builds, the media's release too.
 RELEASE_GOALS = $(filter release media install-media media-files \
@@ -3192,8 +3193,8 @@ $(error release: SWM_KEYMAP_LAYOUT is empty)
 endif
 endif
 # The signer, made before a signing and never a reason for one: a
-# signing's nonce is fresh, so a signer relinked would sign the same
-# image again into new bytes.
+# signer relinked signs the same image into the same bytes, so a
+# signing again makes nothing new.
 ifeq ($(RELEASE_KEY),test)
 RELEASE_SIGNER = $(MKKEYS_BIN)
 release_sign = env -u SWM_IMAGE_ARCH -u SWM_IMAGE_HANDOFF -u MKKEYS_OTHERKEY \
@@ -3209,8 +3210,8 @@ release: release-files
 
 # The release's files, each made again only from what changed: the stub
 # and the keymap copied; dom0.signed signed again when the host image, the
-# version, the commit's date or the key changes (a signing's nonce is
-# fresh, so an unchanged image is never signed twice); byol's tree and the
+# version, the commit's date or the key changes (an unchanged image
+# signs to the same bytes, so it is not signed again); byol's tree and the
 # worlds' repo when what they carry changes.  Each make reads what runs
 # for a test build: a file kept from a TEST release's make is not one
 # of another key's.
