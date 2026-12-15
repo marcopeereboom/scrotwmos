@@ -19,7 +19,8 @@
  * F2's end and F11's "on" act only on a real keyboard's key, F11's off,
  * d (every point deleted) and place only on a kept keyboard's, on a panel
  * a real keyboard opened and drew.  Every other row of the table acts on
- * nothing.  The dom0 lock takes a device's keys, never a program's.
+ * nothing.  The dom0 lock takes a device's keys, never a program's.  F7
+ * lets a Thunderbolt device in or out only on a kept keyboard's key.
  */
 
 #include "bin/swm-wl/wl_gate.h"
@@ -54,7 +55,7 @@ main(void)
 	bool				opened, drawn, want;
 	int				a, k, i;
 
-	tally_plan(NACTS * 3 * 4 + 3 + 2 * 3);
+	tally_plan(NACTS * 3 * 4 + 3 + 2 * 3 + 2 * 3);
 	for (a = 0; a < NACTS; a++) {
 		need = act[a].mode == 0 ? KEY_REAL :
 		    f11_act_needs((uint32_t)act[a].mode);
@@ -88,6 +89,19 @@ main(void)
 			    true) == want, "scrotwmctl's list, %s, %s: %s",
 			    a ? "the appliance" : "byol", keyname[k], want ?
 			    "decides" : "decides nothing");
+		}
+	/*
+	 * F7's accept and remove, on a real keyboard's F7 drawn: a USB
+	 * device's take a device's key, a Thunderbolt device's a kept
+	 * keyboard's alone.
+	 */
+	for (a = 0; a < 2; a++)
+		for (k = 0; k < 3; k++) {
+			want = a ? keys[k] == KEY_KEPT : keys[k] != KEY_PROGRAM;
+			tally_check(panel_may_act(keys[k], f7_act_needs(a), true,
+			    true) == want, "F7, %s, %s: %s", a ?
+			    "a Thunderbolt device" : "a USB device", keyname[k],
+			    want ? "accepts or removes" : "acts on nothing");
 		}
 	return (tally_done());
 }

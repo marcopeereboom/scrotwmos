@@ -3310,11 +3310,17 @@ tb_cases(const char *r)
  * The PCI hold (device_pci_hold): drivers_autoprobe 0, read back; one
  * that does not take is -1.  The Thunderbolt domains (device_tb_domains):
  * none -1; "user" with DMA protection and an empty boot list 0; "none",
- * no DMA protection, or a device on the boot list, 1.
+ * no DMA protection, or a device on the boot list, 1.  Read at the
+ * settle's close (device_settle_close): a domain come after the
+ * monitor's start lets a device in (tb_cases).  Not safe once, not safe
+ * for the boot.
  */
 static void
 pci_tb_cases(const char *r)
 {
+	struct tb_dev		d;
+	struct usb_ident	a;
+
 	ASSERT(fake_sys(r, "bus/pci/drivers_autoprobe", "1") == 0 &&
 	    device_pci_hold(r) == 0 &&
 	    fake_is(r, "bus/pci/drivers_autoprobe", "0"),
@@ -3323,13 +3329,16 @@ pci_tb_cases(const char *r)
 	    mkdir("bus/pci/drivers_autoprobe", 0755) == 0 &&
 	    device_pci_hold(r) == -1, "a hold that does not take: -1");
 	ASSERT(device_tb_domains(r) == -1, "no Thunderbolt: -1");
+	/* Its controller probed after the monitor's start: tb_cases lets in. */
 	ASSERT(fake_sys(r, "bus/thunderbolt/devices/domain0/security",
 	    "user") == 0 && fake_sys(r,
 	    "bus/thunderbolt/devices/domain0/iommu_dma_protection", "1") ==
 	    0 && fake_sys(r, "bus/thunderbolt/devices/domain0/boot_acl",
-	    ",,,,") == 0 && device_tb_domains(r) == 0,
-	    "level user, DMA protection, an empty boot list: 0");
+	    ",,,,") == 0, "a domain come late");
+	device_settle_close(r);
 	tb_cases(r);
+	ASSERT(device_tb_domains(r) == 0,
+	    "level user, DMA protection, an empty boot list: 0");
 	ASSERT(fake_sys(r, "bus/thunderbolt/devices/domain0/boot_acl",
 	    "c9030000-0090-8f18-2351-393fea415a01,,,") == 0 &&
 	    device_tb_domains(r) == 1, "a device on the boot list: 1");
@@ -3343,6 +3352,18 @@ pci_tb_cases(const char *r)
 	    "user") == 0 && fake_sys(r,
 	    "bus/thunderbolt/devices/domain1/iommu_dma_protection", "0") ==
 	    0 && device_tb_domains(r) == 1, "no DMA protection: 1");
+	/* Not safe stays for the boot: held again, an ACCEPT refused. */
+	privsep_thunderbolt = 1;
+	ASSERT(fake_sys(r, "bus/thunderbolt/devices/domain1/"
+	    "iommu_dma_protection", "1") == 0 && device_tb_domains(r) == 0 &&
+	    tb_open(r, "0-1", &d) == 0, "the domains held again: 0");
+	tb_ident(&d, &a);
+	tb_close(&d);
+	ASSERT(device_tb_accept(r, "0-1", 0x00010002, a.id,
+	    HELPER_DEVICE_TB_ACCEPT) == 1 &&
+	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "0"),
+	    "not safe once, not safe for the boot: an ACCEPT refused");
+	privsep_thunderbolt = 0;
 	PASS("pci_tb_cases");
 }
 

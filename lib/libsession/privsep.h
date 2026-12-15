@@ -596,11 +596,20 @@ int	device_uevent(const char *sysroot, const char *buf, size_t len,
  */
 int	device_pci_hold(const char *sysroot);
 /*
- * The Thunderbolt domains read (tb_domains_safe), at the boot's start: the
- * answer kept for the boot, as the firmware's levels hold for it; 1
- * raised (ALERT_TB_UNSAFE).  0, 1 or -1 as tb_domains_safe's.
+ * The Thunderbolt domains read (tb_domains_safe), at the settle's close,
+ * each controller probed by then: the answer kept for the boot, as the
+ * firmware's levels hold for it, and a "not safe" never lowered; 1
+ * raised (ALERT_TB_UNSAFE), -1 with thunderbolt = 1 said.  The domains'
+ * answer: 0, 1 or -1 as tb_domains_safe's.
  */
 int	device_tb_domains(const char *sysroot);
+/*
+ * The boot's settle closed: dev.vm's controllers held, the PCI hold
+ * (device_pci_hold; ALERT_PCI_HOLD when it does not take), the
+ * Thunderbolt domains read (device_tb_domains), and each Thunderbolt
+ * device in let in or its link taken down.
+ */
+void	device_settle_close(const char *sysroot);
 int	device_gpu_hold(const char *sysroot, const char *iomem,
 	    const char *cmdline);
 /* The box device_gpu_hold kept: GPU_BOX_NOT_PID1 until it runs. */

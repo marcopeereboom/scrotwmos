@@ -2640,7 +2640,8 @@ device_floor_scan(const char *sysroot)
  * Thunderbolt: a device is let in only with thunderbolt = 1, the PCI bus
  * held (monitor_pci_held, device_pci_hold's at the boot's settle's close),
  * and each domain held by the firmware (monitor_tb_safe, tb_domains_safe's
- * at the boot's start).  monitor_tb_ok says so.
+ * at the settle's close, when the PCI hold is made).  monitor_tb_ok says
+ * so.
  */
 static int	monitor_tb_safe = -1;
 
@@ -2678,11 +2679,18 @@ monitor_tb_ok(void)
 int
 device_tb_domains(const char *sysroot)
 {
-	if ((monitor_tb_safe = tb_domains_safe(sysroot)) == 1 &&
-	    privsep_thunderbolt)
+	int	safe = tb_domains_safe(sysroot);
+
+	/* Not safe stays so for the boot (device_tb_come's link that stays). */
+	if (monitor_tb_safe != 1)
+		monitor_tb_safe = safe;
+	if (safe == 1 && privsep_thunderbolt)
 		mon_async_raise(&monitor_alerts, ALERT_TB_UNSAFE,
 		    ALERT_OBJ_NONE, NULL, (uint64_t)monitor_now_ms());
-	return (monitor_tb_safe);
+	if (monitor_tb_safe == -1 && privsep_thunderbolt)
+		warnx("monitor: thunderbolt = 1, no Thunderbolt domain: no "
+		    "device let in this boot");
+	return (safe);
 }
 
 /*
@@ -4020,6 +4028,23 @@ device_pci_hold(const char *sysroot)
 	/* One come in the settle bound a driver of its own: held now. */
 	device_pci_come(sysroot);
 	return (0);
+}
+
+void
+device_settle_close(const char *sysroot)
+{
+	if (!devs.nohold)
+		device_devvm_hold(sysroot, privsep_dev_vm);
+	/* Every boot driver bound: a new PCI function waits. */
+	if (device_pci_hold(sysroot) != 0)
+		mon_async_raise(&monitor_alerts, ALERT_PCI_HOLD,
+		    ALERT_OBJ_NONE, NULL, (uint64_t)monitor_now_ms());
+	else
+		warnx("monitor: pci: a new function waits, held");
+	/* The domains, their controllers probed by now. */
+	(void)device_tb_domains(sysroot);
+	/* Each Thunderbolt device: let in, or its link down. */
+	tb_each(sysroot, device_tb_come, (void *)(uintptr_t)sysroot);
 }
 
 /*
@@ -11810,7 +11835,6 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 		if (device_floor_scan("/sys") != 0)
 			mon_async_raise(&monitor_alerts, ALERT_USB_HOLD,
 			    ALERT_OBJ_NONE, NULL, (uint64_t)monitor_now_ms());
-		(void)device_tb_domains("/sys");
 	} else
 		monitor_boot_until = 0;
 
@@ -12058,19 +12082,7 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 			    "hotplug %s (allow_hotplug=%d)",
 			    privsep_allow_hotplug ? "allowed" : "refused",
 			    privsep_allow_hotplug ? 1 : 0);
-			if (!devs.nohold)
-				device_devvm_hold("/sys", privsep_dev_vm);
-			/* Every boot driver bound: a new PCI function waits. */
-			if (device_pci_hold("/sys") != 0)
-				mon_async_raise(&monitor_alerts, ALERT_PCI_HOLD,
-				    ALERT_OBJ_NONE, NULL,
-				    (uint64_t)monitor_now_ms());
-			else
-				warnx("monitor: pci: a new function waits, "
-				    "held");
-			/* Each Thunderbolt device: let in, or its link down. */
-			tb_each("/sys", device_tb_come,
-			    (void *)(uintptr_t)"/sys");
+			device_settle_close("/sys");
 		}
 		/* A card pulled and back, its unit now at rest: made new. */
 		if (monitor_pci_held && dev_box_back(&devs))

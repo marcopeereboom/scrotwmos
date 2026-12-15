@@ -7065,18 +7065,19 @@ f7_act(uint32_t mode, const struct f7_usb *u, uint32_t id, const char *pass)
  * F7's popup answered (f7_ask_key): y removes the device asked of, and
  * the world's password typed and Enter accepts it, at the id drawn when
  * asked -- the monitor refuses another there, and checks the password --
- * only a real keyboard's on a drawn F7 a real keyboard opened; Esc, or an
- * Enter with nothing typed, keeps it.  Another keyboard's Esc ends the
- * popup too; its other keys do nothing.  The password wiped once the
- * act's request holds it, or the popup ends.
+ * only a keyboard as trusted as the row needs (f7_act_needs), on a drawn
+ * F7 a real keyboard opened; Esc, or an Enter with nothing typed, keeps
+ * it.  Another keyboard's Esc ends the popup too; its other keys do
+ * nothing.  The password wiped once the act's request holds it, or the
+ * popup ends.
  */
 static void
 f7_answer(enum panel_answer a, const char *utf8, size_t len,
     enum key_trust trust, void *arg)
 {
 	(void)arg;
-	if (a != PANEL_CANCEL && !panel_may_act(trust, KEY_REAL, panel_real,
-	    panel_drawn)) {
+	if (a != PANEL_CANCEL && !panel_may_act(trust,
+	    f7_act_needs(f7_pop_u.tb), panel_real, panel_drawn)) {
 		warnx("panel 7: this keyboard cannot accept or remove");
 		return;
 	}
@@ -7139,15 +7140,37 @@ f7_drawn(void)
 }
 
 /*
+ * Whether key may ask to accept or remove the selected device, F7
+ * drawn: a keyboard as trusted as its row needs (f7_act_needs).  One
+ * that is not is told on F7's error line.
+ */
+static bool
+f7_may(enum key_trust key)
+{
+	if (!f7_drawn())
+		return (false);
+	if (panel_may_act(key, f7_act_needs(f7u[f7_sel].tb), panel_real,
+	    panel_drawn))
+		return (true);
+	(void)strlcpy(f7_err, "this keyboard was plugged in after boot",
+	    sizeof(f7_err));
+	warnx("panel 7: %s %s: %s", f7_bus(&f7u[f7_sel]), f7u[f7_sel].port,
+	    f7_err);
+	return (false);
+}
+
+/*
  * A key on F7, a real keyboard's only on an F7 a real keyboard opened:
  * Up and Down select a USB device, PgUp and PgDn a page of them -- on a
  * device opened, they scroll its lines.  Enter opens the one selected.  a
- * asks to accept a waiting device selected, d to remove an accepted one.
- * Each key clears the last error.
+ * asks to accept a waiting device selected, d to remove an accepted one,
+ * from a keyboard as trusted as the device needs (f7_may).  Each key
+ * clears the last error.
  */
 static void
-f7_key(xkb_keysym_t sym, bool real)
+f7_key(xkb_keysym_t sym, enum key_trust key)
 {
+	bool		real = key != KEY_PROGRAM;
 	uint32_t	id = 0;
 	int		d;
 
@@ -7195,11 +7218,15 @@ f7_key(xkb_keysym_t sym, bool real)
 			panel_draw();
 			return;
 		}
+		if (!f7_may(key))
+			break;
 		f7_ask(true, id);
 		break;
 	case XKB_KEY_d:
 		if (f7_sel < f7u_wait || f7_sel >= f7u_n)
 			return;
+		if (!f7_may(key))
+			break;
 		f7_ask(false, id);
 		break;
 	default:
@@ -7758,7 +7785,7 @@ panel_key(xkb_keysym_t sym, const char *utf8, size_t utf8_len,
 	if (panel_keys_key(sym, real))
 		return;
 	if (panel_open == 7) {
-		f7_key(sym, real);
+		f7_key(sym, key);
 		return;
 	}
 	if (panel_open == 5) {
