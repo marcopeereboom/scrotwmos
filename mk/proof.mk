@@ -54,7 +54,7 @@
 #   PHASE2=0: none.
 # Phase 2, byol (BASE=byol): the disk booted through its amber stub on a
 #   NIC, the login typed at the stub's prompts, then its root opened with
-#   the password and read.
+#   the password and read; then test_travel's disposable leg on it.
 # Phase 3, UPDATE=1 (dom0): a release and media of the worlds' repo at
 #   revision 2, booted on a copy of the installed disk with the worlds to
 #   update by fw_cfg: update-root in each world, every essential back,
@@ -83,6 +83,8 @@ PROOF_SCRIPTS = scripts/appliance/verify-appliance-usb.sh \
     scripts/appliance/read-boot-log.sh regress/handoff_check.sh \
     regress/iommu_check.sh $(addprefix $(BUILDDIR)/regress/,handoff_scan \
     keys_open_disk ppm_region)
+# A byol's root read, its byol stages' (read-byol.sh).
+PROOF_BYOL_READ = scripts/appliance/read-byol.sh
 # What every stage takes: the media, its driver, this file, the proof's
 # settings.  The media by a stamp of its size and time: make media made
 # it first, and its own graph is not this make's to walk again.
@@ -537,7 +539,8 @@ PROOF_BYOL_CHECKS = \
     'the serial console'\''s getty asked for a login|grep -aq "orchard login:" $(PROOF_OUT)/byol-boot.log' \
     'the viewer disposable: its disk root'\''s, 0444|[ "$$(stat -c "%U %a" $$R/var/lib/scrotwmos/vm/viewer.img)" = "root 444" ]' \
     'the viewer disposable: a shape the dev session lists|grep -q "^session_disposable.dev.[[:space:]]*= viewer$$" $$R/etc/scrotwmos/swm-wl.conf && grep -q "^session_class.viewer.[[:space:]]*= disposable$$" $$R/etc/scrotwmos/swm-wl.conf'
-$(PROOF_OUT)/byol.ok: $(PROOF_DISK) $(PROOF_IN) $(SWMTOOL_BIN)
+$(PROOF_OUT)/byol.ok: $(PROOF_DISK) $(PROOF_IN) $(SWMTOOL_BIN) \
+    $(PROOF_BYOL_READ)
 	@cp --reflink=auto --sparse=always $(PROOF_DISK) $(PW)/byol.img
 	@cp $(OVMF_VARS) $(PW)/byol.vars
 	@$(call proof_say,phase 2 -- boot the byol then read its disk)
@@ -551,33 +554,30 @@ $(PROOF_OUT)/byol.ok: $(PROOF_DISK) $(PROOF_IN) $(SWMTOOL_BIN)
 	    2> $(PW)/byol.driver) || { tail -10 $(PW)/byol.driver; \
 	    rm -f $(PW)/byol.img; $(call proof_die,phase 2: the byol did \
 	    not boot through its stub (see $(PROOF_OUT)/byol-boot.log)); }
-	@sudo -n --preserve-env=SWM_WPASS1 sh -uc ' \
-	    img=$$1 R=$$2 st=$$3; shift 3; \
-	    loop=$$(losetup -fP --show "$$img") || exit 1; \
-	    trap "umount $$R 2> /dev/null; $$st store close swmproofroot \
-	    $$R.store 2> /dev/null; cryptsetup close swmproofroot \
-	    2> /dev/null; losetup -d $$loop" EXIT; udevadm settle; \
-	    dev=$$(blkid -o device -t TYPE=crypto_LUKS $$loop"p"*) || \
-	    { echo "install-proof: no LUKS root on $$img"; exit 1; }; \
-	    printf %s "$$SWM_WPASS1" | cryptsetup open --key-file - \
-	    "$$dev" swmproofroot || exit 1; mkdir -p $$R; \
-	    mkdir -p $$R.esp; mount -o ro $$loop"p1" $$R.esp || exit 1; \
-	    printf "%s\n" "$$SWM_WPASS1" | $$st store open \
-	    /dev/mapper/swmproofroot swmproofroot $$R.store esp:$$R.esp || \
-	    { umount $$R.esp; exit 1; }; umount $$R.esp; \
-	    mount -o ro "$$($$st store dev /dev/mapper/swmproofroot \
-	    swmproofroot)" $$R || exit 1; \
+	@SWM_WPASS=$$SWM_WPASS1 SWMTOOL=$(abspath $(SWMTOOL_BIN)) sudo -n \
+	    --preserve-env=SWM_WPASS,SWMTOOL sh $(PROOF_BYOL_READ) \
+	    $(PW)/byol.img $(PW)/byol.root sh -uc ' \
+	    R=$$1; shift; \
 	    has() { for b; do [ -x $$R/usr/bin/$$b ] || return 1; done; }; \
 	    f=0; for c; do w=$${c%%|*}; if eval "$${c#*|}"; then \
 	    echo "install-proof: ok: $$w"; else \
 	    echo "install-proof: FAIL: $$w"; f=1; fi; done; \
 	    [ $$f = 0 ] || tail -30 $$R/var/log/swm-wl.log; exit $$f' \
-	    sh $(PW)/byol.img $(PW)/byol.root $(abspath $(SWMTOOL_BIN)) \
-	    $(PROOF_BYOL_CHECKS) || \
+	    sh $(PW)/byol.root $(PROOF_BYOL_CHECKS) || \
 	    { rm -f $(PW)/byol.img; $(call proof_die,phase 2: the byol is \
 	    wrong (see $(PROOF_OUT)/byol-boot.log)); }
 	@rm -f $(PW)/byol.img
 	touch $@
+
+# The byol's disposables: test_travel's disposable leg (its header) on a
+# copy of the byol, its compositor's log on the serial, its home and job
+# record read by $(PROOF_BYOL_READ).  After byol.ok, its own stage: one
+# byol boot at a time, and a byol.ok made again makes it again.
+$(PROOF_OUT)/byol-disposable.ok: L = byol-disposable
+$(PROOF_OUT)/byol-disposable.ok: $(PROOF_OUT)/byol.ok $(PROOF_LEG_IN) \
+    $(PROOF_BYOL_READ) $(BUILDDIR)/regress/test_travel
+	@mkdir -p $(PROOF_OUT)/byol-disposable
+	$(call proof_leg,$(call proof_travel,byol-disposable,))
 
 # --- phase 3 and 4, the update (UPDATE=1, dom0) --------------------------
 
@@ -858,11 +858,12 @@ wifi-legs: $(PROOF_OUT)/wifi.ok $(WIFI)/stick.ok
 # --- the proof -----------------------------------------------------------
 
 PROOF_STAGES = $(PROOF_OUT)/live-packages.txt \
-    $(if $(filter byol,$(BASE)),$(PROOF_OUT)/byol.ok, \
+    $(if $(filter byol,$(BASE)),$(addprefix $(PROOF_OUT)/,byol.ok \
+    byol-disposable.ok), \
     $(if $(filter 0,$(PHASE2)),$(PROOF_DISK) $(PW)/newbox.img, \
     $(addprefix $(PROOF_OUT)/,$(addsuffix .ok,$(PROOF_LEGS))))) \
     $(if $(filter 1,$(UPDATE)),$(PROOF_OUT)/update.ok)
-proof_pass = $(if $(filter byol,$(BASE)),the media installs a byol$(comma) and it boots,the media installs$(if $(filter 0,$(PHASE2)),,$(comma) and every world opens)$(if $(filter 1,$(UPDATE)),; the update takes every world to revision 2$(comma) and every world still opens))
+proof_pass = $(if $(filter byol,$(BASE)),the media installs a byol$(comma) it boots$(comma) and its disposable starts$(comma) opens$(comma) copies and saves,the media installs$(if $(filter 0,$(PHASE2)),,$(comma) and every world opens)$(if $(filter 1,$(UPDATE)),; the update takes every world to revision 2$(comma) and every world still opens))
 proof-stages: $(PROOF_STAGES)
 	@$(call proof_say,PASS -- $(proof_pass))
 .PHONY: proof-stages proof-preflight proof-no-essentials
@@ -871,7 +872,8 @@ proof-stages: $(PROOF_STAGES)
 # and its leg's name, L.
 PROOF_TARGETS = $(PW)/pw $(PW)/passphrase $(PW)/plan $(PW)/stick.img \
     $(PROOF_DISK) $(PW)/newbox.img $(PW)/update.img \
-    $(addprefix $(PROOF_OUT)/,$(addsuffix .ok,$(PROOF_LEGS) byol update)) \
+    $(addprefix $(PROOF_OUT)/,$(addsuffix .ok,$(PROOF_LEGS) byol \
+    byol-disposable update)) \
     $(VERIFY_STAMPS) $(NEG_STAMPS) $(WEB_STAMPS) $(WIFI)/stick.ok
 # marco's holds z and y: a QWERTZ keyboard types them on each other's key.
 $(PROOF_TARGETS): export SWM_WPASS1 = zyklop12

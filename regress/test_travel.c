@@ -138,7 +138,13 @@
  *             ~/Downloads on the share, ab's MOD+Shift+F2 into ab's
  *             home; the world's job record on swmdata holds the open,
  *             the save and the copy, each with the file's bytes; at
- *             power-down every disk of dom0's unmounts, swmdata too
+ *             power-down every disk of dom0's unmounts, swmdata too.
+ *             On a byol (TRAVEL_ONLY=byol-disposable) the same leg in its
+ *             container session dev on workspace 3: the stub's login,
+ *             then the serial getty's, whose shell follows the
+ *             compositor's log onto the serial; dev's MOD+Shift+End
+ *             into its home, and its home and the job record read off
+ *             the byol's root (read-byol.sh)
  *   container boot 35, a blank USB disk made ours by F6 and the password,
  *             g, 4: the container ab's disk VM started, "given to ab,
  *             mounted there"; ab's MOD+Shift+F2 sees /run/disk as FUSE,
@@ -204,6 +210,7 @@
  *                         legs alone
  *        TRAVEL_ONLY=hotdisk  the hotdisk and foreign legs alone
  *        TRAVEL_ONLY=disposable  the disposable leg alone
+ *        TRAVEL_ONLY=byol-disposable  that leg on IMG, a byol's disk
  *        TRAVEL_ONLY=devvm  the devvm and devnet legs alone, a part of local
  *        TRAVEL_ONLY=local  every leg but those, the three parts apart
  *                         run at once on copies of one disk
@@ -214,6 +221,7 @@
 #endif
 
 #include "lib/libkeys/keys.h"	/* KEYS_PHRASE_WORDS */
+#include "lib/libsession/alert.h"	/* ALERT_BYOL_LOG */
 #include "lib/libsession/session.h"	/* TTVM_NAME */
 #include "regress/e2e.h"
 #include "regress/netplace.h"
@@ -292,15 +300,47 @@
 #define SMB_BOOT	20		/* the smb leg's first */
 #define DISP_BOOT	36		/* disposable: vm1's viewer started */
 /*
- * The disposable leg's: vm1's viewer, its first start; the mark's color,
- * vm1's (installer/appliance.c, slot A's first VM); the border's run the
- * check reads, as test_vm_session.sh's.
+ * The disposable leg's: the owner's viewer, its first start; the
+ * border's run the check reads, as test_vm_session.sh's.
  */
 #define DISP_NAME	"viewer-1"
 #define DISP_OPEN	"viewer-2"	/* the start the open makes */
-#define DISP_TEXT	"disp open"	/* the file vm1 opens: its text */
-#define DISP_COLOR	"2e9e6b"
+#define DISP_TEXT	"disp open"	/* the file the owner opens: its text */
 #define DISP_RUN	64
+/*
+ * The session the disposable leg drives, which lists the viewer: its
+ * name, its workspace's key and its color, the mark's
+ * (installer/appliance.c's session_colors); and the boot's own session,
+ * whose start is the boot's marker.  A dom0's vm1, slot A's first VM,
+ * in the world's ab; a byol's dev, its first session.
+ */
+struct disp_owner {
+	const char	*name;
+	const char	*ws;
+	const char	*color;
+	const char	*own;
+};
+static const struct disp_owner	disp_dom0 = { "vm1", "meta_l 2", "2e9e6b",
+				    "ab" };
+static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
+				    "dev" };
+/*
+ * A byol's boot: the serial getty's prompt, the proof plan's hostname
+ * (mk/proof.mk), then its shell's, a bash prompt's end.  The shell
+ * follows the compositor's log onto the serial, under sudo: the log is
+ * root's.
+ */
+#define BYOL_LOGIN	"orchard login: "
+#define BYOL_PROMPT	"]$ "
+#define BYOL_SUDO	"password for "
+#define BYOL_TAIL	"exec sudo tail -n +1 -F " ALERT_BYOL_LOG
+/*
+ * Its job record and a session's home, installer/install.h's
+ * BYOL_JOB_RECORD and INSTALL_BYOL_DATA's home/<session> (its say()
+ * is not this file's).
+ */
+#define BYOL_RECORD	"/var/log/swm-wl.jobs"
+#define BYOL_HOME	"/var/lib/scrotwmos/home/"
 #define SMB_END		24		/* past its last */
 #define BOOT_S		900	/* a boot's deadline: qemu_console's own is 300 */
 #define CMD_S		600	/* a host tool's: a restore reads the copy */
@@ -335,6 +375,8 @@ static int		 only_local;	/* TRAVEL_ONLY=local */
 static int		 only_hot;	/* TRAVEL_ONLY=hotdisk */
 static int		 only_devvm;	/* TRAVEL_ONLY=devvm */
 static int		 only_disp;	/* TRAVEL_ONLY=disposable */
+static int		 byol;		/* TRAVEL_ONLY=byol-disposable */
+static const struct disp_owner	*downer = &disp_dom0;
 
 /* What a boot leaves: its log's path and whether it ran clean. */
 struct boot {
@@ -1420,7 +1462,7 @@ boot(int k, const char *user, const char *pass, const char *done,
 {
 	struct boot	*b = &boots[k];
 	const char	*av[160];
-	char		 vars[PATH_MAX + 32], rtc[32], penv[160], *t;
+	char		 vars[PATH_MAX + 32], rtc[32], penv[160], nogo[64], *t;
 	time_t		 h = hour_of(k) + 300;
 	struct tm	 tm;
 	int		 n = 0, rc, fd, vfd;
@@ -1457,8 +1499,10 @@ boot(int k, const char *user, const char *pass, const char *done,
 	av[n++] = "--img";
 	av[n++] = img;
 	av[n++] = "--nvme-disk";
-	av[n++] = "--place";
-	av[n++] = bplace;
+	if (!byol) {
+		av[n++] = "--place";
+		av[n++] = bplace;
+	}
 	if (place_out)
 		av[n++] = "--place-out";
 	av[n++] = "--ovmf";
@@ -1468,9 +1512,13 @@ boot(int k, const char *user, const char *pass, const char *done,
 	/*
 	 * The install proof's machine: its vIOMMU, and its NIC, qemu's
 	 * e1000e, which a --tap leg's net VM is given whole (the install
-	 * recorded it).
+	 * recorded it).  A byol's as the proof's byol stage boots it: no
+	 * vIOMMU, the NIC on qemu's network for its DHCP, the standard VGA.
 	 */
-	if (!nokvm)
+	if (byol) {
+		av[n++] = "--net";
+		av[n++] = "--vga-std";
+	} else if (!nokvm)
 		av[n++] = "--viommu";
 	av[n++] = "--nic";
 	av[n++] = "e1000e";
@@ -1488,12 +1536,38 @@ boot(int k, const char *user, const char *pass, const char *done,
 	av[n++] = "password: ";
 	av[n++] = "--send-env";
 	av[n++] = "SWM_TEST_PASS";
+	/*
+	 * A byol's compositor logs to its file: the serial getty's login,
+	 * then its shell follows that log onto the serial.  Its six answers
+	 * alone, so no later line of the log is answered; dracut asks
+	 * nothing.
+	 */
+	if (byol) {
+		av[n++] = "--expect";
+		av[n++] = BYOL_LOGIN;
+		av[n++] = "--send";
+		av[n++] = user;
+		av[n++] = "--expect";
+		av[n++] = BYOL_PROMPT;
+		av[n++] = "--send";
+		av[n++] = BYOL_TAIL;
+		av[n++] = "--expect";
+		av[n++] = BYOL_SUDO;
+		av[n++] = "--send-env";
+		av[n++] = "SWM_TEST_PASS";
+		av[n++] = "--max-answers";
+		av[n++] = "6";
+		av[n++] = "--nogo";
+		av[n++] = "Enter passphrase for";
+	}
+	(void)snprintf(nogo, sizeof(nogo), "session %s: launch failed",
+	    downer->own);
 	av[n++] = "--done";
 	av[n++] = done;
 	av[n++] = "--nogo";
-	av[n++] = "session ab: launch failed";
+	av[n++] = nogo;
 	av[n++] = "--timeout";
-	av[n++] = "300";
+	av[n++] = byol ? "480" : "300";
 	/*
 	 * QEMU's display GPU has no native context: each boot raises the
 	 * screen VM's band, which has the keys; Esc continues it, or the
@@ -1503,17 +1577,19 @@ boot(int k, const char *user, const char *pass, const char *done,
 	 * slows the place does it first, before the band: a copy's delta is
 	 * the extents the hour changed, a few seconds' writes, and the slow
 	 * must be on before them; a pull that follows it, too, or the copy
-	 * ends before it.
+	 * ends before it.  A byol has no screen VM.
 	 */
 	if (*extra != NULL && strcmp(*extra, "--place-slow") == 0) {
 		av[n++] = *extra++;
 		if (*extra != NULL && strcmp(*extra, "--unplug") == 0)
 			av[n++] = *extra++;
 	}
-	av[n++] = "--until";
-	av[n++] = "no screen VM this boot";
-	av[n++] = "--key";
-	av[n++] = "esc";
+	if (!byol) {
+		av[n++] = "--until";
+		av[n++] = "no screen VM this boot";
+		av[n++] = "--key";
+		av[n++] = "esc";
+	}
 	for (; *extra != NULL &&
 	    n < (int)(sizeof(av) / sizeof(av[0])) - 2; extra++)
 		av[n++] = *extra;
@@ -3005,7 +3081,7 @@ disp_start_why(char *why, size_t len)
 }
 
 /*
- * The mark on the shot: from the first pixel of vm1's color, a run of
+ * The mark on the shot: from the first pixel of the owner's color, a run of
  * the top border's first row part that color, part black (ppm_region).
  * A plain border is all one color.  Why not, or "".
  */
@@ -3018,18 +3094,18 @@ disp_mark_why(const char *shot, char *why, size_t len)
 
 	(void)snprintf(ppm, sizeof(ppm), "%s/build/regress/ppm_region", tree);
 	(void)snprintf(out, sizeof(out), "%s/disp-mark.out", outdir);
-	if (line_of((const char *[]){ ppm, "-f", "-c", DISP_COLOR, shot,
+	if (line_of((const char *[]){ ppm, "-f", "-c", downer->color, shot,
 	    NULL }, xy, sizeof(xy)) != 0 || sscanf(xy, "%d %d", &x, &y) != 2 ||
 	    x < 0 || y < 0) {
-		(void)snprintf(why, len, "no pixel of vm1's color on its "
-		    "shot, disp.ppm");
+		(void)snprintf(why, len, "no pixel of %s's color on its "
+		    "shot, disp.ppm", downer->name);
 		return;
 	}
 	(void)snprintf(sx, sizeof(sx), "%d", x);
 	(void)snprintf(sy, sizeof(sy), "%d", y);
 	(void)snprintf(ex, sizeof(ex), "%d", x + DISP_RUN);
 	(void)snprintf(ey, sizeof(ey), "%d", y + 1);
-	if (cmd((const char *[]){ ppm, "-c", DISP_COLOR, shot, sx, sy, ex,
+	if (cmd((const char *[]){ ppm, "-c", downer->color, shot, sx, sy, ex,
 	    ey, "30", "70", NULL }, NULL, out, CMD_S) != 0)
 		(void)snprintf(why, len, "the border at %d,%d not dashed (see "
 		    "disp-mark.out)", x, y);
@@ -3048,51 +3124,91 @@ occurs(const char *hay, const char *needle)
 }
 
 /*
- * Why vm1's probe, off ab's home after the boot, did not show the
- * disposable's text in vm1's clipboard and in a file of its ~/Downloads
- * named for the start.
+ * A byol's: the owner's ~/disp.probe after boot b, off the byol's root,
+ * and its job record, into bootlog-<b> as disp.probe and jobs.record,
+ * read-byol.sh's output in bootlog-<b>.out; the probe, or NULL when the
+ * root does not open.
+ */
+static char *
+byol_probe(int b)
+{
+	char	dir[PATH_MAX + 32], out[PATH_MAX + 32], f[PATH_MAX + 48];
+	char	sh[PATH_MAX + 64], root[PATH_MAX + 32], probe[128];
+	char	penv[160], senv[PATH_MAX + 48];
+	int	rc;
+
+	(void)snprintf(dir, sizeof(dir), "%s/bootlog-%d", outdir, b);
+	(void)snprintf(out, sizeof(out), "%s/bootlog-%d.out", outdir, b);
+	(void)snprintf(sh, sizeof(sh), "%s/scripts/appliance/read-byol.sh",
+	    tree);
+	(void)snprintf(root, sizeof(root), "%s/byol.root", w);
+	(void)snprintf(probe, sizeof(probe), BYOL_HOME "%s/disp.probe",
+	    downer->name);
+	(void)snprintf(penv, sizeof(penv), "SWM_WPASS=%s", pass1);
+	(void)snprintf(senv, sizeof(senv), "SWMTOOL=%s", swmtool);
+	if (mkdir(dir, 0755) != 0 && errno != EEXIST)
+		return (NULL);
+	rc = cmd((const char *[]){ "sh", sh, img, root, "sh", "-c",
+	    "cp \"$1$2\" \"$4/disp.probe\" && cp \"$1$3\" \"$4/jobs.record\"",
+	    "sh", root, probe, BYOL_RECORD, dir, NULL },
+	    (const char *[]){ penv, senv, NULL }, out, CMD_S);
+	explicit_bzero(penv, sizeof(penv));
+	if (rc != 0)
+		return (NULL);
+	(void)snprintf(f, sizeof(f), "%s/disp.probe", dir);
+	return (slurp(f));
+}
+
+/*
+ * Why the owner's probe, off ab's home (a byol's: the owner's) after the
+ * boot, did not show the disposable's text in the owner's clipboard and
+ * in a file of its ~/Downloads named for the start.
  */
 static void
 disp_out_why(char *why, size_t len)
 {
-	const char	*b;
+	const char	*b, *o = downer->name;
 	char		*t;
 
-	if ((t = hot_probe(DISP_BOOT)) == NULL) {
-		(void)snprintf(why, len, "ab's home did not open");
+	if ((t = byol ? byol_probe(DISP_BOOT) : hot_probe(DISP_BOOT)) ==
+	    NULL) {
+		(void)snprintf(why, len, "%s's home did not open (see "
+		    "bootlog-%d.out)", downer->own, DISP_BOOT);
 		return;
 	}
 	if ((b = strstr(t, "== disp\n")) == NULL)
-		(void)snprintf(why, len, "no probe of vm1's: %.120s", t);
+		(void)snprintf(why, len, "no probe of %s's: %.120s", o, t);
 	else if (strncmp(b + 8, DISP_TEXT "\n", sizeof(DISP_TEXT)) != 0)
-		(void)snprintf(why, len, "vm1's clipboard is not the file's "
-		    "text: %.120s", b + 8);
+		(void)snprintf(why, len, "%s's clipboard is not the file's "
+		    "text: %.120s", o, b + 8);
 	else if (strstr(b, DISP_OPEN) == NULL ||
 	    occurs(b, DISP_TEXT "\n") < 2)
-		(void)snprintf(why, len, "vm1's ~/Downloads has no saved file "
-		    "of " DISP_OPEN "'s with the text: %.160s", b + 8);
+		(void)snprintf(why, len, "%s's ~/Downloads has no saved file "
+		    "of " DISP_OPEN "'s with the text: %.160s", o, b + 8);
 	free(t);
 }
 
 /*
- * Why the world's job record, off swmdata after the boot, does not hold
- * the open of vm1's file in the viewer and the file's bytes three times:
- * in, copied out, saved out.
+ * Why the job record, off swmdata (a byol's: its root) after the boot,
+ * does not hold the open of the owner's file in the viewer and the
+ * file's bytes three times: in, copied out, saved out.
  */
 static void
 disp_record_why(char *why, size_t len)
 {
-	char	f[PATH_MAX + 48], *t;
+	char	f[PATH_MAX + 48], open[96], *t;
 
 	(void)snprintf(f, sizeof(f), "%s/bootlog-%d/jobs.record", outdir,
 	    DISP_BOOT);
 	if ((t = slurp(f)) == NULL) {
-		(void)snprintf(why, len, "no job record on swmdata");
+		(void)snprintf(why, len, "no job record");
 		return;
 	}
-	if (strstr(t, "open session vm1 type text/plain shape viewer") ==
-	    NULL)
-		(void)snprintf(why, len, "no open of vm1's file in it");
+	(void)snprintf(open, sizeof(open), "open session %s type text/plain "
+	    "shape viewer", downer->name);
+	if (strstr(t, open) == NULL)
+		(void)snprintf(why, len, "no open of %s's file in it",
+		    downer->name);
 	else if (occurs(t, DISP_TEXT) < 3)
 		(void)snprintf(why, len, "the file's bytes %d times, not 3",
 		    occurs(t, DISP_TEXT));
@@ -3100,17 +3216,20 @@ disp_record_why(char *why, size_t len)
 }
 
 /*
- * disposable: boot 36, vm1's viewer started from MOD+Shift+p's list,
- * its window marked, closed; see the header.
+ * disposable: boot 36, the owner's viewer started from MOD+Shift+p's
+ * list, its window marked, closed; see the header.
  */
 static void
 disp_legs(void)
 {
-	const char	*was = bplace;
+	const char	*was = bplace, *o = downer->name, *steps[96];
+	const char	**p;
 	char		 shot[PATH_MAX + 32], blank[PATH_MAX + 32], why[512];
-	char		 keys[PATH_MAX + 32];
+	char		 keys[PATH_MAX + 32], done[64], up[64], open[64];
+	char		 copy[64], save[64], nolist[64];
 	char		*log;
 	FILE		*f;
+	size_t		 n = 0;
 
 	(void)snprintf(shot, sizeof(shot), "%s/disp.ppm", outdir);
 	/*
@@ -3126,15 +3245,24 @@ disp_legs(void)
 	}
 	/* The boot's place: a blank disk, out (no place is this leg's). */
 	(void)snprintf(blank, sizeof(blank), "%s/disp-place.img", w);
-	if (blank_disk(blank, HOT_SIZE) != 0) {
+	if (!byol && blank_disk(blank, HOT_SIZE) != 0) {
 		tally_fail("disposable: no blank disk for the boot's place");
 		tally_skip_note(DISP_PLAN - 1, "no boot");
 		return;
 	}
 	bplace = blank;
-	boot(DISP_BOOT, WORLD, pass1, "session ab: launched", 1,
-	    (const char *[]){ "--until", "session vm1: launched",
-	    "--wait", "10", "--key", "meta_l 2", "--wait", "3",
+	(void)snprintf(done, sizeof(done), "session %s: launched",
+	    downer->own);
+	(void)snprintf(up, sizeof(up), "session %s: launched", o);
+	(void)snprintf(open, sizeof(open), "open: %s, type text/plain", o);
+	(void)snprintf(copy, sizeof(copy), "copy_out: " DISP_OPEN " into %s",
+	    o);
+	(void)snprintf(save, sizeof(save), "save_out: " DISP_OPEN " into %s",
+	    o);
+	(void)snprintf(nolist, sizeof(nolist), "disposable: session %s lists "
+	    "no", o);
+	for (p = (const char *[]){ "--until", up,
+	    "--wait", "10", "--key", downer->ws, "--wait", "3",
 	    "--key", "meta_l shift p", "--wait", "3", "--key", "ret",
 	    "--within", "180", "--until", "session " DISP_NAME ": launched",
 	    "--within", "180", "--until", "session " DISP_NAME ": surface",
@@ -3147,31 +3275,42 @@ disp_legs(void)
 	    "--key", "shift apostrophe", "--key", "shift equal", "--key", "y",
 	    "--wait", "3",
 	    "--key", "meta_l shift c",
-	    "--within", "60", "--until", "copy_out: " DISP_OPEN " into vm1",
+	    "--within", "60", "--until", copy,
 	    "--wait", "10", "--key", "meta_l shift g",
-	    "--within", "60", "--until", "save_out: " DISP_OPEN " into vm1",
+	    "--within", "60", "--until", save,
 	    "--wait", "15", "--key", "meta_l x",
 	    "--within", "120", "--until", "session " DISP_OPEN ": destroying",
-	    "--key", "meta_l shift end", "--wait", "5",
-	    "--key", "meta_l 1", "--wait", "3",
-	    "--key", "meta_l shift f2", "--wait", "5",
-	    "--powerdown", NULL }, (const char *[]){
-	    "panel 14: disposable viewer to start",
+	    "--key", "meta_l shift end", "--wait", "5", NULL }; *p != NULL;
+	    p++)
+		steps[n++] = *p;
+	/* A dom0's probe is on the share: ab's MOD+Shift+F2 takes it home. */
+	if (!byol) {
+		steps[n++] = "--key";
+		steps[n++] = "meta_l 1";
+		steps[n++] = "--wait";
+		steps[n++] = "3";
+		steps[n++] = "--key";
+		steps[n++] = "meta_l shift f2";
+		steps[n++] = "--wait";
+		steps[n++] = "5";
+	}
+	steps[n++] = "--powerdown";
+	steps[n] = NULL;
+	/* A byol's MOD+Shift+p list is its search program, not panel 14. */
+	boot(DISP_BOOT, WORLD, pass1, done, !byol, steps, (const char *[]){
 	    "session " DISP_NAME ": launched",
 	    "session " DISP_NAME ": surface",
-	    "session " DISP_NAME ": destroying",
-	    "open: vm1, type text/plain",
-	    "session " DISP_OPEN ": surface",
-	    "copy_out: " DISP_OPEN " into vm1",
-	    "save_out: " DISP_OPEN " into vm1", NULL },
-	    (const char *[]){ "launch failed", "did not start",
-	    "disposable: session vm1 lists no", "is not a disposable",
-	    "program is gone", NULL });
+	    "session " DISP_NAME ": destroying", open,
+	    "session " DISP_OPEN ": surface", copy, save,
+	    byol ? NULL : "panel 14: disposable viewer to start", NULL },
+	    (const char *[]){ "launch failed", "did not start", nolist,
+	    "is not a disposable", "program is gone", NULL });
 	bplace = was;
-	(void)unlink(blank);
-	tally_check(boots[DISP_BOOT].ok, "disposable: on vm1's workspace, "
+	if (!byol)
+		(void)unlink(blank);
+	tally_check(boots[DISP_BOOT].ok, "disposable: on %s's workspace, "
 	    "MOD+Shift+p and Enter start its viewer from the install's "
-	    "shape image, its window there, MOD+x ends it%s%s",
+	    "shape image, its window there, MOD+x ends it%s%s", o,
 	    boots[DISP_BOOT].ok ? "" : ": ", boots[DISP_BOOT].why);
 	why[0] = '\0';
 	if (boots[DISP_BOOT].ok)
@@ -3187,27 +3326,27 @@ disp_legs(void)
 	else
 		(void)snprintf(why, sizeof(why), "not started");
 	tally_check(why[0] == '\0', "disposable: its window marked, dashes "
-	    "of vm1's color over black on its border%s%s",
+	    "of %s's color over black on its border%s%s", o,
 	    why[0] != '\0' ? ": " : "", why);
 	why[0] = '\0';
 	if (boots[DISP_BOOT].ok)
 		disp_out_why(why, sizeof(why));
 	else
 		(void)snprintf(why, sizeof(why), "not started");
-	tally_check(why[0] == '\0', "disposable: vm1's file opened in "
-	    DISP_OPEN ", copied out to vm1's clipboard and saved into its "
-	    "~/Downloads%s%s", why[0] != '\0' ? ": " : "", why);
+	tally_check(why[0] == '\0', "disposable: %s's file opened in "
+	    DISP_OPEN ", copied out to %s's clipboard and saved into its "
+	    "~/Downloads%s%s", o, o, why[0] != '\0' ? ": " : "", why);
 	why[0] = '\0';
 	if (boots[DISP_BOOT].ok)
 		disp_record_why(why, sizeof(why));
 	else
 		(void)snprintf(why, sizeof(why), "not started");
-	tally_check(why[0] == '\0', "disposable: the world's job record holds "
+	tally_check(why[0] == '\0', "disposable: the job record holds "
 	    "the open, the copy and the save, each with the file's bytes%s%s",
 	    why[0] != '\0' ? ": " : "", why);
 	log = boots[DISP_BOOT].ok ? slurp(boots[DISP_BOOT].log) : NULL;
 	tally_check(log != NULL && !log_has(log, "monitor: umount"),
-	    "disposable: at power-down, every disk of dom0's unmounted%s",
+	    "disposable: at power-down, every disk unmounted%s",
 	    log == NULL ? ": not started" : log_has(log, "monitor: umount") ?
 	    ": a disk busy" : "");
 	free(log);
@@ -3240,8 +3379,12 @@ main(int argc, char *argv[])
 	    strcmp(getenv("TRAVEL_ONLY"), "hotdisk") == 0;
 	only_devvm = getenv("TRAVEL_ONLY") != NULL &&
 	    strcmp(getenv("TRAVEL_ONLY"), "devvm") == 0;
-	only_disp = getenv("TRAVEL_ONLY") != NULL &&
-	    strcmp(getenv("TRAVEL_ONLY"), "disposable") == 0;
+	byol = getenv("TRAVEL_ONLY") != NULL &&
+	    strcmp(getenv("TRAVEL_ONLY"), "byol-disposable") == 0;
+	only_disp = byol || (getenv("TRAVEL_ONLY") != NULL &&
+	    strcmp(getenv("TRAVEL_ONLY"), "disposable") == 0);
+	if (byol)
+		downer = &disp_byol;
 	plan = only_nfs ? NFS_PLAN : only_local ? LOCAL_PLAN : only_hot ?
 	    HOT_PLAN : only_devvm ? DEVVM_PLAN : only_disp ? DISP_PLAN : PLAN;
 	tally_plan(plan);
