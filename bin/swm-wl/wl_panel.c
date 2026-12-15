@@ -1427,7 +1427,11 @@ f6_keys_now(int *state)
  * PgUp and PgDn scroll.  The devices are sampled each tick while F7 is
  * open.  a accepts the waiting one selected, after its popup and the
  * world's password; d removes an accepted one, after its popup: it waits
- * again, "removed in F7", until an accept.  A real keyboard's alone.  F7
+ * again, "removed in F7", until an accept.  A kept keyboard's alone, as
+ * F11's acts that lose history: an accepted keyboard is kept at its next
+ * plug, and a Thunderbolt device reaches memory by DMA, so a keyboard
+ * plugged in after boot lets no device in, dom0's or dev.vm's.  One
+ * plugged in during the boot's settle is kept.  F7
  * is not open under the lock.  Enter on a USB row opens its detail
  * (wl_f7.c); Esc goes back.
  */
@@ -7065,7 +7069,7 @@ f7_act(uint32_t mode, const struct f7_usb *u, uint32_t id, const char *pass)
  * F7's popup answered (f7_ask_key): y removes the device asked of, and
  * the world's password typed and Enter accepts it, at the id drawn when
  * asked -- the monitor refuses another there, and checks the password --
- * only a keyboard as trusted as the row needs (f7_act_needs), on a drawn
+ * only a kept keyboard (F7's comment), on a drawn
  * F7 a real keyboard opened; Esc, or an Enter with nothing typed, keeps
  * it.  Another keyboard's Esc ends the popup too; its other keys do
  * nothing.  The password wiped once the act's request holds it, or the
@@ -7076,8 +7080,8 @@ f7_answer(enum panel_answer a, const char *utf8, size_t len,
     enum key_trust trust, void *arg)
 {
 	(void)arg;
-	if (a != PANEL_CANCEL && !panel_may_act(trust,
-	    f7_act_needs(f7_pop_u.tb), panel_real, panel_drawn)) {
+	if (a != PANEL_CANCEL && !panel_may_act(trust, KEY_KEPT, panel_real,
+	    panel_drawn)) {
 		warnx("panel 7: this keyboard cannot accept or remove");
 		return;
 	}
@@ -7141,16 +7145,15 @@ f7_drawn(void)
 
 /*
  * Whether key may ask to accept or remove the selected device, F7
- * drawn: a keyboard as trusted as its row needs (f7_act_needs).  One
- * that is not is told on F7's error line.
+ * drawn: a kept keyboard (F7's comment).  One that is not is told on
+ * F7's error line.
  */
 static bool
 f7_may(enum key_trust key)
 {
 	if (!f7_drawn())
 		return (false);
-	if (panel_may_act(key, f7_act_needs(f7u[f7_sel].tb), panel_real,
-	    panel_drawn))
+	if (panel_may_act(key, KEY_KEPT, panel_real, panel_drawn))
 		return (true);
 	(void)strlcpy(f7_err, "this keyboard was plugged in after boot",
 	    sizeof(f7_err));
@@ -7164,7 +7167,7 @@ f7_may(enum key_trust key)
  * Up and Down select a USB device, PgUp and PgDn a page of them -- on a
  * device opened, they scroll its lines.  Enter opens the one selected.  a
  * asks to accept a waiting device selected, d to remove an accepted one,
- * from a keyboard as trusted as the device needs (f7_may).  Each key
+ * from a kept keyboard (f7_may).  Each key
  * clears the last error.
  */
 static void

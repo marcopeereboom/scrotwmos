@@ -202,6 +202,11 @@ tb_domains_safe(const char *sysroot)
 			acl_ok = tb_acl_empty(acl);
 		else
 			acl_ok = errno == ENOENT;
+		/*
+		 * XXX: "secure" is taken as "user": tb_let writes no key.  A
+		 * key per device per world shows other worlds, as a second
+		 * world's accept would key the device again.
+		 */
 		if ((strcmp(lvl, "user") == 0 || strcmp(lvl, "secure") == 0) &&
 		    strcmp(dma, "1") == 0 && acl_ok)
 			continue;

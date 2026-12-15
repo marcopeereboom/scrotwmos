@@ -199,10 +199,11 @@
  */
 #define ALERT_PCI_HOLD		ALERT_CODE(0, ALERT_S_DOM0, 4, 2)
 /*
- * The monitor, at its start: a Thunderbolt domain the firmware does not
- * hold (security level not "user" or "secure"), or with no IOMMU DMA
- * protection, so a device plugged into it reaches memory or the PCIe bus
- * unasked.  No object.
+ * The monitor, at the boot's settle's close: a Thunderbolt domain the
+ * firmware does not hold (security level not "user" or "secure"), or
+ * with no IOMMU DMA protection, so a device plugged into it reaches
+ * memory or the PCIe bus unasked; or a device in that the dom0 did not
+ * let in whose link does not come down (device_tb_come).  No object.
  */
 #define ALERT_TB_UNSAFE		ALERT_CODE(0, ALERT_S_DOM0, 4, 3)
 

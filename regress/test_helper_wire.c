@@ -3363,6 +3363,9 @@ pci_tb_cases(const char *r)
 	    HELPER_DEVICE_TB_ACCEPT) == 1 &&
 	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "0"),
 	    "not safe once, not safe for the boot: an ACCEPT refused");
+	ASSERT(fake_sys(r, "bus/thunderbolt/devices/domain1/security",
+	    "secure") == 0 && device_tb_domains(r) == 0,
+	    "level secure: as user, 0");
 	privsep_thunderbolt = 0;
 	PASS("pci_tb_cases");
 }

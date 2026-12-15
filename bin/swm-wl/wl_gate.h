@@ -78,18 +78,6 @@ f11_act_needs(uint32_t mode)
 }
 
 /*
- * What F7's accept and remove need: a USB device's, a real keyboard; a
- * Thunderbolt device's, whose functions reach memory by DMA, a kept
- * keyboard, as F11's acts that lose history, so a keyboard plugged in
- * after boot lets no Thunderbolt device in.  tb: the row's.
- */
-static inline enum key_trust
-f7_act_needs(bool tb)
-{
-	return (tb ? KEY_KEPT : KEY_REAL);
-}
-
-/*
  * What scrotwmctl's list (wl_panel.c) needs to approve, refuse or revoke
  * a client: on the appliance (PID 1) a kept keyboard, as F11's acts that
  * lose history, so one plugged in after boot approves nothing; on byol,
