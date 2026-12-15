@@ -551,7 +551,8 @@ int	arch_handle_exit(struct vcpu *v);
 
 /*
  * seccomp_vmm.c — the VMM's own filter, installed once setup is done
- * and before the guest runs; trunk adds the switch's calls (-T); gctl,
+ * and before the guest runs; trunk adds the switch's calls (-T); share,
+ * a client VMM's, the share's (-s); gctl,
  * the gfx VM's control socket (-W), else -1, its trunk's (gfxvm_rules);
  * hot, the hot-plug slot's socket (-H), else -1, recvmsg on it alone;
  * gfx, ngfx of them, the -R numbers of the 3D paths the devices serve
@@ -563,8 +564,8 @@ int	arch_handle_exit(struct vcpu *v);
  * (pci.c); with none, any advice, the balloon's.  -1 with the reason
  * said.
  */
-int	vmm_seccomp_install(int trunk, int gctl, int hot, const int *gfx,
-	    int ngfx, int msix, const int *vfio, int nvfio);
+int	vmm_seccomp_install(int trunk, int share, int gctl, int hot,
+	    const int *gfx, int ngfx, int msix, const int *vfio, int nvfio);
 
 /*
  * serial.c — the guest's console, as lines on our stdout.  Each begins

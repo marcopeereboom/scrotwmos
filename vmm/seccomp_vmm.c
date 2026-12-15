@@ -33,13 +33,14 @@
  * (gfx_rules), where it takes a descriptor on -R alone, maps a
  * descriptor it holds read-write where nothing is mapped, and makes a
  * memslot of it; and with a hot-plug slot (-H) it takes a descriptor on
- * that socket too (HOT_RULE).  It can open by name: the share's calls
- * (share_rules) take any path, and the filter cannot see one, so it
- * reaches every path the session's user reaches.  The trunk (-T, the
- * net VM's) runs without the share's calls, so it opens nothing by
- * name, and with the switch's (trunk_rules): ioctl answers FIONREAD
- * too, and sendmsg passes a descriptor on any socket it holds that
- * takes one — not a port (the client end takes none), not the
+ * that socket too (HOT_RULE).  With a share (-s) it can open by name: the
+ * share's calls (share_rules) take any path, and the filter cannot see
+ * one, so it reaches every path the session's user reaches; with none it
+ * opens nothing by name and changes no file's owner, mode or times.
+ * The trunk (-T, the net VM's) runs without the share's calls, so it
+ * opens nothing by name, and with the switch's (trunk_rules): ioctl
+ * answers FIONREAD too, and sendmsg passes a descriptor on any socket
+ * it holds that takes one — not a port (the client end takes none), not the
  * control socket (shut for writing), not the bus (the compositor's end
  * takes none, and main refuses a bus whose own end would), not its
  * stdio (main refuses a socket there); a socket
@@ -209,21 +210,17 @@ static const struct seccomp_rule vmm_rules[] = {
 };
 
 /*
- * The share's tail: every client VMM's filter carries it, a share or
- * none, as it always has; the trunk's (-T, which takes no -s) does not,
- * so the process that holds every port opens nothing by name.
+ * The share's tail (-s): the confined FUSE server (fuse_srv.c) serving the
+ * guest's file operations.  Every path it names is one component through
+ * openat2(RESOLVE_BENEATH) beneath the share dirfd; the filter does not
+ * hold that (it cannot see a path), so these reach every path the
+ * session's uid reaches, and change the owner, mode and times of every
+ * file it holds.  A VMM with no share (a disposable's) has none of them.
+ * The table growth and fdopendir allocate, so brk is in the base set
+ * (mmap is not: malloc is pinned to the heap in viofs_start on glibc, and
+ * on musl the heap is brk-only by build, vmm/brk_malloc.h).
  */
 static const struct seccomp_rule share_rules[] = {
-	/*
-	 * The confined FUSE server (fuse_srv.c) serving the guest's file
-	 * operations.  Every path it names is one component through
-	 * openat2(RESOLVE_BENEATH) beneath the share dirfd; the filter does
-	 * not hold that (it cannot see a path), so these reach every path
-	 * the session's uid reaches.  The table growth and fdopendir
-	 * allocate, so brk is in the base set (mmap is not: malloc is
-	 * pinned to the heap in viofs_start on glibc, and on musl the heap
-	 * is brk-only by build, vmm/brk_malloc.h).
-	 */
 	SECCOMP_ALLOW(SYS_openat2),		/* the confined component open */
 	SECCOMP_ALLOW(SYS_openat),		/* the dir reopen, /proc/self/fd */
 	SECCOMP_ALLOW(SYS_newfstatat),		/* attr, and the type gate */
@@ -237,12 +234,22 @@ static const struct seccomp_rule share_rules[] = {
 	SECCOMP_ALLOW(SYS_fchmodat2),		/* what glibc uses on 6.6+ */
 #endif
 	SECCOMP_ALLOW(SYS_getdents64),		/* readdir */
+	SECCOMP_ALLOW(SYS_utimensat),		/* SETATTR times */
+};
+
+/*
+ * The client's tail: every client VMM's filter carries it, a share or
+ * none; the trunk's (-T) and the gfx VM's (-W) do not.  Calls on a
+ * descriptor already open, none by name: the share's file I/O, the disk's
+ * checks and the hot-plug disk's lease (-H), the GPU path's descriptor
+ * check (gfx_rules).
+ */
+static const struct seccomp_rule client_rules[] = {
 	SECCOMP_ALLOW(SYS_lseek),		/* seekdir/rewinddir */
 	SECCOMP_ALLOW(SYS_pread64),		/* READ */
 	SECCOMP_ALLOW(SYS_pwrite64),		/* WRITE */
 	SECCOMP_ALLOW(SYS_ftruncate),		/* SETATTR size */
 	SECCOMP_ALLOW(SYS_fsync),		/* FSYNC (fdatasync above) */
-	SECCOMP_ALLOW(SYS_utimensat),		/* SETATTR times */
 	SECCOMP_ALLOW(SYS_flock),		/* SETLK with FUSE_LK_FLOCK */
 	SECCOMP_ALLOW(SYS_fcntl),		/* the OFD byte-range locks */
 	SECCOMP_ALLOW(SYS_fstatfs),		/* STATFS */
@@ -308,8 +315,8 @@ static const struct seccomp_rule gfxvm_rules[] = {
  * The hot-plug slot's socket (-H; virtio_blk.c, hot_ctl): recvmsg takes
  * the disk the monitor gives on that socket alone, its number put in at
  * install, its thread's flags.  The disk is then checked as -b's is,
- * by fstat, fcntl and lseek, the share's tail's; its lease is the
- * share's fcntl.  The slot is a session VM's, never the trunk's or the
+ * by fstat, fcntl and lseek, the client's tail's; its lease is the
+ * client's fcntl.  The slot is a session VM's, never the trunk's or the
  * gfx VM's (main.c: -H needs -Q).
  */
 #define HOT_RULE	SECCOMP_ALLOW_ARG2(SYS_recvmsg, 0, 0, 2, \
@@ -329,8 +336,8 @@ static const struct seccomp_rule gfxvm_rules[] = {
  * escaped VMM can map any descriptor it holds wherever nothing is mapped;
  * the VMM itself maps only into the region.  ioctl answers the memslot's
  * request too.  The descriptor's check (virtio_gpu.c, map_fd_ok) takes
- * fstatfs, and fcntl held to F_GET_SEALS for a memfd's seals: a VMM with a
- * share had both from the share's tail, the gfx VM's has none.  munmap,
+ * fstatfs, and fcntl held to F_GET_SEALS for a memfd's seals: a client VMM
+ * has both from the client's tail, the gfx VM's has none.  munmap,
  * the unmap, is in the base set.  -R's number goes into the copy at
  * install; the gfx VM's devices' other -R numbers each get the recvmsg
  * rule again.
@@ -404,6 +411,7 @@ static const struct seccomp_rule vfio_rules[] = {
 
 #define NVMM_RULES	(int)(sizeof(vmm_rules) / sizeof(vmm_rules[0]))
 #define NSHARE_RULES	(int)(sizeof(share_rules) / sizeof(share_rules[0]))
+#define NCLIENT_RULES	(int)(sizeof(client_rules) / sizeof(client_rules[0]))
 #define NTRUNK_RULES	(int)(sizeof(trunk_rules) / sizeof(trunk_rules[0]))
 #define NGFXVM_RULES	(int)(sizeof(gfxvm_rules) / sizeof(gfxvm_rules[0]))
 #define NGFX_RULES	(int)(sizeof(gfx_rules) / sizeof(gfx_rules[0]))
@@ -413,6 +421,7 @@ static const struct seccomp_rule vfio_rules[] = {
 
 _Static_assert(sizeof(vmm_rules) / sizeof(vmm_rules[0]) +
     sizeof(share_rules) / sizeof(share_rules[0]) +
+    sizeof(client_rules) / sizeof(client_rules[0]) +
     sizeof(trunk_rules) / sizeof(trunk_rules[0]) +
     sizeof(gfxvm_rules) / sizeof(gfxvm_rules[0]) +
     sizeof(gfx_rules) / sizeof(gfx_rules[0]) +
@@ -431,13 +440,13 @@ _Static_assert(sizeof(vmm_rules) / sizeof(vmm_rules[0]) +
  * code swallows.
  */
 int
-vmm_seccomp_install(int trunk, int gctl, int hot, const int *gfx, int ngfx,
-    int msix, const int *vfio, int nvfio)
+vmm_seccomp_install(int trunk, int share, int gctl, int hot, const int *gfx,
+    int ngfx, int msix, const int *vfio, int nvfio)
 {
-	struct seccomp_rule	rules[NVMM_RULES + NSHARE_RULES + NTRUNK_RULES +
-				    NGFXVM_RULES + NGFX_RULES + NMSIX_RULES +
-				    NBALLOON_RULES + NVFIO_RULES + VFIO_FN_MAX +
-				    VGPU_DEVS - 1 + 1];
+	struct seccomp_rule	rules[NVMM_RULES + NSHARE_RULES + NCLIENT_RULES +
+				    NTRUNK_RULES + NGFXVM_RULES + NGFX_RULES +
+				    NMSIX_RULES + NBALLOON_RULES + NVFIO_RULES +
+				    VFIO_FN_MAX + VGPU_DEVS - 1 + 1];
 	const struct seccomp_rule set_irqs = VFIO_RULE;
 	const struct seccomp_rule hot_recv = HOT_RULE;
 	uint32_t		deny = SECCOMP_RET_KILL_PROCESS;
@@ -464,8 +473,12 @@ vmm_seccomp_install(int trunk, int gctl, int hot, const int *gfx, int ngfx,
 		memcpy(rules + n, gfxvm_rules, sizeof(gfxvm_rules));
 		n += NGFXVM_RULES;
 	} else {
-		memcpy(rules + n, share_rules, sizeof(share_rules));
-		n += NSHARE_RULES;
+		memcpy(rules + n, client_rules, sizeof(client_rules));
+		n += NCLIENT_RULES;
+		if (share) {
+			memcpy(rules + n, share_rules, sizeof(share_rules));
+			n += NSHARE_RULES;
+		}
 	}
 	if (ngfx < 0 || ngfx > VGPU_DEVS) {
 		warnx("seccomp: %d GPU sockets", ngfx);

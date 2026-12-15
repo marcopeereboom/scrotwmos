@@ -989,6 +989,39 @@ k_openat(int fd)
 	(void)openat(AT_FDCWD, "/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 }
 
+/*
+ * The share's calls (seccomp_vmm.c, share_rules), each made raw: a
+ * client VMM with no share is killed at the call, whatever its
+ * arguments; one the filter let through fails on fd -1 and returns.
+ */
+static const struct share_call {
+	long		 nr;
+	const char	*what;
+} share_calls[] = {
+	{ SYS_openat2, "client, no share: openat2 kills (SIGSYS)" },
+	{ SYS_openat, "client, no share: openat kills (SIGSYS)" },
+	{ SYS_newfstatat, "client, no share: newfstatat kills (SIGSYS)" },
+	{ SYS_mkdirat, "client, no share: mkdirat kills (SIGSYS)" },
+	{ SYS_unlinkat, "client, no share: unlinkat kills (SIGSYS)" },
+	{ SYS_renameat2, "client, no share: renameat2 kills (SIGSYS)" },
+	{ SYS_fchownat, "client, no share: fchownat kills (SIGSYS)" },
+	{ SYS_fchmodat, "client, no share: fchmodat kills (SIGSYS)" },
+	{ SYS_fchmod, "client, no share: fchmod kills (SIGSYS)" },
+#ifdef SYS_fchmodat2
+	{ SYS_fchmodat2, "client, no share: fchmodat2 kills (SIGSYS)" },
+#endif
+	{ SYS_getdents64, "client, no share: getdents64 kills (SIGSYS)" },
+	{ SYS_utimensat, "client, no share: utimensat kills (SIGSYS)" },
+};
+static long	share_nr;	/* k_share's call */
+
+static void
+k_share(int fd)
+{
+	(void)fd;
+	(void)syscall(share_nr, -1, 0, 0, 0, 0, 0);
+}
+
 static const struct kill {
 	void		(*probe)(int);
 	int		  trunk;
@@ -1006,6 +1039,7 @@ static const struct kill {
 	{ k_send, 0, "client: sendmsg is the trunk's alone (SIGSYS)" },
 	{ k_fionread, 0, "client: ioctl FIONREAD is the trunk's (SIGSYS)" },
 };
+static const struct kill	share_kill = { k_share, 0, NULL };
 static const struct kill	*kill_leg;	/* L_KILL's probe */
 
 static int
@@ -1187,7 +1221,7 @@ run(enum leg leg, int rootfd)
 	struct vfs_server	*s = NULL;
 	pthread_t		 t[NTHREAD];
 	pid_t			 pid;
-	int			 st, rv = 1, trunk;
+	int			 st, rv = 1, trunk, share;
 
 	trunk = leg == L_TRUNK || leg == L_TRUNK_STACKED || leg == L_EPIPE ||
 	    (leg == L_KILL && kill_leg->trunk);
@@ -1226,7 +1260,10 @@ run(enum leg leg, int rootfd)
 	if ((leg == L_FUSE || leg >= L_OPENDIR) &&
 	    (s = fuse_up(rootfd)) == NULL)
 		_exit(2);
-	if (vmm_seccomp_install(trunk, -1, -1, NULL, 0, 0, NULL, 0) != 0)
+	/* A share for the FUSE legs alone: every other leg, a VMM with none. */
+	share = !trunk && (leg == L_FUSE || leg >= L_OPENDIR);
+	if (vmm_seccomp_install(trunk, share, -1, -1, NULL, 0, 0, NULL, 0) !=
+	    0)
 		_exit(3);
 	switch (leg) {
 	case L_CONTROL:
@@ -1367,6 +1404,13 @@ main(void)
 		kill_leg = &kills[i];
 		st = run(L_KILL, rootfd);
 		check(WIFSIGNALED(st) && WTERMSIG(st) == SIGSYS, kills[i].what);
+	}
+	kill_leg = &share_kill;
+	for (i = 0; i < sizeof(share_calls) / sizeof(share_calls[0]); i++) {
+		share_nr = share_calls[i].nr;
+		st = run(L_KILL, rootfd);
+		check(WIFSIGNALED(st) && WTERMSIG(st) == SIGSYS,
+		    share_calls[i].what);
 	}
 	verdict(run(L_OPENDIR, rootfd), "libc: FUSE OPENDIR (fdopendir)");
 	verdict(run(L_WRITE, rootfd), "libc: FUSE WRITE 128 KiB (pwrite)");

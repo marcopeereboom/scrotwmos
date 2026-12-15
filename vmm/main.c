@@ -1458,8 +1458,8 @@ main(int argc, char **argv)
 		sockets_take_none(bus, net);
 	if (nvfg > 0)
 		nvfd = vfio_fds(vfd, VFIO_FN_MAX);
-	if (vmm_seccomp_install(ctl >= 0, wct, hot, gs, ng, pci_msix(), vfd,
-	    nvfd) != 0)
+	if (vmm_seccomp_install(ctl >= 0, share >= 0, wct, hot, gs, ng,
+	    pci_msix(), vfd, nvfd) != 0)
 		errx(VMM_EXIT_FAILURE, "seccomp setup failed");
 	rv = vm_run(&vm);
 	vcon_stop();
