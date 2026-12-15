@@ -241,8 +241,10 @@ CONFIG_DRM_SIMPLEDRM=y
 # goes to a VM), SR-IOV, PCI peer-to-peer DMA, and ACPI and SHPC hotplug.
 # USB4 and PCIe hotplug on: a Thunderbolt device the owner approves gets
 # its PCIe tunnel (the firmware's level "user" holds it till then), and
-# its functions come by PCIe hotplug.  The kernel has no switch for
-# Thunderbolt ports alone: pciehp serves every native hotplug port.  After
+# its functions come by PCIe hotplug.  Only a port below a Root Port the
+# firmware marks external-facing gets hotplug (kernel/patches/0021): a link that drops and comes back on an internal
+# port (the NVMe disk's) does not remove its device and add it again,
+# unprobed, after the settle.  After
 # the boot's settle the PCI bus probes no new function (drivers_autoprobe
 # 0, device_pci_hold), so none binds a dom0 driver before the gate; a
 # GPU, NIC or xHCI come in the settle is held and gated at its close.  No
@@ -269,6 +271,7 @@ CONFIG_USB4=y
 # CONFIG_USB4_DEBUGFS_WRITE is not set
 # CONFIG_USB4_DMA_TEST is not set
 CONFIG_HOTPLUG_PCI_PCIE=y
+CONFIG_HOTPLUG_PCI_PCIE_EXTERNAL=y
 # CONFIG_HOTPLUG_PCI_ACPI is not set
 # CONFIG_HOTPLUG_PCI_SHPC is not set
 

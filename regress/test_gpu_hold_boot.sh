@@ -41,7 +41,9 @@
 #   2's GPU, on the root bus with no FLR: check 5;
 #   6. a GPU behind a root port with hot-plug off, with FLR: passed,
 #      no row allows it, so no VM gets it;
-#   7. the same with the port's hot-plug on: check 6;
+#   7. the same with the port's hot-plug on: check 6; the port gets no
+#      hotplug, on no external-facing path (kernel/patches/0021); and
+#      the same port marked external-facing (an SSDT): pciehp serves it;
 #   8. the group leg (2): no FLR on a bus shared with the NIC, the NIC in
 #      its group: checks 5 and 7, first 5; check 6 too exactly when a
 #      bridge on its path shows SHPC;
@@ -196,10 +198,48 @@ expect rp "gpuhold: gpu 0000:01:00.0 row none path none " \
     "no row allows it: no VM gets it"
 same rp 0000:01:00.0
 
-run hp -device virtio-vga,addr=0x2 \
+# The firmware's own PCI hotplug off: the kernel gets the port's (_OSC),
+# as on a laptop, so pciehp is asked to serve it.
+run hp -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
+    -device virtio-vga,addr=0x2 \
     -device pcie-root-port,id=rp,chassis=1,slot=1,addr=0x4 \
     -device virtio-gpu-pci,bus=rp,addr=0x0
 gate hp 0000:01:00.0 6 0x040 0x000 "the root port hot-plug capable: check 6"
+expect hp "0000:00:04.0: hotplug port on no external-facing path, no hotplug" \
+    "an internal hot-plug port gets no hotplug"
+
+# ssdt out: an SSDT that marks the root port at 00:04.0 (qemu's \_SB.PCI0.S20)
+# external-facing, its AML by hand:
+#   Scope (\_SB.PCI0.S20) { Name (_DSD, Package {
+#   ToUUID ("daffd814-6eba-4d8c-8a91-bc9bbf4aa301"),
+#   Package { Package { "ExternalFacingPort", 1 } } }) }
+ssdt() {
+	body="10 48 04 5c 2f 03 5f 53 42 5f 50 43 49 30 53 32 30 5f
+	    08 5f 44 53 44 12 31 02
+	    11 13 0a 10 14 d8 ff da ba 6e 8c 4d 8a 91 bc 9b bf 4a a3 01
+	    12 1a 01 12 17 02 0d
+	    45 78 74 65 72 6e 61 6c 46 61 63 69 6e 67 50 6f 72 74 00 01"
+	n=0
+	for b in $body; do n=$((n + 1)); done
+	# "SSDT", its length, revision 2, the checksum, OEM "SWMOS ", table
+	# "XFACING ", OEM revision 1, creator "SWM ", its revision 1.
+	pre="53 53 44 54 $(printf '%02x' $((36 + n))) 00 00 00 02"
+	post="53 57 4d 4f 53 20 58 46 41 43 49 4e 47 20
+	    01 00 00 00 53 57 4d 20 01 00 00 00"
+	sum=0
+	for b in $pre $post $body; do sum=$(((sum + 0x$b) & 255)); done
+	: > "$1"
+	for b in $pre $(printf '%02x' $(((256 - sum) & 255))) $post $body; do
+		printf "\\$(printf '%03o' 0x$b)" >> "$1"
+	done
+}
+ssdt "$OUT/xfacing.aml"
+run xf -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off \
+    -acpitable file="$OUT/xfacing.aml" -device virtio-vga,addr=0x2 \
+    -device pcie-root-port,id=rp,chassis=1,slot=1,addr=0x4 \
+    -device virtio-gpu-pci,bus=rp,addr=0x0
+expect xf "0000:00:04.0: pciehp: Slot #1 " \
+    "an external-facing hot-plug port keeps pciehp"
 
 if grep -Eq "gpuhold: gpu 0000:01:01.0 bridge .* cfg 0x0[2367abef]" \
     "$OUT/group.log"; then

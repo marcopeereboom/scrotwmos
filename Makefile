@@ -1122,7 +1122,7 @@ check-power-off.needs = libcompat libsession
 # The GPUs at boot (the driver policy) under qemu: the host
 # config with a test /init that runs device_gpu_hold.  Compiles a kernel
 # of its own: not in check-all.
-check-gpu-hold: $(KSRC)/Makefile libsession libkeys libcompat
+check-gpu-hold: $(KSRC)/Makefile libsession libtt libkeys libcompat
 	sh regress/test_gpu_hold_boot.sh $(KSRC) $(KOUT)/gpuhold $(BUILDDIR)
 
 # A device passed through VFIO in nested qemu: the host config under an

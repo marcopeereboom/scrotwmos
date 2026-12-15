@@ -151,9 +151,18 @@ main(void)
 	const struct dev_box	*b;
 	char			 rt[DEV_MAX][32];
 	size_t			 g;
+	int			 fd;
 
 	(void)mount("proc", "/proc", "proc", 0, NULL);
 	(void)mount("sysfs", "/sys", "sysfs", 0, NULL);
+	/*
+	 * The console's kernel lines off from here, so none cuts one of
+	 * ours (a driver's, a GPU bound late); the boot's before it stay.
+	 */
+	if ((fd = open("/proc/sys/kernel/printk", O_WRONLY)) != -1) {
+		(void)write(fd, "1\n", 2);
+		(void)close(fd);
+	}
 	show("before");
 	printf("gpuhold: held %d\n", device_gpu_hold("/sys", "/proc/iomem",
 	    "/proc/cmdline"));

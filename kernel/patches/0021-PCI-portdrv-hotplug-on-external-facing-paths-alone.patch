@@ -1,0 +1,98 @@
+PCI/portdrv: hotplug on external-facing paths alone
+
+Every native hotplug port gets the hotplug service.  On a laptop the
+ports of the internal NVMe disk and of the Wi-Fi card can be
+hotplug-capable too: a link that drops and comes back there removes the
+device and adds it again.  dom0 lets no driver probe a function that
+comes after the boot's settle (drivers_autoprobe 0), so the root disk
+that comes back gets no driver and the system stops.
+
+dom0 needs hotplug for one thing: a Thunderbolt or USB4 device the
+owner lets in.  The firmware marks those ports: the Root Port is
+external-facing (ACPI ExternalFacingPort).  The kernel already reads
+this mark for the IOMMU, "untrusted" and "removable".
+
+With HOTPLUG_PCI_PCIE_EXTERNAL, get_port_device_capability() gives the
+hotplug service only to a port below an external-facing Root Port, and
+turns off the hotplug interrupts of every other port, as it does when
+pciehp is not built.  A discrete Thunderbolt controller's ports and a
+dock's are below their external-facing Root Port, so they keep hotplug.
+
+The cost, where it is on (host.fragment.x86_64; guests leave it off):
+a Thunderbolt port on firmware that marks none gets no hotplug, so no
+device comes on it, and an ExpressCard or a server's hotplug bay takes
+no device while the system runs.
+
+Check: drivers/pci/pcie/portdrv.c 		bool hp_ok = pcie_port_hotplug_ok(dev);
+
+--- a/drivers/pci/pcie/Kconfig
++++ b/drivers/pci/pcie/Kconfig
+@@ -25,6 +25,23 @@
+ 
+ 	  When in doubt, say N.
+ 
++config HOTPLUG_PCI_PCIE_EXTERNAL
++	bool "PCI Express Hotplug on external-facing paths alone"
++	depends on HOTPLUG_PCI_PCIE
++	help
++	  With Y, a hotplug port gets the hotplug service only when it is
++	  below a Root Port the firmware marks external-facing (a
++	  Thunderbolt or USB4 port, the ports of its discrete controller,
++	  and a dock's behind it); another port's hotplug interrupts are
++	  turned off.  An internal slot's port, an internal NVMe disk's
++	  for one, gets no hotplug: a link that drops and comes back
++	  there does not remove and add its device again.  A port the
++	  firmware does not mark gets no hotplug either, so a Thunderbolt
++	  port on such firmware takes no device.
++
++	  Say N unless only Thunderbolt or USB4 devices are plugged in
++	  while the system runs.
++
+ config PCIEAER
+ 	bool "PCI Express Advanced Error Reporting support"
+ 	depends on PCIEPORTBUS
+--- a/drivers/pci/pcie/portdrv.c
++++ b/drivers/pci/pcie/portdrv.c
+@@ -205,6 +205,20 @@
+ 	return 0;
+ }
+ 
++/*
++ * Whether dev, a hotplug port, gets the hotplug service: with
++ * HOTPLUG_PCI_PCIE_EXTERNAL, only below a Root Port the firmware marks
++ * external-facing (a Thunderbolt or USB4 port, its discrete controller's
++ * ports, a dock's behind it).
++ */
++static bool pcie_port_hotplug_ok(struct pci_dev *dev)
++{
++	struct pci_dev *root = pcie_find_root_port(dev);
++
++	return !IS_ENABLED(CONFIG_HOTPLUG_PCI_PCIE_EXTERNAL) ||
++	       (root && root->external_facing);
++}
++
+ /**
+  * get_port_device_capability - discover capabilities of a PCI Express port
+  * @dev: PCI Express port to examine
+@@ -224,14 +238,19 @@
+ 	    (pci_pcie_type(dev) == PCI_EXP_TYPE_ROOT_PORT ||
+ 	     pci_pcie_type(dev) == PCI_EXP_TYPE_DOWNSTREAM) &&
+ 	    host->native_pcie_hotplug) {
+-		services |= PCIE_PORT_SERVICE_HP;
++		bool hp_ok = pcie_port_hotplug_ok(dev);
++
++		if (hp_ok)
++			services |= PCIE_PORT_SERVICE_HP;
++		else
++			pci_info(dev, "hotplug port on no external-facing path, no hotplug\n");
+ 
+ 		/*
+ 		 * Disable hot-plug interrupts in case they have been enabled
+ 		 * by the BIOS and the hot-plug service driver won't be loaded
+ 		 * to handle them.
+ 		 */
+-		if (!IS_ENABLED(CONFIG_HOTPLUG_PCI_PCIE))
++		if (!IS_ENABLED(CONFIG_HOTPLUG_PCI_PCIE) || !hp_ok)
+ 			pcie_capability_clear_word(dev, PCI_EXP_SLTCTL,
+ 				PCI_EXP_SLTCTL_CCIE | PCI_EXP_SLTCTL_HPIE);
+ 	}
