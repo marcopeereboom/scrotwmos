@@ -61,7 +61,7 @@ TESTS = $(B)/test_libswm $(B)/test_e2elib $(B)/test_safe_text $(B)/test_panel_ga
 	$(B)/test_gpu_rom \
 	$(B)/test_frame_copy $(B)/test_wipe $(B)/test_chromium_flags \
 	$(B)/test_chromium_lock \
-	$(B)/test_spawn_cmd \
+	$(B)/test_spawn_cmd $(B)/test_user_dirs \
 	$(B)/test_web_listen \
 	$(B)/test_vm_d0 \
 	$(B)/test_gpu_cfg $(B)/test_fbuf \
@@ -178,6 +178,10 @@ $(B)/test_chromium_flags: private CFLAGS += $(UBSAN)
 # A spawn's command, exec'd when simple (bin/scrotwmd/spawn_cmd.c).
 $(B)/test_spawn_cmd: ../bin/scrotwmd/spawn_cmd.c ../bin/scrotwmd/spawn_cmd.h
 $(B)/test_spawn_cmd: private CFLAGS += $(UBSAN)
+
+# A disposable's download directory (bin/scrotwmd/user_dirs.c).
+$(B)/test_user_dirs: ../bin/scrotwmd/user_dirs.c ../bin/scrotwmd/user_dirs.h
+$(B)/test_user_dirs: private CFLAGS += $(UBSAN)
 
 # swm-web's shells, the user's alone: loopback, and its own pages.
 $(B)/test_web_listen: private CFLAGS += $(UBSAN)
@@ -2312,6 +2316,7 @@ SUITES = test_tally \
 	test_wipe \
 	test_chromium_flags \
 	test_spawn_cmd \
+	test_user_dirs \
 	test_web_listen \
 	test_chromium_lock \
 	test_vm_d0 \
@@ -2576,6 +2581,12 @@ $(OK)/test_chromium_flags: $(B)/test_chromium_flags | $(OK)
 $(OK)/test_spawn_cmd: $(B)/test_spawn_cmd | $(OK)
 	@echo "=== Running a spawn's command, exec'd when simple ==="
 	@$(B)/test_spawn_cmd
+	@echo ""
+	@touch $@
+
+$(OK)/test_user_dirs: $(B)/test_user_dirs | $(OK)
+	@echo "=== Running a disposable's download directory ==="
+	@$(B)/test_user_dirs
 	@echo ""
 	@touch $@
 

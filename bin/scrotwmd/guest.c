@@ -129,7 +129,7 @@
 #define DISK_MNT	"/mnt"
 #define DISK_LOWER	"/lower"	/* a read-only disk, under the overlay */
 #define DISK_UPPER	"/upper"	/* the tmpfs over it */
-#define DISK_WRITES	"/.writes"	/* the tmpfs's writes, read-only */
+#define DISK_WRITES	GUEST_WRITES	/* the tmpfs's writes, read-only */
 #define DISK_COUNT	"/swm-boot"	/* on the root, once the disk is it */
 #define ROOT_OSRELEASE	"/etc/os-release"
 #define DISK_TRIES	50	/* x 100ms */

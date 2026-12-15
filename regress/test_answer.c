@@ -154,8 +154,9 @@ test_worlds(void)
 	    "worlds: A/B, rescue and decoy parse, with their defaults");
 	answer_free(&ans);
 	tally_check(streq(answer_pkgset_packages("chromium"),
-	    "chromium pciutils"),
-	    "worlds: chromium's set has libpci, its GPU ids' source");
+	    "chromium pciutils xdg-user-dirs"),
+	    "worlds: chromium's set has libpci, its GPU ids' source, and "
+	    "xdg-user-dir, its download directory's");
 	tally_check(parse(D W4, &ans) == 0 && streq(ans.swap, "auto"),
 	    "worlds: swap defaults to auto");
 	answer_free(&ans);

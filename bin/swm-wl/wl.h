@@ -452,6 +452,9 @@ bool	panel_on(struct wlr_output *);
 void	panel_toggle(int n, bool real);
 void	panel_uniconify(bool real);
 void	panel_disposable(bool real);
+struct out_file;
+/* save_out's list of from's n files f (wl_out.c), a device's key's. */
+void	panel_save_out(const char *from, const struct out_file *f, int n);
 void	panel_ctl(void);
 void	panel_ctl_changed(void);
 void	panel_key(xkb_keysym_t sym, const char *utf8, size_t utf8_len,
@@ -776,14 +779,22 @@ void	ctl_revoke_all(void);
  */
 bool	ctl_record_ok(void);
 uint64_t ctl_record_id(void);
+struct out_file;
 /*
  * A pipe of two jobs, each its session's own (SPAWN_OWN): from's what
- * (FILE_OUT or CLIP_OUT), its output the stdin of to's FILE_IN, as name,
- * or CLIP_IN; at most BUS_OPEN_MAX or BUS_OWN_CLIP_MAX.  Recorded, timed,
- * stopped as any job; verb names it.  0, or -1 with no record.
+ * (FILE_OUT of f, by its inode, or CLIP_OUT), its output the stdin of
+ * to's FILE_IN, as name, or CLIP_IN; at most BUS_OPEN_MAX or
+ * BUS_OWN_CLIP_MAX.  Recorded, f as the user saw it too, timed, stopped
+ * as any job; verb names it.  0, or -1 with no record.
  */
 int	ctl_pipe(struct bus_session *from, uint64_t what,
-	    struct bus_session *to, const char *name, const char *verb);
+	    const struct out_file *f, struct bus_session *to,
+	    const char *name, const char *verb);
+/*
+ * from's FILE_LIST, a job its own, recorded, timed, stopped as any;
+ * done, its output to out_listed.  0, or -1 with no record.
+ */
+int	ctl_own_list(struct bus_session *from, const char *verb);
 /* from's pipe, if one runs, stopped: whether one did. */
 bool	ctl_pipe_stop(struct bus_session *from);
 int	ctl_rec_put(uint64_t job, const char *kind, const void *data,
@@ -817,10 +828,22 @@ void	bus_session_drop(struct bus_session *, const char *why);
 /*
  * Data out of a disposable into its owner, the real keyboard's alone
  * (bus_msg.h SPAWN_OWN): out_start of the focused window's disposable,
- * what BUS_OWN_FILE_OUT (save_out) or BUS_OWN_CLIP_OUT (copy_out), a
- * pipe of two jobs (ctl_pipe); refused unless real, a device's key.
+ * refused unless real, a device's key; what BUS_OWN_CLIP_OUT
+ * (copy_out), a pipe of two jobs (ctl_pipe), or BUS_OWN_FILE_OUT
+ * (save_out): its files asked (ctl_own_list), out_listed has them, bs's
+ * list of len bytes, and shows them (panel_save_out); out_save, the
+ * pipe of file f of the disposable called name.
  */
+#define OUT_NAME_MAX	64
+struct out_file {
+	uint64_t	ino;
+	uint64_t	size;
+	int64_t		mtime;
+	char		name[OUT_NAME_MAX];	/* shown, printable */
+};
 void	out_start(uint64_t what, bool real);
+void	out_listed(struct bus_session *bs, const char *list, size_t len);
+void	out_save(const char *name, const struct out_file *f);
 
 /* What the bar says of the sessions' own handlers ("" none). */
 const char *open_bar_mark(void);

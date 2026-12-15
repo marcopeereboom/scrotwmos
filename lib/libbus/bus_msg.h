@@ -40,7 +40,7 @@
 
 /* Protocol version.  Bump major on breaking changes. */
 #define BUS_VERSION_MAJOR	3
-#define BUS_VERSION_MINOR	23	/* 1: NET_PORT_ADD, _DEL; 2:
+#define BUS_VERSION_MINOR	24	/* 1: NET_PORT_ADD, _DEL; 2:
 					 * NET_PORT_DROPPED, every DEL
 					 * answered; 3: NET_TIME; 4:
 					 * CLIP_SYNC; 5: BUF_*; 6: frames
@@ -64,7 +64,9 @@
 					 * NET_STATS a port more,
 					 * dev.vm's; 22: DEV_LINK,
 					 * NET_DEVVM_LINK; 23:
-					 * NET_UPLINK_MODE's devvm */
+					 * NET_UPLINK_MODE's devvm; 24:
+					 * SPAWN_OWN's FILE_LIST, FILE_OUT
+					 * of a file named */
 /* The minor the net VM's Wi-Fi types need, both ways (see below). */
 #define BUS_MINOR_NET_WIFI	10
 /* The minor NET_UPLINK needs from the compositor (see below). */
@@ -142,6 +144,14 @@
 #define BUS_MINOR_OPEN		19
 /* The minor of a job a session runs itself (SPAWN_OWN, below). */
 #define BUS_MINOR_SPAWN_OWN	20
+/*
+ * The minor of save_out's list (SPAWN_OWN's FILE_LIST, below), and of
+ * FILE_OUT by a file's inode: a session of it refuses the nameless
+ * FILE_OUT of a compositor of minor 20 to 23, and a compositor of it
+ * sends a session below it no FILE_LIST or FILE_OUT.  Their save_out
+ * ends; copy_out does not change.
+ */
+#define BUS_MINOR_FILE_LIST	24
 
 /* --- Message types ------------------------------------------------------- */
 
@@ -975,22 +985,31 @@ struct bus_open {
 };
 
 /*
- * BUS_MSG_SPAWN_OWN -- job id's what: FILE_OUT, the newest file in
- * BUS_OPEN_DIR, as its stdout; CLIP_OUT, the CLIPBOARD's text as its
- * stdout; FILE_IN, its stdin to name in BUS_OWN_DIR of the user's home,
- * written as name.partial and named only at a whole end, never over a
- * file; CLIP_IN, its stdin, at most BUS_OWN_CLIP_MAX, the CLIPBOARD.  An
- * exit status 0 is done; any other, not.  name is FILE_IN's alone: 1 to
- * BUS_OWN_NAME_MAX - 1 bytes of [A-Za-z0-9._-], no '.' first,
- * NUL-terminated, zeros after; the compositor's, never a disposable's.
+ * BUS_MSG_SPAWN_OWN -- job id's what: FILE_LIST, the files of
+ * BUS_OPEN_DIR save_out offers as its stdout, a line each, newest first,
+ * at most BUS_OWN_LIST_FILES, at most BUS_OWN_LIST_MAX bytes:
+ * "inode size mtime name\n", the first three decimal, the name with no
+ * control byte; FILE_OUT, the file of BUS_OPEN_DIR whose inode is name,
+ * one FILE_LIST offers, as its stdout; CLIP_OUT, the CLIPBOARD's text as
+ * its stdout; FILE_IN, its stdin to name in BUS_OWN_DIR of the user's
+ * home, written as name.partial and named only at a whole end, never
+ * over a file; CLIP_IN, its stdin, at most BUS_OWN_CLIP_MAX, the
+ * CLIPBOARD.  An exit status 0 is done; any other, not.  name is
+ * FILE_OUT's and FILE_IN's alone, the compositor's, never a
+ * disposable's: 1 to BUS_OWN_NAME_MAX - 1 bytes, FILE_OUT's of [0-9],
+ * FILE_IN's of [A-Za-z0-9._-], no '.' first; NUL-terminated, zeros
+ * after.
  */
 #define BUS_OWN_FILE_OUT	1
 #define BUS_OWN_CLIP_OUT	2
 #define BUS_OWN_FILE_IN		3
 #define BUS_OWN_CLIP_IN		4
+#define BUS_OWN_FILE_LIST	5
 #define BUS_OWN_NAME_MAX	64
 #define BUS_OWN_DIR		"Downloads"
 #define BUS_OWN_CLIP_MAX	(1024 * 1024)
+#define BUS_OWN_LIST_FILES	64
+#define BUS_OWN_LIST_MAX	(BUS_OWN_LIST_FILES * 512)
 struct bus_spawn_own {
 	uint64_t	id;
 	uint64_t	what;

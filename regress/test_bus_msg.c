@@ -2773,8 +2773,9 @@ test_open(void)
 }
 
 /*
- * SPAWN_OWN: what one of the four; a name for FILE_IN alone, of the
- * safe bytes, no dot first, NUL-terminated, zeros after.
+ * SPAWN_OWN: what one of the five; a name for FILE_OUT, its digits, and
+ * FILE_IN, of the safe bytes, no dot first, alone; NUL-terminated,
+ * zeros after.
  */
 static void
 test_spawn_own(void)
@@ -2785,21 +2786,24 @@ test_spawn_own(void)
 
 	memset(&o, 0, sizeof(o));
 	o.id = 1;
-	for (w = BUS_OWN_FILE_OUT, ok = 1; w <= BUS_OWN_CLIP_IN; w++) {
+	for (w = BUS_OWN_FILE_OUT, ok = 1; w <= BUS_OWN_FILE_LIST; w++) {
 		o.what = w;
 		memset(o.name, 0, sizeof(o.name));
 		if (w == BUS_OWN_FILE_IN)
 			(void)strlcpy(o.name, "Vm1_dsp.1-20261206-101010",
 			    sizeof(o.name));
+		if (w == BUS_OWN_FILE_OUT)
+			(void)strlcpy(o.name, "1234567", sizeof(o.name));
 		ok &= bus_msg_validate_spawn_own(&o) == 0;
 	}
-	tally_check(ok, "spawn own: each of the four, FILE_IN with a name");
+	tally_check(ok, "spawn own: each of the five, FILE_OUT and FILE_IN "
+	    "with a name");
 	o.what = 0;
 	tally_check(bus_msg_validate_spawn_own(&o) == -1,
 	    "spawn own: what 0 refused");
-	o.what = BUS_OWN_CLIP_IN + 1;
+	o.what = BUS_OWN_FILE_LIST + 1;
 	tally_check(bus_msg_validate_spawn_own(&o) == -1,
-	    "spawn own: what past CLIP_IN refused");
+	    "spawn own: what past FILE_LIST refused");
 	o.what = BUS_OWN_FILE_IN;
 	o.id = 0;
 	tally_check(bus_msg_validate_spawn_own(&o) == -1,
@@ -2808,10 +2812,16 @@ test_spawn_own(void)
 	memset(o.name, 0, sizeof(o.name));
 	tally_check(bus_msg_validate_spawn_own(&o) == -1,
 	    "spawn own: FILE_IN with no name refused");
-	(void)strlcpy(o.name, "a", sizeof(o.name));
 	o.what = BUS_OWN_FILE_OUT;
 	tally_check(bus_msg_validate_spawn_own(&o) == -1,
-	    "spawn own: a name with FILE_OUT refused");
+	    "spawn own: FILE_OUT with no name refused");
+	(void)strlcpy(o.name, "12a", sizeof(o.name));
+	tally_check(bus_msg_validate_spawn_own(&o) == -1,
+	    "spawn own: FILE_OUT's name of more than digits refused");
+	o.what = BUS_OWN_FILE_LIST;
+	(void)strlcpy(o.name, "12", sizeof(o.name));
+	tally_check(bus_msg_validate_spawn_own(&o) == -1,
+	    "spawn own: a name with FILE_LIST refused");
 	o.what = BUS_OWN_FILE_IN;
 	(void)strlcpy(o.name, "a~/x", sizeof(o.name));
 	tally_check(bus_msg_validate_spawn_own(&o) == -1,
@@ -3027,7 +3037,7 @@ test_ctl_records(void)
 int
 main(void)
 {
-	tally_plan(571);
+	tally_plan(573);
 	fprintf(stderr, "--- test_bus_msg ---\n");
 
 	test_payload_len_known();

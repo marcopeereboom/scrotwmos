@@ -24,6 +24,12 @@
 #include <stdint.h>
 
 /*
+ * In a disposable's root (a read-only disk under a tmpfs overlay), the
+ * overlay's writes, read-only; a root with it is a disposable's.
+ */
+#define GUEST_WRITES	"/.writes"
+
+/*
  * The init role: what scrotwmd does as a VM guest's PID 1.  Linux by
  * nature — mounts, a root switch, a fork and an exec, a reboot — and
  * kept apart here so no Linux-ism reaches the compositor in main.c.

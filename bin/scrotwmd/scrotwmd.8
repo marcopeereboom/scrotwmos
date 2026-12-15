@@ -80,6 +80,21 @@ In the disposable,
 .Nm
 writes the bytes to
 .Pa /tmp/open/file .
+.Pp
+In a disposable,
+.Nm
+also makes
+.Pa /tmp/open
+its user's download directory: it writes
+.Ev XDG_DOWNLOAD_DIR
+into
+.Pa $XDG_CONFIG_HOME/user-dirs.dirs
+.Pq Pa ~/.config/user-dirs.dirs
+and keeps the file's other lines.
+A browser that reads that file saves its downloads there, where
+.Ic save_out
+.Pq Xr scrotwmos.conf 5
+takes them.
 .It Fl g
 Run as a virtual machine's guest, with the bus on the guest's console
 port.

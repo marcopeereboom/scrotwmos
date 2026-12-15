@@ -36,6 +36,7 @@
 
 #include "bin/scrotwmd/chromium_flags.h"
 #include "bin/scrotwmd/spawn_cmd.h"
+#include "bin/scrotwmd/user_dirs.h"
 #include "bin/scrotwmd/frame_copy.h"
 #include "bin/scrotwmd/frame_give.h"
 #include "bin/scrotwmd/bufs.h"
@@ -2273,6 +2274,13 @@ static void	own_file_end(struct spawn_track *);
 static void	own_clip_in(struct spawn_track *,
 		    const struct bus_spawn_data *);
 
+/* Its stdout a file, which no loop polls: FILE_OUT's, FILE_LIST's. */
+static int
+own_reads_file(const struct spawn_track *st)
+{
+	return (st->own == BUS_OWN_FILE_OUT || st->own == BUS_OWN_FILE_LIST);
+}
+
 /*
  * The job's pipes watched, or not.  Off, their sources are gone, not
  * masked, since a hang-up is reported to a mask of none.  On, each pipe
@@ -2290,7 +2298,7 @@ spawn_job_watch(struct spawn_track *st, int on)
 	if (st->credit == 0)
 		on = 0;
 	/* A file, which no loop polls: read at each pass of the timer. */
-	if (st->own == BUS_OWN_FILE_OUT) {
+	if (own_reads_file(st)) {
 		if (on && st->fd >= 0)
 			spawn_job_pause(st);
 		return;
@@ -2338,7 +2346,7 @@ spawn_job_resume(void *data)
 		if (!(st = spawn_table[i])->paused)
 			continue;
 		st->paused = 0;
-		if (st->own != BUS_OWN_FILE_OUT) {
+		if (!own_reads_file(st)) {
 			spawn_job_watch(st, 1);
 			continue;
 		}
@@ -3122,6 +3130,109 @@ open_accept(int lfd, uint32_t mask, void *data)
 	return (0);
 }
 
+/* BUS_OPEN_DIR, made if it is not there: 0, or -1 and errno. */
+static int
+open_dir_make(void)
+{
+	return (mkdir(BUS_OPEN_DIR, 0700) != 0 && errno != EEXIST ? -1 : 0);
+}
+
+/*
+ * A disposable's downloads go where save_out reads (BUS_OPEN_DIR): its
+ * user's user-dirs.dirs names that directory, every other line kept, so
+ * a browser saves there (Firefox reads the file through GLib, Chromium
+ * through xdg-user-dir).  Only in a disposable's root (GUEST_WRITES).
+ * The file, read whole, at most USER_DIRS_MAX, is made new and renamed
+ * over the old, no link followed; one not made is said, and downloads
+ * then go where the program puts them.
+ */
+#define USER_DIRS_MAX	(64 * 1024)
+static void
+disp_downloads(void)
+{
+	struct stat	 sb;
+	const char	*ch = getenv("XDG_CONFIG_HOME"), *home = getenv("HOME");
+	const char	*why = NULL;
+	char		 conf[PATH_MAX], *old = NULL, *new = NULL;
+	size_t		 n = 0;
+	ssize_t		 r = 0, w;
+	int		 cfd = -1, fd;
+
+	if (!guest || lstat(GUEST_WRITES, &sb) != 0 || !S_ISDIR(sb.st_mode))
+		return;
+	if (ch != NULL && ch[0] == '/')
+		(void)strlcpy(conf, ch, sizeof(conf));
+	else if (home != NULL && home[0] == '/')
+		(void)snprintf(conf, sizeof(conf), "%s/.config", home);
+	else {
+		why = "no HOME";
+		goto said;
+	}
+	if (open_dir_make() != 0 || (mkdir(conf, 0700) != 0 &&
+	    errno != EEXIST) || (cfd = open(conf, O_RDONLY | O_DIRECTORY |
+	    O_CLOEXEC)) < 0) {
+		why = strerror(errno);
+		goto said;
+	}
+	if ((old = malloc(USER_DIRS_MAX + 1)) == NULL ||
+	    (new = malloc(USER_DIRS_MAX + PATH_MAX)) == NULL) {
+		why = "no memory";
+		goto said;
+	}
+	if ((fd = openat(cfd, "user-dirs.dirs", O_RDONLY | O_NOFOLLOW |
+	    O_NONBLOCK | O_CLOEXEC)) < 0 && errno != ENOENT) {
+		why = strerror(errno);
+		goto said;
+	}
+	if (fd >= 0) {
+		if (fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode))
+			why = "user-dirs.dirs is no file";
+		else {
+			while (n <= USER_DIRS_MAX && (r = read(fd, old + n,
+			    USER_DIRS_MAX + 1 - n)) > 0)
+				n += (size_t)r;
+			if (r < 0)
+				why = strerror(errno);
+			else if (n > USER_DIRS_MAX)
+				why = "user-dirs.dirs is past 64 KiB";
+		}
+		(void)close(fd);
+		if (why != NULL)
+			goto said;
+	}
+	if ((w = user_dirs_download(old, n, BUS_OPEN_DIR, new,
+	    USER_DIRS_MAX + PATH_MAX)) < 0) {
+		why = "its lines do not fit";
+		goto said;
+	}
+	if ((fd = openat(cfd, "user-dirs.dirs.new", O_WRONLY | O_CREAT |
+	    O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600)) < 0) {
+		why = strerror(errno);
+		goto said;
+	}
+	if (write_exact(fd, new, (size_t)w, NULL) != 0)
+		why = strerror(errno);
+	if (close(fd) != 0 && why == NULL)
+		why = strerror(errno);
+	if (why == NULL && renameat(cfd, "user-dirs.dirs.new", cfd,
+	    "user-dirs.dirs") != 0)
+		why = strerror(errno);
+	if (why != NULL) {
+		(void)unlinkat(cfd, "user-dirs.dirs.new", 0);
+		goto said;
+	}
+	wlr_log(WLR_INFO, "downloads: %s/user-dirs.dirs names %s", conf,
+	    BUS_OPEN_DIR);
+said:
+	if (why != NULL)
+		wlr_log(WLR_ERROR, "downloads: %s not named in "
+		    "user-dirs.dirs: %s", BUS_OPEN_DIR, why);
+	if (cfd >= 0)
+		(void)close(cfd);
+	free(old);
+	free(new);
+}
+
 /* The socket handlers ask on; none when it cannot be made, said. */
 static void
 open_listen(void)
@@ -3212,9 +3323,9 @@ bus_handle_file_in(struct bus_msg *msg)
 		return;
 	}
 	memset(&ans, 0, sizeof(ans));
-	if (file_fd < 0 && ((mkdir(BUS_OPEN_DIR, 0700) != 0 &&
-	    errno != EEXIST) || (file_fd = open(BUS_OPEN_PATH, O_WRONLY |
-	    O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)) < 0))
+	if (file_fd < 0 && (open_dir_make() != 0 ||
+	    (file_fd = open(BUS_OPEN_PATH, O_WRONLY | O_CREAT | O_EXCL |
+	    O_NOFOLLOW | O_CLOEXEC, 0600)) < 0))
 		goto fail;
 	if (d->n == 0) {
 		file_done = 1;
@@ -3877,12 +3988,13 @@ bus_handle_spawn_arg(struct bus_msg *msg)
 /*
  * The real keyboard's save and copy out of a disposable into its owner
  * (scrotwmos.conf(5), save_out, copy_out).  The disposable's job sends
- * the newest file in BUS_OPEN_DIR, read here as the job's credit and the
- * bus allow, or the CLIPBOARD's text, as its stdout.  The owner's job
- * takes the bytes as its stdin: to name.partial in BUS_OWN_DIR, named
- * once whole and never over a file, or the CLIPBOARD (wl_clip.h, which
- * serves and wipes it as any copy).  Each is a job's, so the compositor's
- * window paces it and SPAWN_STOP ends it.  None has a stderr.
+ * the files of BUS_OPEN_DIR the user may pick (FILE_LIST), then the one
+ * picked, read here as the job's credit and the bus allow, or the
+ * CLIPBOARD's text, as its stdout.  The owner's job takes the bytes as
+ * its stdin: to name.partial in BUS_OWN_DIR, named once whole and never
+ * over a file, or the CLIPBOARD (wl_clip.h, which serves and wipes it as
+ * any copy).  Each is a job's, so the compositor's window paces it and
+ * SPAWN_STOP ends it.  None has a stderr.
  */
 
 /* The job over: status 0 done, 1 not; a FILE_IN's partial removed. */
@@ -3954,44 +4066,184 @@ own_clip_in(struct spawn_track *st, const struct bus_spawn_data *d)
 }
 
 /*
- * The newest regular file in BUS_OPEN_DIR, open to read: each opened
- * first, no link followed and never waiting on a fifo, then known by its
- * descriptor; -1 none.
+ * A download not yet whole: its suffix's (Firefox's .part, Chromium's
+ * .crdownload, WebKit's .wkdownload, aria2's .aria2), or a name with
+ * one beside it, as Firefox's empty file of the final name.  The whole
+ * file has its own name alone at the end.
  */
 static int
-own_newest(void)
+own_partial(int dfd, const char *name)
+{
+	static const char	*const suf[] = { ".part", ".crdownload",
+				    ".wkdownload", ".aria2" };
+	struct stat		 sb;
+	char			 sib[NAME_MAX + 1];
+	size_t			 i, n = strlen(name), l;
+	int			 w;
+
+	for (i = 0; i < sizeof(suf) / sizeof(suf[0]); i++) {
+		l = strlen(suf[i]);
+		if (n > l && strcmp(name + n - l, suf[i]) == 0)
+			return (1);
+		w = snprintf(sib, sizeof(sib), "%s%s", name, suf[i]);
+		if (w > 0 && (size_t)w < sizeof(sib) &&
+		    fstatat(dfd, sib, &sb, AT_SYMLINK_NOFOLLOW) == 0)
+			return (1);
+	}
+	return (0);
+}
+
+struct own_file {
+	ino_t		ino;
+	off_t		size;
+	struct timespec	mtim;
+	char		name[NAME_MAX + 1];
+};
+
+static int
+own_newer(const struct own_file *a, const struct own_file *b)
+{
+	if (a->mtim.tv_sec != b->mtim.tv_sec)
+		return (a->mtim.tv_sec > b->mtim.tv_sec);
+	return (a->mtim.tv_nsec > b->mtim.tv_nsec);
+}
+
+static int
+own_cmp(const void *a, const void *b)
+{
+	return (own_newer(a, b) ? -1 : own_newer(b, a) ? 1 : 0);
+}
+
+/*
+ * The files save_out offers, of BUS_OPEN_DIR at dfd, the disposable's
+ * downloads too (disp_downloads): each regular file, no link followed,
+ * but a dot file or a download not yet whole.  The newest
+ * BUS_OWN_LIST_FILES into f, newest first: how many, or -1.  FILE_OUT
+ * opens the one picked and checks its inode again (own_file_out).
+ */
+static int
+own_files(int dfd, struct own_file *f)
 {
 	struct dirent	*e;
 	struct stat	 sb;
-	struct timespec	 best = { 0, 0 };
+	struct own_file	 one;
 	DIR		*d;
-	int		 dfd, fd, keep = -1;
+	int		 fd, n = 0, i, old;
 
-	if ((dfd = open(BUS_OPEN_DIR, O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
-	    O_CLOEXEC)) < 0)
+	if ((fd = dup(dfd)) < 0)
 		return (-1);
-	if ((d = fdopendir(dfd)) == NULL) {
-		close(dfd);
+	if ((d = fdopendir(fd)) == NULL) {
+		close(fd);
 		return (-1);
 	}
+	rewinddir(d);
 	while ((e = readdir(d)) != NULL) {
-		if (e->d_name[0] == '.' || (fd = openat(dirfd(d), e->d_name,
-		    O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)) < 0)
+		if (e->d_name[0] == '.' || own_partial(dfd, e->d_name) ||
+		    fstatat(dfd, e->d_name, &sb, AT_SYMLINK_NOFOLLOW) != 0 ||
+		    !S_ISREG(sb.st_mode))
 			continue;
-		if (fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode) || (keep >= 0 &&
-		    (sb.st_mtim.tv_sec < best.tv_sec ||
-		    (sb.st_mtim.tv_sec == best.tv_sec &&
-		    sb.st_mtim.tv_nsec <= best.tv_nsec)))) {
-			close(fd);
+		one.ino = sb.st_ino;
+		one.size = sb.st_size;
+		one.mtim = sb.st_mtim;
+		(void)strlcpy(one.name, e->d_name, sizeof(one.name));
+		if (n < BUS_OWN_LIST_FILES) {
+			f[n++] = one;
 			continue;
 		}
-		if (keep >= 0)
-			close(keep);
-		keep = fd;
-		best = sb.st_mtim;
+		for (i = 1, old = 0; i < n; i++)
+			if (own_newer(&f[old], &f[i]))
+				old = i;
+		if (own_newer(&one, &f[old]))
+			f[old] = one;
 	}
 	closedir(d);
-	return (keep);
+	qsort(f, (size_t)n, sizeof(*f), own_cmp);
+	return (n);
+}
+
+/* BUS_OPEN_DIR, open to read, no link followed; -1 none. */
+static int
+own_dir(void)
+{
+	return (open(BUS_OPEN_DIR, O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+	    O_CLOEXEC));
+}
+
+/*
+ * FILE_LIST: the files save_out offers (own_files), a line each, in a
+ * file of memory, its stdout; a control byte of a name is '?'.  The fd,
+ * or -1.
+ */
+static int
+own_list(void)
+{
+	struct own_file	*f;
+	size_t		 j;
+	int		 dfd, fd = -1, i, n = 0;
+
+	if ((f = calloc(BUS_OWN_LIST_FILES, sizeof(*f))) == NULL)
+		return (-1);
+	if ((dfd = own_dir()) >= 0) {
+		n = own_files(dfd, f);
+		close(dfd);
+	}
+	if (n < 0 || (fd = memfd_create("save-out-list", MFD_CLOEXEC)) < 0) {
+		free(f);
+		return (-1);
+	}
+	for (i = 0; i < n; i++) {
+		for (j = 0; f[i].name[j] != '\0'; j++)
+			if ((unsigned char)f[i].name[j] < 0x20 ||
+			    f[i].name[j] == 0x7f)
+				f[i].name[j] = '?';
+		if (dprintf(fd, "%llu %lld %lld %s\n",
+		    (unsigned long long)f[i].ino, (long long)f[i].size,
+		    (long long)f[i].mtim.tv_sec, f[i].name) < 0)
+			break;
+	}
+	free(f);
+	if (i < n || lseek(fd, 0, SEEK_SET) != 0) {
+		close(fd);
+		return (-1);
+	}
+	return (fd);
+}
+
+/*
+ * FILE_OUT: the file of inode name, one save_out offers now
+ * (own_files), open to read and its inode checked again; -1 none.
+ */
+static int
+own_file_out(const char *name)
+{
+	struct own_file		*f;
+	struct stat		 sb;
+	unsigned long long	 ino;
+	char			*end;
+	int			 dfd, fd = -1, i, n;
+
+	errno = 0;
+	ino = strtoull(name, &end, 10);
+	if (errno != 0 || *end != '\0' ||
+	    (f = calloc(BUS_OWN_LIST_FILES, sizeof(*f))) == NULL)
+		return (-1);
+	if ((dfd = own_dir()) < 0) {
+		free(f);
+		return (-1);
+	}
+	n = own_files(dfd, f);
+	for (i = 0; i < n; i++)
+		if ((unsigned long long)f[i].ino == ino)
+			break;
+	if (i < n && (fd = openat(dfd, f[i].name, O_RDONLY | O_NOFOLLOW |
+	    O_NONBLOCK | O_CLOEXEC)) >= 0 && (fstat(fd, &sb) != 0 ||
+	    !S_ISREG(sb.st_mode) || (unsigned long long)sb.st_ino != ino)) {
+		close(fd);
+		fd = -1;
+	}
+	close(dfd);
+	free(f);
+	return (fd);
 }
 
 /* FILE_IN: name.partial made new in BUS_OWN_DIR, its stdin; 0 or -1. */
@@ -4063,9 +4315,13 @@ bus_handle_spawn_own(struct bus_msg *msg)
 	st->own = o->what;
 	st->reaped = 1;		/* no program */
 	switch (o->what) {
+	case BUS_OWN_FILE_LIST:
+		(void)strlcpy(st->cmd, "save out list", sizeof(st->cmd));
+		rv = (st->fd = own_list()) < 0 ? -1 : 0;
+		break;
 	case BUS_OWN_FILE_OUT:
 		(void)strlcpy(st->cmd, "save out", sizeof(st->cmd));
-		rv = (st->fd = own_newest()) < 0 ? -1 : 0;
+		rv = (st->fd = own_file_out(o->name)) < 0 ? -1 : 0;
 		break;
 	case BUS_OWN_CLIP_OUT:
 		(void)strlcpy(st->cmd, "copy out", sizeof(st->cmd));
@@ -6965,6 +7221,8 @@ main(int argc, char *argv[])
 	/* Its programs' MIME handler, and where it asks (open_place). */
 	open_place();
 	open_listen();
+	/* A disposable's downloads, where save_out reads. */
+	disp_downloads();
 
 	/*
 	 * Last: the syscall filter, in the guest only.  It goes here

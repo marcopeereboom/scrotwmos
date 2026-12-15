@@ -519,21 +519,24 @@ int
 bus_msg_validate_spawn_own(const struct bus_spawn_own *o)
 {
 	size_t	i, n;
+	int	named, digit;
 
 	if (o == NULL || o->id == 0 || o->what < BUS_OWN_FILE_OUT ||
-	    o->what > BUS_OWN_CLIP_IN)
+	    o->what > BUS_OWN_FILE_LIST)
 		return (-1);
+	named = o->what == BUS_OWN_FILE_OUT || o->what == BUS_OWN_FILE_IN;
 	n = strnlen(o->name, sizeof(o->name));
-	if (n == sizeof(o->name) || (o->what == BUS_OWN_FILE_IN) != (n > 0) ||
-	    o->name[0] == '.')
+	if (n == sizeof(o->name) || named != (n > 0) || o->name[0] == '.')
 		return (-1);
-	for (i = 0; i < n; i++)
-		if (!((o->name[i] >= 'a' && o->name[i] <= 'z') ||
+	for (i = 0; i < n; i++) {
+		digit = o->name[i] >= '0' && o->name[i] <= '9';
+		if (o->what == BUS_OWN_FILE_OUT ? !digit :
+		    !(digit || (o->name[i] >= 'a' && o->name[i] <= 'z') ||
 		    (o->name[i] >= 'A' && o->name[i] <= 'Z') ||
-		    (o->name[i] >= '0' && o->name[i] <= '9') ||
 		    o->name[i] == '.' || o->name[i] == '_' ||
 		    o->name[i] == '-'))
 			return (-1);
+	}
 	for (; i < sizeof(o->name); i++)
 		if (o->name[i] != '\0')
 			return (-1);

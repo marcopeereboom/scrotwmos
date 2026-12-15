@@ -151,13 +151,15 @@ struct ctl_job {
 	 * A job its session runs itself (SPAWN_OWN): what, 0 none, and its
 	 * name.  A pipe of two (ctl_pipe): the source's output feeds the
 	 * sink's stdin, at most cap bytes, fed so far; each moved then; verb
-	 * what the keyboard asked.  Linked while both run.
+	 * what the keyboard asked.  Linked while both run.  A list
+	 * (ctl_own_list): its output gathered, at most cap bytes.
 	 */
 	uint64_t		 own;
 	char			 own_name[BUS_OWN_NAME_MAX];
 	struct ctl_job		*feeds, *fed_by;
 	uint64_t		 cap, fed, moved_ms;
 	const char		*verb;
+	char			*list;
 	/*
 	 * What its partner's end owes it, done on the loop's next pass
 	 * (ctl_settle), never while a caller holds either: its stdin's end,
@@ -319,6 +321,7 @@ ctl_job_free(struct ctl_job *job)
 	free(job->words);
 	relay_free(&job->in);
 	ctl_job_out_free(job);
+	free(job->list);
 	free(job);
 }
 
@@ -541,12 +544,17 @@ ctl_job_over(struct ctl_job *job, const struct bus_spawn_exit *e)
 		o->stop_owed = "its sink ended";
 		ctl_settle_later();
 	}
-	if (job->verb != NULL && job->own >= BUS_OWN_FILE_IN && !fine)
+	if (job->verb != NULL && (job->own == BUS_OWN_FILE_IN ||
+	    job->own == BUS_OWN_CLIP_IN || job->own == BUS_OWN_FILE_LIST) &&
+	    !fine)
 		warnx("%s: failed", job->verb);
-	else if (job->verb != NULL && job->own >= BUS_OWN_FILE_IN)
+	else if (job->verb != NULL && (job->own == BUS_OWN_FILE_IN ||
+	    job->own == BUS_OWN_CLIP_IN))
 		warnx("%s: %llu bytes into %s%s", job->verb,
 		    (unsigned long long)job->fed, job->own == BUS_OWN_FILE_IN ?
 		    BUS_OWN_DIR "/" : "its selection", job->own_name);
+	else if (job->own == BUS_OWN_FILE_LIST && job->bs != NULL)
+		out_listed(job->bs, job->list, job->fed);
 	/*
 	 * A disposable started for it ends with it, not with a get of it:
 	 * once its writes are packed, when it ran; else now.
@@ -1629,22 +1637,39 @@ ctl_stop(void)
 
 /*
  * A pipe's source's output (SPAWN_OUT): recorded and fed to its sink,
- * within the sink's window; past cap the source stops.  A job of its own
- * has no stderr, and once its sink is gone its output is taken and let
- * go.  -1 when the session lied.
+ * within the sink's window; past cap the source stops.  A list's,
+ * recorded and gathered, the same.  A job of its own has no stderr, and
+ * once its sink is gone its output is taken and let go.  -1 when the
+ * session lied.
  */
 static int
 ctl_pipe_out(struct ctl_job *job, const struct bus_spawn_data *d)
 {
 	struct ctl_job	*o = job->feeds;
+	char		*list;
 
-	if (d->fd != STDOUT_FILENO || job->own > BUS_OWN_CLIP_OUT ||
+	if (d->fd != STDOUT_FILENO || job->own == BUS_OWN_FILE_IN ||
+	    job->own == BUS_OWN_CLIP_IN ||
 	    (o != NULL && relay_held(&o->in) + o->in.flight +
 	    job->out_taken + d->n > BUS_SPAWN_WINDOW) ||
 	    (o == NULL && job->out_taken + d->n > BUS_SPAWN_WINDOW)) {
 		warnx("session %s: job %llu: output it may not send",
 		    bus_session_name(job->bs), (unsigned long long)job->id);
 		return (-1);
+	}
+	if (job->own == BUS_OWN_FILE_LIST && job->stops == 0) {
+		if (d->n > job->cap - job->fed)
+			ctl_job_stop(job, "past its size");
+		else if (ctl_rec_put(job->id, JREC_STDOUT, d->data,
+		    d->n) != 0 || (list = realloc(job->list, job->fed +
+		    d->n)) == NULL)
+			ctl_job_stop(job, "its bytes cannot be kept");
+		else {
+			memcpy(list + job->fed, d->data, d->n);
+			job->list = list;
+			job->fed += d->n;
+			job->moved_ms = session_now_ms();
+		}
 	}
 	if (o == NULL || job->stops > 0) {
 		job->out_taken += d->n;
@@ -1716,41 +1741,83 @@ ctl_pipe_job(struct bus_session *bs, uint64_t own, const char *name,
 	return (job);
 }
 
+/* Jobs of their own may start: the record writes, the timer is made. */
+static int
+ctl_own_ready(void)
+{
+	return (ctl_record_ok() &&
+	    ctl_timer_make(wl_display_get_event_loop(wl_dpy)) == 0 ? 0 : -1);
+}
+
+/* job, and its sink snk if a pipe's, started, timed and shown. */
+static void
+ctl_own_go(struct ctl_job *job, struct ctl_job *snk)
+{
+	if (snk != NULL)
+		wl_list_insert(ctl_jobs.prev, &snk->link);
+	wl_list_insert(ctl_jobs.prev, &job->link);
+	if (snk != NULL)
+		(void)ctl_job_push(snk);
+	(void)ctl_job_push(job);
+	ctl_timer_arm();
+	ctl_shown();
+}
+
 int
-ctl_pipe(struct bus_session *from, uint64_t what, struct bus_session *to,
-    const char *name, const char *verb)
+ctl_pipe(struct bus_session *from, uint64_t what, const struct out_file *f,
+    struct bus_session *to, const char *name, const char *verb)
 {
 	struct ctl_job	*src, *snk;
+	char		 ino[BUS_OWN_NAME_MAX], seen[3 * BUS_OWN_NAME_MAX] = "";
 
-	if (!ctl_record_ok() ||
-	    ctl_timer_make(wl_display_get_event_loop(wl_dpy)) != 0)
+	if (ctl_own_ready() != 0)
 		return (-1);
-	if ((src = ctl_pipe_job(from, what, NULL, verb)) == NULL ||
-	    (snk = ctl_pipe_job(to, what == BUS_OWN_FILE_OUT ?
-	    BUS_OWN_FILE_IN : BUS_OWN_CLIP_IN, what == BUS_OWN_FILE_OUT ?
-	    name : NULL, verb)) == NULL) {
+	/* The file as the user saw it: its inode, size and name. */
+	if (f != NULL) {
+		(void)snprintf(ino, sizeof(ino), "%llu",
+		    (unsigned long long)f->ino);
+		(void)snprintf(seen, sizeof(seen), " inode %s size %llu "
+		    "file %s", ino, (unsigned long long)f->size, f->name);
+	}
+	if ((src = ctl_pipe_job(from, what, f != NULL ? ino : NULL,
+	    verb)) == NULL || (snk = ctl_pipe_job(to, what ==
+	    BUS_OWN_FILE_OUT ? BUS_OWN_FILE_IN : BUS_OWN_CLIP_IN, what ==
+	    BUS_OWN_FILE_OUT ? name : NULL, verb)) == NULL) {
 		free(src);
 		return (-1);
 	}
 	src->cap = what == BUS_OWN_FILE_OUT ? BUS_OPEN_MAX : BUS_OWN_CLIP_MAX;
 	src->feeds = snk;
 	snk->fed_by = src;
-	if (ctl_rec_putf(src->id, JREC_JOB, "%s from %s to %s%s%s job %llu",
-	    verb, bus_session_name(from), bus_session_name(to),
+	if (ctl_rec_putf(src->id, JREC_JOB, "%s from %s to %s%s%s job "
+	    "%llu%s", verb, bus_session_name(from), bus_session_name(to),
 	    name != NULL ? " name " : "", name != NULL ? name : "",
-	    (unsigned long long)snk->id) != 0 || ctl_rec_putf(snk->id,
-	    JREC_JOB, "%s into %s of job %llu", verb, bus_session_name(to),
-	    (unsigned long long)src->id) != 0) {
+	    (unsigned long long)snk->id, seen) != 0 ||
+	    ctl_rec_putf(snk->id, JREC_JOB, "%s into %s of job %llu", verb,
+	    bus_session_name(to), (unsigned long long)src->id) != 0) {
 		free(src);
 		free(snk);
 		return (-1);
 	}
-	wl_list_insert(ctl_jobs.prev, &snk->link);
-	wl_list_insert(ctl_jobs.prev, &src->link);
-	(void)ctl_job_push(snk);
-	(void)ctl_job_push(src);
-	ctl_timer_arm();
-	ctl_shown();
+	ctl_own_go(src, snk);
+	return (0);
+}
+
+int
+ctl_own_list(struct bus_session *from, const char *verb)
+{
+	struct ctl_job	*job;
+
+	if (ctl_own_ready() != 0 || (job = ctl_pipe_job(from,
+	    BUS_OWN_FILE_LIST, NULL, verb)) == NULL)
+		return (-1);
+	job->cap = BUS_OWN_LIST_MAX;
+	if (ctl_rec_putf(job->id, JREC_JOB, "%s list of %s", verb,
+	    bus_session_name(from)) != 0) {
+		free(job);
+		return (-1);
+	}
+	ctl_own_go(job, NULL);
 	return (0);
 }
 

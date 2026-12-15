@@ -696,8 +696,10 @@ static const struct {
 	 * Chromium reads its GPU's PCI ids through libpci, which it opens
 	 * by name (ANGLE's SystemInfo_libpci.cpp); Void's chromium does not
 	 * depend on pciutils, so without it chrome://gpu shows 0x0000.
+	 * It finds its download directory through xdg-user-dir: in a
+	 * disposable, the one save_out reads (scrotwmd's disp_downloads).
 	 */
-	{ "chromium",		"chromium pciutils" },
+	{ "chromium",		"chromium pciutils xdg-user-dirs" },
 	{ "c-development",	"base-devel clang gdb git ctags cscope vim" },
 	{ "go-development",	"go gopls delve git vim" },
 	/* An agent's: what a coding agent reaches for, without root. */

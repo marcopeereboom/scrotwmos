@@ -5261,6 +5261,116 @@ panel_disposable(bool real)
 }
 
 /*
+ * save_out's files (MOD+Shift+g, wl_out.c), a panel with no Fn key, a
+ * real keyboard's alone: only a device's key asks for it.  Those its
+ * disposable offers, newest first, each its time, size and name, a list
+ * of one too, so the name is seen.  It comes when the disposable
+ * answers, maybe as the user types: no row is selected until a key
+ * moves to one, and keys before it is drawn and SO_SETTLE_MS after it
+ * came do nothing.  A real Enter on the row selected saves it
+ * (out_save).  The rows are the list as it came: the disposable is
+ * asked again only by the key again.  The selection is the file's
+ * inode, never its place.
+ */
+#define PANEL_SAVE_OUT	16
+#define SO_SETTLE_MS	500
+
+static char		so_from[SWM_SESSION_NAME_MAX];
+static struct out_file	so_f[BUS_OWN_LIST_FILES];
+static int		so_n;
+static uint64_t		so_sel;		/* the file's inode */
+static bool		so_has;		/* so_sel is one */
+static uint64_t		so_ms;		/* the list came then */
+
+/* The selected file's row; -1 when none is. */
+static int
+so_at(void)
+{
+	int	i;
+
+	for (i = 0; so_has && i < so_n; i++)
+		if (so_f[i].ino == so_sel)
+			return (i);
+	return (-1);
+}
+
+static void
+so_line(char *raw, size_t len, int idx)
+{
+	char		 sz[16], when[20];
+	struct tm	 tm;
+	time_t		 t;
+	int		 i;
+
+	if (idx == 0) {
+		(void)snprintf(raw, len, "Up/Down selects    Enter saves it "
+		    "into %s's owner    Esc closes", so_from);
+		return;
+	}
+	if (so_n == 0) {
+		if (idx == 1)
+			(void)snprintf(raw, len, "  %s has no file to save.",
+			    so_from);
+		return;
+	}
+	if ((i = panel_list_top(so_at()) + idx - 1) >= so_n)
+		return;
+	t = (time_t)so_f[i].mtime;
+	if (localtime_r(&t, &tm) == NULL ||
+	    strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &tm) == 0)
+		(void)strlcpy(when, "?", sizeof(when));
+	(void)snprintf(raw, len, "%c %-16s %9s  %s", so_has &&
+	    so_f[i].ino == so_sel ? '>' : ' ', when,
+	    panel_bytes(sz, sizeof(sz), so_f[i].size), so_f[i].name);
+}
+
+static void
+so_key(xkb_keysym_t sym, enum key_trust key)
+{
+	char	from[sizeof(so_from)];
+	int	at, to;
+
+	if (!panel_drawn || session_now_ms() - so_ms < SO_SETTLE_MS)
+		return;
+	at = so_at();
+	switch (panel_list_key(PANEL_SAVE_OUT, sym, key != KEY_PROGRAM, so_n,
+	    at, &to)) {
+	case LIST_MOVE:
+		so_sel = so_f[to].ino;
+		so_has = true;
+		panel_draw();
+		return;
+	case LIST_GONE:
+		so_has = false;
+		panel_draw();
+		return;
+	case LIST_PICK:
+		break;
+	default:
+		return;
+	}
+	if (!panel_may_act(key, KEY_REAL, panel_real, panel_drawn)) {
+		warnx("panel %d: this keyboard saves nothing here",
+		    PANEL_SAVE_OUT);
+		return;
+	}
+	(void)strlcpy(from, so_from, sizeof(from));
+	panel_close();
+	out_save(from, &so_f[at]);
+}
+
+void
+panel_save_out(const char *from, const struct out_file *f, int n)
+{
+	(void)strlcpy(so_from, from, sizeof(so_from));
+	so_n = n < BUS_OWN_LIST_FILES ? n : BUS_OWN_LIST_FILES;
+	memcpy(so_f, f, (size_t)so_n * sizeof(*f));
+	so_has = false;
+	so_ms = session_now_ms();
+	panel_toggle(PANEL_SAVE_OUT, true);
+}
+
+/*
  * scrotwmctl's clients (MOD+Shift+U, ctl_clients), a panel with no Fn
  * key, a real keyboard's alone: no program opens it (main.c).  Each
  * client of the control socket: those that wait first, then those that
@@ -5705,6 +5815,9 @@ panel_words(char *raw, size_t len, int n, int idx)
 	case PANEL_CTL:
 		ctl_line(raw, len, idx);
 		break;
+	case PANEL_SAVE_OUT:
+		so_line(raw, len, idx);
+		break;
 	default:
 		break;
 	}
@@ -6117,6 +6230,9 @@ panel_draw(void)
 	else if (panel_open == PANEL_CTL)
 		(void)snprintf(left, sizeof(left), " scrotwmos   MOD+Shift+U "
 		    "scrotwmctl");
+	else if (panel_open == PANEL_SAVE_OUT)
+		(void)snprintf(left, sizeof(left), " scrotwmos   save_out "
+		    "%s", so_from);
 	else
 		(void)snprintf(left, sizeof(left), " scrotwmos   MOD+F%d %s",
 		    panel_open, panel_open >= 1 && panel_open <= PANEL_LAST ?
@@ -6184,7 +6300,8 @@ panel_draw(void)
 	    panel_open == 1 || panel_open == 9 ||
 	    panel_open == PANEL_UNICONIFY ||
 	    panel_open == PANEL_DISPOSABLE ||
-	    panel_open == PANEL_CTL ? 1 + panel_body :
+	    panel_open == PANEL_CTL ||
+	    panel_open == PANEL_SAVE_OUT ? 1 + panel_body :
 	    panel_open == 3 ? F3_LINES :
 	    panel_open == 4 ? f4_lines() :
 	    panel_open == 2 ? (f2_open[0] != '\0' ? F2_DLINES :
@@ -6321,6 +6438,11 @@ panel_draw(void)
 
 		top = ctl_top();
 		panel_more(&g, top > 0, top + panel_body < ctl_list(rows));
+	} else if (panel_open == PANEL_SAVE_OUT) {
+		int	top;
+
+		top = panel_list_top(so_at());
+		panel_more(&g, top > 0, top + panel_body < so_n);
 	}
 	panel_graphs(&g, green, dim);
 
@@ -7382,7 +7504,7 @@ panel_toggle(int n, bool real)
 		return;
 	}
 	if ((n < 1 || n > 12) && n != PANEL_UNICONIFY &&
-	    n != PANEL_DISPOSABLE && n != PANEL_CTL) {
+	    n != PANEL_DISPOSABLE && n != PANEL_CTL && n != PANEL_SAVE_OUT) {
 		warnx("panel %d: reserved", n);
 		return;
 	}
@@ -7687,6 +7809,8 @@ panel_key(xkb_keysym_t sym, const char *utf8, size_t utf8_len,
 		dp_key(sym, real);
 	if (panel_open == PANEL_CTL)
 		ctl_key(sym, key);
+	if (panel_open == PANEL_SAVE_OUT)
+		so_key(sym, key);
 }
 
 /*

@@ -42,18 +42,18 @@ SWM_WL="${1:?usage: $0 <swm-wl>}"
 # 5 before either leg — the session_uid collision, the missing
 # session_uid, the below-floor session_uid, session_env, and the
 # control that says the uid check does not refuse distinct uids
-# — then leg 1 (driver none) 56 and leg 2 (privsep) 61, its VMM's
+# — then leg 1 (driver none) 56 and leg 2 (privsep) 62, its VMM's
 # jail three of them (vmm_jail).  Each leg is
 # its own body plus the five per-leg cases: vm_pixels 15, vm_app 9
 # (three applications, three asserts each), vm_menu 6, vm_two 8,
 # vm_tiles 5.  Leg 2 alone: vm_load 5 and the cut 2, the disk under a
 # throttled write; vm_clip 5, the VM's clipboard; vm_disposable 10, a
-# disposable of vm1; vm_open 12, a file of vm1 opened in a disposable,
+# disposable of vm1; vm_open 14, a file of vm1 opened in a disposable,
 # then saved and copied out of it into vm1; vm_shape_job 10, a shape
 # started for a job, what it wrote read while it runs and packed at its
 # end, its network the host's cap of its own, a networked one started,
 # its kernel the disposable flavor, and one its session_timeout ends.
-PLAN=168
+PLAN=170
 . "$(cd "$(dirname "$0")" && pwd)/tally.sh"
 
 set -u
@@ -284,18 +284,23 @@ session_disk[vm2]	= $DISK2
 session_cpu_max[vm2]	= 150
 session_uid[vm2]	= 500002
 # A disposable of vm1 (vm_disposable): gvim, on vm1's workspace, gone
-# when its program ends and its window closes.  A shape names no
-# kernel: it boots the tree's disposable one.
+# when its program ends and its window closes, one file in its
+# downloads first.  A shape names no kernel: it boots the tree's
+# disposable one.
 session_class[dsp]	= disposable
 session_isolation[dsp]	= vm
 session_daemon[dsp]	= $VMM
 session_disk[dsp]	= $DISK3
-session_program[dsp]	= gvim
+session_program[dsp]	= dspone
+program[dspone]		= sh -c '. ~/.config/user-dirs.dirs; printf swm-one >\$XDG_DOWNLOAD_DIR/one; exec gvim'
 session_disposable[vm1]	= dsp
 bind[disposable]	= MOD+Shift+F7
 # A file vm1 opens (vm_open), through its MIME handler (gio open): a
-# text/plain one in dop, which prints its last words and the file, then
-# shows it; no line for text/csv, which vm1 opens itself; open_here.
+# text/plain one in dop, which prints its last words and the file, puts
+# a download and an empty file beside its name.part in its downloads,
+# then shows it; no line for text/csv, which vm1 opens itself;
+# open_here.  A program's command crosses the bus in BUS_SPAWN_CMD_MAX
+# (256) bytes: openarg is near it.
 session_class[dop]	= disposable
 session_isolation[dop]	= vm
 session_daemon[dop]	= $VMM
@@ -303,7 +308,7 @@ session_disk[dop]	= $DISK3
 session_program[dop]	= openarg
 session_disposable[vm1]	= dop
 viewer[text/plain]	= dop
-program[openarg]	= sh -c 'echo "swmopenarg=\$1 \$2 \$(cat "\$2")"; exec wl_testapp -t dcp -e "focus;copy swm-copy-out"' sh
+program[openarg]	= sh -c 'echo "swmopenarg=\$1 \$2 \$(cat "\$2")"; . ~/.config/user-dirs.dirs; d=\$XDG_DOWNLOAD_DIR; echo swmdl=\$d; printf swm-download >\$d/dl; :>\$d/ph; :>\$d/ph.part; exec wl_testapp -t dcp -e "focus;copy swm-copy-out"' sh
 program[openit]		= sh -c 'printf a,b > /tmp/o.csv; printf swm-open-ok > /tmp/o.txt; gio open /tmp/o.csv; gio open /tmp/o.txt'
 bind[openit]		= MOD+Shift+F8
 bind[open_here]		= MOD+Shift+F9
@@ -837,7 +842,7 @@ vm_disposable() {
 		fail "the disposable's border not dashed ($_leg)"
 		fail "the disposable's fullscreen not refused ($_leg)"
 		fail "the disposable's uid not read ($_leg)"
-		fail "save_out of nothing not tried ($_leg)"
+		fail "save_out's list of one not tried ($_leg)"
 		fail "the disposable not ended by its window ($_leg)"
 		fail "vm1 not left running ($_leg)"
 		fail "the disposable's root not read-only ($_leg)"
@@ -893,18 +898,27 @@ vm_disposable() {
 	else
 		fail "the disposable's VMM runs as '$_uid', not $DISP_UID ($_leg)"
 	fi
-	# Nothing in its /tmp/open: save_out's source ends at once, failed,
-	# and the owner's job, already sent, is stopped after it.
+	# One file in its downloads: save_out's list shows it, a list of
+	# one, so its name is seen, no row selected: Enter saves nothing,
+	# and Esc closes it.
 	sleep 1
 	env XDG_RUNTIME_DIR="$WORKDIR" WAYLAND_DISPLAY="$_sock" \
 	    "$WTYPE" -M logo -M shift -k F11 -m shift -m logo 2>>"$LOG" || true
-	if wait_log "save_out: failed" "$LOG" 300 &&
-	    sudo -n "$ROOT/build/bin/scrotwmctl/scrotwmctl" record \
-	    "$WORKDIR/jobs.rec" 2>/dev/null | grep -q "its source failed"; then
-		pass "save_out of nothing fails, the owner's job stopped ($_leg)"
+	_one=0
+	wait_log "save_out: dsp-1 offers 1 file\$" "$LOG" 300 && _one=1
+	sleep 1
+	env XDG_RUNTIME_DIR="$WORKDIR" WAYLAND_DISPLAY="$_sock" \
+	    "$WTYPE" -k Return 2>>"$LOG" || true
+	sleep 1
+	env XDG_RUNTIME_DIR="$WORKDIR" WAYLAND_DISPLAY="$_sock" \
+	    "$WTYPE" -k Escape 2>>"$LOG" || true
+	sleep 2
+	if [ "$_one" -eq 1 ] && ! grep -q "save_out: dsp-1 into" "$LOG"; then
+		pass "save_out's list of one: no row, Enter, Esc save nothing ($_leg)"
 	else
-		grep -E "save_out|own job" "$LOG" "$SERIAL" | tail -4 | sed 's/^/    /'
-		fail "save_out of nothing did not stop the owner's job ($_leg)"
+		grep -E "save_out|own job|panel 16" "$LOG" "$SERIAL" | tail -4 |
+		    sed 's/^/    /'
+		fail "save_out's list of one not shown, or saved ($_leg)"
 	fi
 	env XDG_RUNTIME_DIR="$WORKDIR" WAYLAND_DISPLAY="$_sock" \
 	    "$WTYPE" -M logo -k x -m logo 2>>"$LOG" || true
@@ -936,7 +950,7 @@ vm_disposable() {
 vm_open() {
 	_leg="$1"
 	if [ -z "$WTYPE" ]; then
-		skip_note "wtype missing; the open not asserted ($_leg)" 12
+		skip_note "wtype missing; the open not asserted ($_leg)" 14
 		return
 	fi
 	_sock=$(sed -n 's/.*Running on Wayland display \(.*\)$/\1/p' "$LOG" | head -1)
@@ -965,6 +979,15 @@ vm_open() {
 		grep -E "swmopen" "$SERIAL" | tail -4 | sed 's/^/    /'
 		fail "the open's program did not get the file ($_leg)"
 	fi
+	# Its downloads where save_out reads: its user-dirs.dirs, read as a
+	# browser reads it, names that directory.
+	if wait_log "swmdl=/tmp/open\$" "$SERIAL" 300; then
+		pass "dop's downloads go where save_out reads ($_leg)"
+	else
+		grep -aE "swmdl|downloads:" "$SERIAL" | tail -4 |
+		    sed 's/^/    /'
+		fail "dop's downloads not where save_out reads ($_leg)"
+	fi
 	if sudo -n "$ROOT/build/bin/scrotwmctl/scrotwmctl" record \
 	    "$WORKDIR/jobs.rec" 2>/dev/null | grep -q \
 	    "open session vm1 type text/plain shape dop len 11"; then
@@ -985,18 +1008,35 @@ vm_open() {
 		grep -E "open_here|OPEN_HERE" "$SERIAL" "$LOG" | tail -4 | sed 's/^/    /'
 		fail "open_here did not open the file in vm1 ($_leg)"
 	fi
-	# Out of dop, its window focused, its text copied: the file saved
-	# and the text copied into vm1, each by a key alone.
+	# Out of dop, its window focused, its text copied: its list the
+	# opened file and the download, not the empty file beside its
+	# name.part nor the .part; no row selected till a key moves: Down
+	# selects the newest, Down again the older, the opened file, Enter
+	# saves it; and the text copied into vm1, each by keys alone.
 	wait_log "'-t' 'dcp' .*\] OK copy\$" "$SERIAL" 300 || true
 	env XDG_RUNTIME_DIR="$WORKDIR" WAYLAND_DISPLAY="$_sock" \
 	    "$WTYPE" -M logo -M shift -k F11 -m shift -m logo 2>>"$LOG" || true
-	if wait_log "save_out: 11 bytes into Downloads/dop-[0-9]*-" "$LOG" 300
-	then
-		pass "save_out takes dop's file into vm1 ($_leg)"
+	if wait_log "save_out: dop-[0-9]* offers 2 files\$" "$LOG" 300; then
+		pass "save_out lists dop's whole files alone ($_leg)"
 	else
 		grep -E "save_out|own job" "$LOG" "$SERIAL" | tail -4 | sed 's/^/    /'
-		fail "save_out did not take dop's file ($_leg)"
+		fail "save_out's list of dop not its two whole files ($_leg)"
 	fi
+	sleep 1
+	env XDG_RUNTIME_DIR="$WORKDIR" WAYLAND_DISPLAY="$_sock" \
+	    "$WTYPE" -k Down -k Down 2>>"$LOG" || true
+	sleep 1
+	env XDG_RUNTIME_DIR="$WORKDIR" WAYLAND_DISPLAY="$_sock" \
+	    "$WTYPE" -k Return 2>>"$LOG" || true
+	if wait_log "save_out: 11 bytes into Downloads/dop-[0-9]*-" "$LOG" 300
+	then
+		pass "save_out takes the older file picked into vm1 ($_leg)"
+	else
+		grep -E "save_out|own job|panel 16" "$LOG" "$SERIAL" | tail -4 |
+		    sed 's/^/    /'
+		fail "save_out did not take the file picked ($_leg)"
+	fi
+	sleep 1
 	env XDG_RUNTIME_DIR="$WORKDIR" WAYLAND_DISPLAY="$_sock" \
 	    "$WTYPE" -M logo -M shift -k Tab -m shift -m logo 2>>"$LOG" || true
 	if wait_log "copy_out: 12 bytes into its selection" "$LOG" 300; then
@@ -1007,7 +1047,7 @@ vm_open() {
 	fi
 	if sudo -n "$ROOT/build/bin/scrotwmctl/scrotwmctl" record \
 	    "$WORKDIR/jobs.rec" 2>/dev/null | grep -q \
-	    "save_out from dop-[0-9]* to vm1 name dop-[0-9]*-"; then
+	    "save_out from dop-[0-9]* to vm1 name dop-[0-9-]* job [0-9]* inode [0-9]* size 11 file file"; then
 		pass "the record has the save out ($_leg)"
 	else
 		fail "the record has no save out ($_leg)"

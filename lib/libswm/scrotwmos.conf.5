@@ -2551,13 +2551,28 @@ Only a key does this; no program in a session can.
 Its key is
 .Cm MOD+Shift+o .
 .It Cm save_out
-Save the newest file in the focused disposable's
+List the files in the focused disposable's
 .Pa /tmp/open ,
-its opened file as it was saved there or what it put there, into its
-owner's
-.Pa ~/Downloads ,
+newest first, each with its time, size and name: its opened file as it
+was saved there, its downloads (it is the download directory its
+user's
+.Pa user-dirs.dirs
+names), or what it put there.
+A list of one shows too, so the name is seen.
+A download not yet whole is not listed: a name that ends in
+.Pa .part , .crdownload , .wkdownload
+or
+.Pa .aria2 ,
+and a name with one of those beside it.
+No file is selected when the list shows: Up and Down select one,
+Enter saves it, Esc closes the list.
+For half a second after the list shows, and until it is drawn, keys do
+nothing to it, so keys typed as it comes save nothing.
+Only a key of a keyboard device picks a file.
+The file goes into the owner's
+.Pa ~/Downloads
 as a name of the disposable's session, the time and a count, never
-over a file there.
+over a file there; the disposable's name for it is only shown.
 The file is written as that name and
 .Pa .partial ,
 and named only once it is whole.
@@ -2566,8 +2581,10 @@ Within half a second of the focus moving to another window, the key
 does nothing: press it again.
 Only a key of a keyboard device does this; no program in a disposable
 or its owner can, nor a program's keyboard, nor a mouse button.
-It is two jobs, the disposable's and its owner's, in the job record
-with its name and every byte.
+The list is a job of the disposable's; the save is two jobs, the
+disposable's and its owner's; each in the job record with its name and
+every byte, the save with the file's name and size as the list showed
+them.
 The same key on that disposable while it runs stops it, and so does
 .Ic scrotwmctl stop
 where the control socket runs.
