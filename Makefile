@@ -2768,6 +2768,17 @@ REL_BINS = $(addprefix $(REL)/byol/build/,bin/swm-wl/swm-wl \
 	$(KOUT)/vmm-gfx
 MEDIA_DIR = $(BUILDDIR)/media
 LIVE = $(MEDIA_DIR)/live
+# $(call pkgdb_dates,root,time): each install-date in root's xbps
+# database set to time (seconds, UTC).  xbps writes the time of the
+# install there: the commit's time instead, so two builds of one commit
+# make one tree.  Each file is written beside and renamed, its mode kept
+# (regress/test_build.sh).
+pkgdb_dates = d=$$(TZ=UTC date -d @$(2) '+%Y-%m-%d %H:%M UTC') && \
+	for f in $(1)/var/db/xbps/pkgdb-*.plist; do \
+	awk -v d="$$d" 'k { sub(/<string>[^<]*<\/string>/, \
+	"<string>" d "</string>") } { k = /<key>install-date<\/key>/; \
+	print }' $$f > $$f.tmp && chmod --reference=$$f $$f.tmp && \
+	mv -f $$f.tmp $$f || exit 1; done
 INSTALLER_ROOT ?= $(LIVE)
 MEDIA_OUT ?= $(BUILDDIR)/install-media.img
 # Beside it: its manifest, and the installer key's signature over the
@@ -2907,14 +2918,7 @@ $(LIVE)/.staged: $(LIVE)/.base $(SWMTOOL_STATIC) $(MEDIA_DIR)/media-key \
 	ln -sf poweroff $(LIVE)/opt/scrotwmos/bin/reboot
 	install -d $(LIVE)/var/cache/xbps $(LIVE)/mnt $(LIVE)/efi
 	: > $(LIVE)/etc/resolv.conf
-# xbps writes the time of the install as each package's install-date:
-# the commit's time instead, so two builds of one commit make one tree.
-	d=$$(TZ=UTC date -d @$(or $(COMMIT_TIME),0) '+%Y-%m-%d %H:%M UTC') && \
-	    for f in $(LIVE)/var/db/xbps/pkgdb-*.plist; do \
-	    awk -v d="$$d" 'k { sub(/<string>[^<]*<\/string>/, \
-	    "<string>" d "</string>") } { k = /<key>install-date<\/key>/; \
-	    print }' $$f > $$f.tmp && chmod --reference=$$f $$f.tmp && \
-	    mv -f $$f.tmp $$f || exit 1; done
+	$(call pkgdb_dates,$(LIVE),$(or $(COMMIT_TIME),0))
 	install -m 0644 $(MEDIA_DIR)/media-key $(LIVE)/etc/scrotwmos-media
 	touch $@
 # The installer kernel packs the staged tree, as a list in gen_init_cpio's

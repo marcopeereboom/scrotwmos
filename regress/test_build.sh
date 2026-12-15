@@ -51,7 +51,7 @@ OUT="$ROOT/build/kernel"
 AOUT="$ROOT/build/agent"
 
 . "$ROOT/regress/tally.sh"
-PLAN=108
+PLAN=111
 # The kernel key the makes below sign with: the caller's RELEASE_KEY, the
 # TEST kernel key when none is given, as a check goal's (KERNEL_KEY_DEFAULT,
 # lib/libkeys/release.mk); the stub's and swmtool's keys stay the caller's.
@@ -124,6 +124,62 @@ if [ "$_f" = "[c:Image-c]" ]; then
 else
 	echo "    byol_file gave '$_f'"
 	fail "the byol tree's index lookup is not one word"
+fi
+
+# The live root's xbps database: pkgdb_dates sets each package's
+# install-date to the time given, and nothing else, the file's mode kept.
+# xbps writes the time of the install there, and the live root is the
+# installer kernel's initramfs: two builds of one commit must agree.
+mkdir -p "$WORK/pk/var/db/xbps"
+_pk="$WORK/pk/var/db/xbps/pkgdb-0.38.plist"
+printf '%s\n' '<dict>' '<key>a</key>' '<dict>' \
+    '<key>install-date</key>' '<string>2026-01-02 03:04 CET</string>' \
+    '<key>pkgver</key>' '<string>a-1_1</string>' '</dict>' '<key>b</key>' \
+    '<dict>' '<key>install-date</key>' '<string>2026-05-06 07:08 CET</string>' \
+    '</dict>' '</dict>' > "$_pk"
+chmod 0640 "$_pk"
+sed 's/2026-0[15]-0[26] 0[37]:0[48] CET/2026-12-09 05:22 UTC/' "$_pk" \
+    > "$WORK/pk.want"
+printf 'swm-var:\n\t@$(call pkgdb_dates,%s,1796793720)\n' "$WORK/pk" |
+    (cd "$ROOT" && make -s -f Makefile -f - swm-var) > "$WORK/pk.log" 2>&1
+if cmp -s "$_pk" "$WORK/pk.want"; then
+	pass "pkgdb_dates sets each install-date to the time, nothing else"
+else
+	diff "$WORK/pk.want" "$_pk" | sed 's/^/    /'
+	tail -3 "$WORK/pk.log" | sed 's/^/    /'
+	fail "pkgdb_dates does not set each install-date alone"
+fi
+if [ "$(stat -c %a "$_pk")" = 640 ] &&
+    [ -z "$(find "$WORK/pk" -name '*.tmp')" ]; then
+	pass "pkgdb_dates keeps the database's mode and leaves no file beside"
+else
+	ls -l "$WORK/pk/var/db/xbps" | sed 's/^/    /'
+	fail "pkgdb_dates changes the database's mode or leaves a file"
+fi
+# And the live root's rule calls it: in a root make install-media staged,
+# each install-date is the date in the header of the root's dom0.signed
+# (offset 80, big-endian), the commit's time that the build signs with.
+_live=$(mkvar LIVE)
+_d0="$_live/opt/scrotwmos/release/dom0.signed"
+if [ ! -f "$_live/.staged" ] || [ ! -s "$_d0" ]; then
+	skip_note "no staged live root (make install-media)" 1
+else
+	_t=$(od -An -tu1 -j80 -N8 "$_d0" |
+	    awk '{ for (i = 1; i <= NF; i++) v = v * 256 + $i }
+	    END { print v }')
+	_want="<string>$(TZ=UTC date -d "@$_t" '+%Y-%m-%d %H:%M UTC')</string>"
+	_got=$(grep -h -A1 '<key>install-date</key>' \
+	    "$_live"/var/db/xbps/pkgdb-*.plist | grep '<string>' |
+	    sed 's/^[[:space:]]*//' | sort | uniq -c)
+	if [ -n "$_got" ] &&
+	    [ "$(echo "$_got" | awk '{ $1 = ""; sub(/^ /, ""); print }')" = \
+	    "$_want" ]; then
+		pass "the live root's install dates are its dom0.signed's date"
+	else
+		echo "    want $_want"
+		echo "$_got" | sed 's/^/    /'
+		fail "the live root's install dates are not the commit's time"
+	fi
 fi
 
 # ── The blob is a function of its inputs ────────────────────────────
