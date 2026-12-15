@@ -175,6 +175,22 @@ usb_let(const char *sysroot, const char *port,
 	return (0);
 }
 
+/*
+ * Whether port's device, of the classes have, has a record (f->recorded)
+ * with exactly those classes: 1; 0 for no record; -1 for one of other
+ * classes, which gives it nothing.
+ */
+static int
+usb_recorded(struct usb_floor *f, const char *sysroot, const char *port,
+    const uint8_t have[SYS_USB_SET])
+{
+	uint8_t	rec[SYS_USB_SET];
+
+	if (f->recorded == NULL || f->recorded(sysroot, port, rec) != 0)
+		return (0);
+	return (memcmp(rec, have, sizeof(rec)) == 0 ? 1 : -1);
+}
+
 /* Whether every class have holds is one want holds. */
 static int
 usb_within(const uint8_t have[SYS_USB_SET], const uint8_t want[SYS_USB_SET])
@@ -192,15 +208,27 @@ usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 {
 	uint8_t		have[SYS_USB_SET], want[SYS_USB_SET];
 	enum usb_why	why;
+	int		recd;
 
 	if (!sys_usb_port_ok(port) || sys_usb_classes(sysroot, port,
 	    have) != 0)
 		return (USB_HELD);
 	memset(want, 0, sizeof(want));
-	if (usb_inside(sysroot, port) || (f->recorded != NULL &&
-	    f->recorded(sysroot, port) == 0)) {
+	recd = usb_recorded(f, sysroot, port, have);
+	if (usb_inside(sysroot, port)) {
 		memset(want, 0xff, sizeof(want));
-		why = usb_inside(sysroot, port) ? USB_INSIDE : USB_RECORDED;
+		why = USB_INSIDE;
+	} else if (recd > 0) {
+		memcpy(want, have, sizeof(want));
+		why = USB_RECORDED;
+	} else if (recd < 0) {
+		/* Held whole; but a keyboard with none kept, so one types. */
+		warnx("usb %s: its classes are not its record's: held", port);
+		if (!SYS_USB_HAS(have, SYS_USB_HID) ||
+		    usb_floor_keyboard(f, sysroot))
+			return (USB_HELD);
+		SYS_USB_ADD(want, SYS_USB_HID);
+		why = USB_FIRST;
 	} else if (SYS_USB_HAS(have, SYS_USB_HUB)) {
 		SYS_USB_ADD(want, SYS_USB_HUB);
 		why = USB_HUB;
@@ -318,6 +346,7 @@ const char *
 usb_floor_kept(struct usb_floor *f, const char *sysroot, const char *name)
 {
 	char		 ev[PATH_MAX], dev[PATH_MAX], bus[8];
+	uint8_t		 have[SYS_USB_SET];
 	const char	*port;
 	size_t		 toplen;
 
@@ -333,7 +362,8 @@ usb_floor_kept(struct usb_floor *f, const char *sysroot, const char *name)
 	port = strrchr(dev, '/') + 1;
 	if (usb_inside(sysroot, port))
 		return ("inside");
-	if (f->recorded != NULL && f->recorded(sysroot, port) == 0)
+	if (sys_usb_classes(sysroot, port, have) == 0 &&
+	    usb_recorded(f, sysroot, port, have) > 0)
 		return ("recorded");
 	if (floor_find(f, sysroot, port) >= 0)
 		return ("the floor");
@@ -380,11 +410,9 @@ usb_floor_keyboard(struct usb_floor *f, const char *sysroot)
 }
 
 int
-usb_floor_let(struct usb_floor *f, const char *sysroot, const char *port)
+usb_floor_let(struct usb_floor *f, const char *sysroot, const char *port,
+    const uint8_t cls[SYS_USB_SET])
 {
-	uint8_t	all[SYS_USB_SET];
-
-	memset(all, 0xff, sizeof(all));
 	f->held = usb_hold(sysroot) == 0;
-	return (usb_let(sysroot, port, all));
+	return (usb_let(sysroot, port, cls));
 }

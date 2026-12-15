@@ -567,42 +567,60 @@ monitor_keys_nic_list(int dirfd, struct gpu_nic_rec *out, size_t max,
 }
 
 /*
- * A USB record: its identity, its vendor and product ids as the record
- * has them.  The uplink's consent is one, after its magic; the table of
- * the devices F7 let in, after its magic and its count, MONITOR_USB_RECS
- * of them, the slots past the count zero.
+ * A USB identity: its hash, its vendor and product ids as the record has
+ * them.  The uplink's consent is one, after its magic.  A record of the
+ * table of the devices F7 let in is one and its class set; the table,
+ * after its magic and its count, MONITOR_USB_RECS of them, the slots past
+ * the count zero.  The older table ("SWUT", 64 slots) had no class set.
  */
 #define USB_REC_ID		0
 #define USB_REC_VENDOR		(USB_REC_ID + USB_ID_LEN)
 #define USB_REC_PRODUCT		(USB_REC_VENDOR + USB_ID_HEX)
-#define USB_REC_LEN		(USB_REC_PRODUCT + USB_ID_HEX)
+#define USB_IDENT_LEN		(USB_REC_PRODUCT + USB_ID_HEX)
+#define USB_REC_CLS		USB_IDENT_LEN
+#define USB_REC_LEN		(USB_REC_CLS + SYS_USB_SET)
 #define USB_MAGIC_LEN		4
 #define UPLINK_REC_MAGIC	"SWUL"
-#define UPLINK_PT_LEN		(USB_MAGIC_LEN + USB_REC_LEN)
-#define USB_TABLE_MAGIC		"SWUT"
+#define UPLINK_PT_LEN		(USB_MAGIC_LEN + USB_IDENT_LEN)
+#define USB_TABLE_MAGIC		"SWU2"
 #define USB_TABLE_HEAD		(USB_MAGIC_LEN + 4)
 #define USB_TABLE_LEN		(USB_TABLE_HEAD + \
 				    MONITOR_USB_RECS * USB_REC_LEN)
+#define USB_OLD_MAGIC		"SWUT"
+#define USB_OLD_LEN		(USB_TABLE_HEAD + 64 * USB_IDENT_LEN)
 _Static_assert(USB_TABLE_LEN <= SEALED_PT_MAX, "the table is one sealed file");
+_Static_assert(USB_OLD_LEN <= USB_TABLE_LEN, "the old table read in its room");
 
-/* r into p, USB_REC_LEN bytes. */
+/* r into p, USB_IDENT_LEN bytes. */
 static void
-usb_rec_pack(const struct usb_ident *r, uint8_t *p)
+usb_ident_pack(const struct usb_ident *r, uint8_t *p)
 {
 	memcpy(p + USB_REC_ID, r->id, USB_ID_LEN);
 	memcpy(p + USB_REC_VENDOR, r->vendor, USB_ID_HEX);
 	memcpy(p + USB_REC_PRODUCT, r->product, USB_ID_HEX);
 }
 
-/* p, USB_REC_LEN bytes, into r: 0, or -1 (an id not NUL'd). */
+/* p, USB_IDENT_LEN bytes, into r: 0, or -1 (an id not NUL'd). */
 static int
-usb_rec_parse(const uint8_t *p, struct usb_ident *r)
+usb_ident_parse(const uint8_t *p, struct usb_ident *r)
 {
 	memcpy(r->id, p + USB_REC_ID, USB_ID_LEN);
 	memcpy(r->vendor, p + USB_REC_VENDOR, USB_ID_HEX);
 	memcpy(r->product, p + USB_REC_PRODUCT, USB_ID_HEX);
 	return (r->vendor[USB_ID_HEX - 1] == '\0' &&
 	    r->product[USB_ID_HEX - 1] == '\0' ? 0 : -1);
+}
+
+/*
+ * p, USB_REC_LEN bytes, into r: as usb_ident_parse.  XXX: an empty class
+ * set is refused once Thunderbolt's records, which have none, leave this
+ * table for their own.
+ */
+static int
+usb_rec_parse(const uint8_t *p, struct usb_rec *r)
+{
+	memcpy(r->cls, p + USB_REC_CLS, SYS_USB_SET);
+	return (usb_ident_parse(p, &r->id));
 }
 
 /* pt, len bytes, sealed as kind's file (one a world) into dirfd: 0, -1. */
@@ -647,7 +665,7 @@ monitor_keys_uplink(int dirfd, struct usb_ident *r)
 	if ((rc = usb_read(dirfd, KEYS_BLOB_UPLINK, pt, sizeof(pt))) != 0)
 		return (rc);
 	if (memcmp(pt, UPLINK_REC_MAGIC, USB_MAGIC_LEN) != 0 ||
-	    usb_rec_parse(pt + USB_MAGIC_LEN, r) != 0) {
+	    usb_ident_parse(pt + USB_MAGIC_LEN, r) != 0) {
 		memset(r, 0, sizeof(*r));
 		return (-1);
 	}
@@ -660,7 +678,7 @@ monitor_keys_uplink_put(int dirfd, const struct usb_ident *r)
 	uint8_t	pt[UPLINK_PT_LEN];
 
 	memcpy(pt, UPLINK_REC_MAGIC, USB_MAGIC_LEN);
-	usb_rec_pack(r, pt + USB_MAGIC_LEN);
+	usb_ident_pack(r, pt + USB_MAGIC_LEN);
 	return (usb_put(dirfd, KEYS_BLOB_UPLINK, pt, sizeof(pt)));
 }
 
@@ -678,7 +696,7 @@ monitor_keys_uplink_drop(int dirfd)
 }
 
 int
-monitor_keys_usb(int dirfd, struct usb_ident *out, size_t *n)
+monitor_keys_usb(int dirfd, struct usb_rec *out, size_t *n)
 {
 	uint8_t		pt[USB_TABLE_LEN];
 	uint32_t	count;
@@ -686,7 +704,12 @@ monitor_keys_usb(int dirfd, struct usb_ident *out, size_t *n)
 	int		rc;
 
 	*n = 0;
-	if ((rc = usb_read(dirfd, KEYS_BLOB_USB, pt, sizeof(pt))) != 0)
+	rc = usb_read(dirfd, KEYS_BLOB_USB, pt, sizeof(pt));
+	/* The older table opens at its own length alone. */
+	if (rc == -1 && usb_read(dirfd, KEYS_BLOB_USB, pt, USB_OLD_LEN) == 0 &&
+	    memcmp(pt, USB_OLD_MAGIC, USB_MAGIC_LEN) == 0)
+		rc = 2;
+	if (rc != 0)
 		return (rc);
 	count = le_get32(pt + USB_MAGIC_LEN);
 	if (memcmp(pt, USB_TABLE_MAGIC, USB_MAGIC_LEN) != 0 ||
@@ -701,9 +724,9 @@ monitor_keys_usb(int dirfd, struct usb_ident *out, size_t *n)
 }
 
 int
-monitor_keys_usb_put(int dirfd, const struct usb_ident *recs, size_t n)
+monitor_keys_usb_put(int dirfd, const struct usb_rec *recs, size_t n)
 {
-	uint8_t	pt[USB_TABLE_LEN];
+	uint8_t	pt[USB_TABLE_LEN], *p;
 	size_t	i;
 
 	if (n > MONITOR_USB_RECS)
@@ -711,8 +734,11 @@ monitor_keys_usb_put(int dirfd, const struct usb_ident *recs, size_t n)
 	memset(pt, 0, sizeof(pt));
 	memcpy(pt, USB_TABLE_MAGIC, USB_MAGIC_LEN);
 	le_put32(pt + USB_MAGIC_LEN, (uint32_t)n);
-	for (i = 0; i < n; i++)
-		usb_rec_pack(&recs[i], pt + USB_TABLE_HEAD + i * USB_REC_LEN);
+	for (i = 0; i < n; i++) {
+		p = pt + USB_TABLE_HEAD + i * USB_REC_LEN;
+		usb_ident_pack(&recs[i].id, p);
+		memcpy(p + USB_REC_CLS, recs[i].cls, SYS_USB_SET);
+	}
 	return (usb_put(dirfd, KEYS_BLOB_USB, pt, sizeof(pt)));
 }
 

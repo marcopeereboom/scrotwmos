@@ -879,27 +879,34 @@ test_uplink(const uint8_t blob[KEYS_HANDOFF_LEN],
  * The table of the USB devices F7 let in: none with no world, none
  * written; none, then two written read back whole, in their order; its
  * file the same size with none as with two (it tells no count); more
- * than its slots refused; a file that does not open is -1, none held.
+ * than its slots refused; a file that does not open is -1, none held;
+ * each record's class set read back as written; the older table, of 64
+ * records with no classes, is 2, none.
  */
 static void
 test_usb_recs(const uint8_t blob[KEYS_HANDOFF_LEN],
     const uint8_t master[KEYS_MASTER_LEN])
 {
-	struct usb_ident	 r[MONITOR_USB_RECS + 1];
-	struct usb_ident	 back[MONITOR_USB_RECS];
+	struct usb_rec		 r[MONITOR_USB_RECS + 1];
+	struct usb_rec		 back[MONITOR_USB_RECS];
 	struct stat		 st0, st2;
+	uint8_t			 old[8 + 64 * 48];
+	uint8_t			 env[sizeof(old) + KEYS_BLOB_OVERHEAD];
 	char			 dir[] = "/tmp/tmk.usb.XXXXXX";
 	char			 name[KEYS_BLOB_NAME_LEN + 1];
 	char			 path[PATH_MAX];
-	size_t			 n, i;
+	size_t			 n, i, len;
 	int			 dfd = -1, fd;
 
 	printf("--- the USB devices F7 let in ---\n");
 	memset(r, 0, sizeof(r));
 	for (i = 0; i < MONITOR_USB_RECS + 1; i++) {
-		memset(r[i].id, (int)i + 1, sizeof(r[i].id));
-		(void)snprintf(r[i].vendor, sizeof(r[i].vendor), "046d");
-		(void)snprintf(r[i].product, sizeof(r[i].product), "%04zx", i);
+		memset(r[i].id.id, (int)i + 1, sizeof(r[i].id.id));
+		(void)snprintf(r[i].id.vendor, sizeof(r[i].id.vendor), "046d");
+		(void)snprintf(r[i].id.product, sizeof(r[i].id.product),
+		    "%04zx", i);
+		SYS_USB_ADD(r[i].cls, SYS_USB_HID);
+		SYS_USB_ADD(r[i].cls, i & 0xff);
 	}
 	(void)keys_blob_name(master, KEYS_BLOB_USB, NULL, name);
 	tally_check(mkdtemp(dir) != NULL && (dfd = open(dir, O_RDONLY |
@@ -919,13 +926,23 @@ test_usb_recs(const uint8_t blob[KEYS_HANDOFF_LEN],
 	tally_check(monitor_keys_usb_put(dfd, r, MONITOR_USB_RECS) == 0 &&
 	    monitor_keys_usb(dfd, back, &n) == 0 && n == MONITOR_USB_RECS &&
 	    monitor_keys_usb_put(dfd, r, MONITOR_USB_RECS + 1) == -1 &&
-	    monitor_keys_usb(dfd, back, &n) == 0 && n == MONITOR_USB_RECS,
-	    "usb: every slot written; one more refused, the table kept");
+	    monitor_keys_usb(dfd, back, &n) == 0 && n == MONITOR_USB_RECS &&
+	    memcmp(back, r, sizeof(back)) == 0,
+	    "usb: every slot written, its classes too; one more refused, the "
+	    "table kept");
 	(void)unlink(path);
 	fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
 	tally_check(fd >= 0 && write(fd, "SWUT", 4) == 4 && close(fd) == 0 &&
 	    monitor_keys_usb(dfd, back, &n) == -1 && n == 0,
 	    "usb: a table that does not open is -1, none");
+	(void)unlink(path);
+	memset(old, 0, sizeof(old));
+	memcpy(old, "SWUT", 4);
+	old[4] = 1;
+	len = keys_blob_seal(master, name, old, sizeof(old), env, sizeof(env));
+	tally_check(len > 0 && put(path, env, len, 0600) &&
+	    monitor_keys_usb(dfd, back, &n) == 2 && n == 0,
+	    "usb: the older table, its records with no classes, is 2, none");
 	(void)unlink(path);
 	if (dfd >= 0)
 		(void)close(dfd);
@@ -944,7 +961,7 @@ main(void)
 	uint8_t	got[KEYS_DATA_KEY_LEN], want[KEYS_DATA_KEY_LEN];
 	char	kname[KEYS_BLOB_NAME_LEN + 1], kwant[KEYS_BLOB_NAME_LEN + 1];
 
-	tally_plan(100);
+	tally_plan(101);
 	printf("=== monitor_keys ===\n");
 
 	memset(master, 0x33, sizeof(master));

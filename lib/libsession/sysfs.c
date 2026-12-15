@@ -627,9 +627,9 @@ int
 sys_usb_classes(const char *sysroot, const char *port,
     uint8_t set[SYS_USB_SET])
 {
-	unsigned char	db[SYS_USB_DESC];
+	unsigned char	db[SYS_USB_DESC + 1];
 	char		path[PATH_MAX];
-	ssize_t		n;
+	ssize_t		n, r = 0;
 	size_t		o;
 	int		fd;
 
@@ -638,9 +638,12 @@ sys_usb_classes(const char *sysroot, const char *port,
 	    "%s/bus/usb/devices/%s/descriptors", sysroot, port) >=
 	    (int)sizeof(path) || (fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
 		return (-1);
-	n = read(fd, db, sizeof(db));
+	/* To its end: sysfs gives a page a read.  Past the room: refused. */
+	for (n = 0; (size_t)n < sizeof(db); n += r)
+		if ((r = read(fd, db + n, sizeof(db) - (size_t)n)) <= 0)
+			break;
 	(void)close(fd);
-	if (n < USB_DEV_DESC_LEN)
+	if (r < 0 || n < USB_DEV_DESC_LEN || n > SYS_USB_DESC)
 		return (-1);
 	/* 00 and ef (miscellaneous) say: see each interface. */
 	if (db[USB_DEV_CLASS] != 0x00 && db[USB_DEV_CLASS] != 0xef)

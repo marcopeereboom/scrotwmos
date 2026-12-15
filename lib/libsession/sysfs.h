@@ -171,7 +171,8 @@ int	sys_usb_dev(const char *sysroot, const char *port,
  * A USB device's classes, a bit a class: its own (none for 00 and ef,
  * which say "see each interface") and each interface's,
  * of every configuration, from the descriptors the kernel read at its
- * coming, so a device not authorized has them too.  0, or -1.
+ * coming, so a device not authorized has them too.  0, or -1 (none
+ * read, or more than 4096 bytes of them: a class past that unseen).
  */
 #define SYS_USB_HID		0x03
 #define SYS_USB_DISK		0x08

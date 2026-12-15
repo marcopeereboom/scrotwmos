@@ -2487,11 +2487,16 @@ device_write(const char *sysroot, const char *rel, const char *val)
  * world's one table in /swmdata/usb as it was read when that opened
  * (device_recs_open), then as each ACCEPT and REMOVE wrote it whole.  A
  * device with a record is let in whenever it comes -- after a reboot,
- * an update, a replug.  None without swmdata or a master.
+ * an update, a replug -- with the classes it was let in with, exactly.
+ * None without swmdata or a master.  A Thunderbolt device's record, and
+ * dev.vm's, hold no classes (device_no_cls).  XXX: dev.vm's take its
+ * device's classes from DEV_USB, and dev_agent lets it in on them
+ * alone; Thunderbolt's move to a table of their own.
  */
 static int			monitor_usb_dir = -1;
-static struct usb_ident		device_recs[MONITOR_USB_RECS];
+static struct usb_rec		device_recs[MONITOR_USB_RECS];
 static size_t			device_nrecs;
+static const uint8_t		device_no_cls[SYS_USB_SET];
 
 /*
  * A record's identity of u (tag "usb", the dom0's, or "devvm"): its port
@@ -2513,7 +2518,7 @@ device_rec_find(const struct usb_ident *r)
 	size_t	i;
 
 	for (i = 0; i < device_nrecs; i++)
-		if (memcmp(device_recs[i].id, r->id, USB_ID_LEN) == 0)
+		if (memcmp(device_recs[i].id.id, r->id, USB_ID_LEN) == 0)
 			return ((int)i);
 	return (-1);
 }
@@ -2526,35 +2531,52 @@ device_recs_open(int dirfd)
 	monitor_usb_dir = dirfd;
 	if ((rc = monitor_keys_usb(dirfd, device_recs, &device_nrecs)) < 0)
 		warnx("monitor: usb: the devices' records do not open: none");
-	else if (rc == 0)
+	else if (rc == 2) {
+		/*
+		 * An older table's, with no classes: none, and written so at
+		 * once, so the slot before reads none too.  Each device asks
+		 * again.
+		 */
+		warnx("monitor: usb: the devices' records are an older "
+		    "table's, with no classes: none, each device asks again");
+		if (monitor_keys_usb_put(dirfd, device_recs, 0) != 0)
+			warnx("monitor: usb: the older table not written over");
+		rc = 0;
+	} else if (rc == 0)
 		warnx("monitor: usb: %zu devices recorded", device_nrecs);
 	return (rc < 0 ? -1 : 0);
 }
 
 /*
- * r, the record of the device who names ("usb 1-2", "thunderbolt 0-1"),
- * put in the table (on) or taken out, the table written whole, then held:
- * none changed when the write fails.  One there already is kept, none
- * there is none to take out.  0, or 1 when it was not (no swmdata, no
- * master, no room, the write), said.
+ * The record of the device who names ("usb 1-2", "thunderbolt 0-1"), its
+ * identity r and the classes cls it was let in with, put in the table
+ * (on) or taken out, the table written whole, then held: none changed
+ * when the write fails.  One there already takes cls; one there with cls
+ * already is kept, none there is none to take out.  0, or 1 when it was
+ * not (no swmdata, no master, no room, the write), said.
  */
 static int
-device_rec_set(const struct usb_ident *rp, const char *who, int on)
+device_rec_set(const struct usb_ident *r, const uint8_t cls[SYS_USB_SET],
+    const char *who, int on)
 {
-	struct usb_ident	 r = *rp, t[MONITOR_USB_RECS];
+	struct usb_rec		 t[MONITOR_USB_RECS];
 	const char		*why = NULL;
 	size_t			 n = device_nrecs;
 	int			 i;
 
-	i = device_rec_find(&r);
-	if ((on && i >= 0) || (!on && i < 0))
+	i = device_rec_find(r);
+	if ((on && i >= 0 && memcmp(device_recs[i].cls, cls,
+	    SYS_USB_SET) == 0) || (!on && i < 0))
 		return (0);
 	memcpy(t, device_recs, sizeof(t));
 	if (!on)
 		t[i] = t[--n];
-	else if (n < MONITOR_USB_RECS)
-		t[n++] = r;
-	else
+	else if (i >= 0)
+		memcpy(t[i].cls, cls, SYS_USB_SET);
+	else if (n < MONITOR_USB_RECS) {
+		t[n].id = *r;
+		memcpy(t[n++].cls, cls, SYS_USB_SET);
+	} else
 		why = "no room";
 	if (why == NULL && monitor_usb_dir < 0)
 		why = "no swmdata";
@@ -2565,40 +2587,47 @@ device_rec_set(const struct usb_ident *rp, const char *who, int on)
 		why = "not written";
 	if (why != NULL) {
 		warnx("monitor: %s %s:%s: its record not %s: %s", who,
-		    r.vendor, r.product, on ? "kept" : "removed", why);
+		    r->vendor, r->product, on ? "kept" : "removed", why);
 		return (1);
 	}
 	memcpy(device_recs, t, sizeof(t));
 	device_nrecs = n;
-	warnx("monitor: %s %s:%s: its record %s", who, r.vendor, r.product,
-	    on ? "written" : "removed");
+	warnx("monitor: %s %s:%s: its record %s", who, r->vendor, r->product,
+	    !on ? "removed" : i >= 0 ? "written, its classes new" : "written");
 	return (0);
 }
 
-/* u's record (tag as device_rec_id's) put or taken out: device_rec_set. */
+/*
+ * u's record (tag as device_rec_id's), with the classes cls, put or
+ * taken out: device_rec_set.
+ */
 static int
-device_rec_put(const struct bus_dev_usb *u, const char *tag, int on)
+device_rec_put(const struct bus_dev_usb *u, const char *tag,
+    const uint8_t cls[SYS_USB_SET], int on)
 {
 	struct usb_ident	r;
 	char			who[64];
 
 	device_rec_id(u, tag, &r);
 	(void)snprintf(who, sizeof(who), "usb %s", u->port);
-	return (device_rec_set(&r, who, on));
+	return (device_rec_set(&r, cls, who, on));
 }
 
 /*
  * Whether the dom0's device at port has a record (the floor's recorded):
- * 0, or 1 for no.  Its strings are read only when a record has its ids,
- * so a stranger costs no device lock.
+ * 0, the classes it was let in with into cls, or 1 for no.  Its strings
+ * are read only when a record has its ids, so a stranger costs no device
+ * lock.
  */
 static int
-device_rec_has(const char *sysroot, const char *port)
+device_rec_has(const char *sysroot, const char *port,
+    uint8_t cls[SYS_USB_SET])
 {
 	struct usb_ident	r;
 	struct bus_dev_usb	u;
 	char			dir[PATH_MAX], v[2][USB_ID_HEX];
 	size_t			i;
+	int			k;
 
 	if (device_nrecs == 0 || snprintf(dir, sizeof(dir),
 	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dir) ||
@@ -2606,13 +2635,16 @@ device_rec_has(const char *sysroot, const char *port)
 	    sys_line(dir, "idProduct", v[1], sizeof(v[1])) != 0)
 		return (1);
 	for (i = 0; i < device_nrecs; i++)
-		if (strcmp(device_recs[i].vendor, v[0]) == 0 &&
-		    strcmp(device_recs[i].product, v[1]) == 0)
+		if (strcmp(device_recs[i].id.vendor, v[0]) == 0 &&
+		    strcmp(device_recs[i].id.product, v[1]) == 0)
 			break;
 	if (i == device_nrecs || sys_usb_dev(sysroot, port, &u) != 0)
 		return (1);
 	device_rec_id(&u, "usb", &r);
-	return (device_rec_find(&r) >= 0 ? 0 : 1);
+	if ((k = device_rec_find(&r)) < 0)
+		return (1);
+	memcpy(cls, device_recs[k].cls, SYS_USB_SET);
+	return (0);
 }
 
 /*
@@ -2838,7 +2870,7 @@ device_tb_accept(const char *sysroot, const char *name, uint32_t id,
 		goto out;
 	(void)snprintf(who, sizeof(who), "thunderbolt %s", name);
 	if (device_mode_remove(mode)) {
-		if (device_rec_set(&r, who, 0) != 0)
+		if (device_rec_set(&r, device_no_cls, who, 0) != 0)
 			goto out;
 		rv = 0;
 		(void)device_tb_put(&d, 0);
@@ -2855,7 +2887,8 @@ device_tb_accept(const char *sysroot, const char *name, uint32_t id,
 		(void)device_tb_put(&d, 0);
 		goto out;
 	}
-	rv = device_rec_set(&r, who, 1) != 0 ? HELPER_DEVICE_UNRECORDED : 0;
+	rv = device_rec_set(&r, device_no_cls, who, 1) != 0 ?
+	    HELPER_DEVICE_UNRECORDED : 0;
 out:
 	tb_close(&d);
 	return (rv);
@@ -2907,16 +2940,19 @@ device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode)
 	if (id == 0 || id != have)
 		return (1);
 	if (!on)
-		return (device_rec_put(u, "devvm", 0) != 0 ? 1 : 0);
-	return (device_rec_put(u, "devvm", 1) != 0 ? HELPER_DEVICE_UNRECORDED :
-	    0);
+		return (device_rec_put(u, "devvm", device_no_cls, 0) != 0);
+	return (device_rec_put(u, "devvm", device_no_cls, 1) != 0 ?
+	    HELPER_DEVICE_UNRECORDED : 0);
 }
 
 /*
  * ACCEPT: the USB device at port, not let in or let in in part (an
  * interface held), still the id F7 drew (vendor << 16 | product), let in
- * whole (usb_floor_let), then recorded: its drivers bind, and it is let
- * in whenever it comes again.  REMOVE: one authorized, its record
+ * with its classes (usb_floor_let), then recorded with them: its drivers
+ * bind, and it is let in whenever it comes again with those classes
+ * exactly.  One with no class read is refused.  XXX: the ACCEPT carries
+ * the classes F7 drew, and one that differs is refused.  REMOVE: one
+ * authorized, or held with a record (its classes changed), its record
  * dropped first, then off the floor and its authorization off: its
  * drivers unbind, and neither a replug nor a reboot takes it back.  0;
  * HELPER_DEVICE_UNRECORDED, accepted but its record not written: in for
@@ -2928,6 +2964,8 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
     uint32_t mode)
 {
 	struct bus_dev_usb	u;
+	struct usb_ident	r;
+	uint8_t			cls[SYS_USB_SET];
 	char			path[PATH_MAX];
 	unsigned long		vid, pid;
 	int			on = mode == HELPER_DEVICE_ACCEPT, part;
@@ -2939,20 +2977,27 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
 	vid = strtoul(u.attr[BUS_DEV_VENDOR], NULL, 16);
 	pid = strtoul(u.attr[BUS_DEV_PRODUCT], NULL, 16);
 	part = u.authorized && sys_usb_ifaces_held(sysroot, port) > 0;
+	device_rec_id(&u, "usb", &r);
 	if (id == 0 || vid != id >> 16 || pid != (id & 0xffff) ||
-	    (on && u.authorized && !part) || (!on && !u.authorized))
+	    (on && u.authorized && !part) || (!on && !u.authorized &&
+	    device_rec_find(&r) < 0))
 		return (1);
 	if (!on) {
-		if (device_rec_put(&u, "usb", 0) != 0)
+		if (device_rec_put(&u, "usb", device_no_cls, 0) != 0)
 			return (1);
 		usb_floor_drop(&monitor_floor, sysroot, port);
 		return (snprintf(path, sizeof(path),
 		    "%s/bus/usb/devices/%s/authorized", sysroot, port) >=
 		    (int)sizeof(path) || sys_put(path, "0") != 0 ? 1 : 0);
 	}
-	if (usb_floor_let(&monitor_floor, sysroot, port) != 0)
+	if (sys_usb_classes(sysroot, port, cls) != 0 ||
+	    memcmp(cls, device_no_cls, sizeof(cls)) == 0) {
+		warnx("monitor: usb %s: no class read: not let in", port);
 		return (1);
-	return (device_rec_put(&u, "usb", 1) != 0 ?
+	}
+	if (usb_floor_let(&monitor_floor, sysroot, port, cls) != 0)
+		return (1);
+	return (device_rec_put(&u, "usb", cls, 1) != 0 ?
 	    HELPER_DEVICE_UNRECORDED : 0);
 }
 

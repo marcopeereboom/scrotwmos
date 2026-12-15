@@ -20,7 +20,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "lib/libsession/usb_floor.h"	/* struct usb_ident */
+#include "lib/libsession/usb_floor.h"	/* struct usb_ident, SYS_USB_SET */
 
 /*
  * Monitor-held world master.  The world master is the one long-lived secret,
@@ -179,16 +179,26 @@ int	monitor_keys_uplink_put(int dirfd, const struct usb_ident *r);
 int	monitor_keys_uplink_drop(int dirfd);
 
 /*
+ * A device F7 let in: its identity, and the classes it was let in with
+ * (sys_usb_classes' set), which it must come with again exactly.
+ */
+struct usb_rec {
+	struct usb_ident	id;
+	uint8_t			cls[SYS_USB_SET];
+};
+
+/*
  * The USB devices the owner let in with F7 (KEYS_BLOB_USB): one table a
  * world in dirfd, MONITOR_USB_RECS slots whatever it holds, so its size
  * tells no count.  monitor_keys_usb: read into out, *n of them; 0, 1
- * none (no master: none), -1 one that does not open.  _put: the n
- * written as the whole table, the old one kept until the new is in
- * (sealed_put): 0, or -1.
+ * none (no master: none), 2 an older table's, whose records have no
+ * classes (none), -1 one that does not open.  _put: the n written as
+ * the whole table, the old one kept until the new is in (sealed_put):
+ * 0, or -1.
  */
-#define MONITOR_USB_RECS	64
-int	monitor_keys_usb(int dirfd, struct usb_ident *out, size_t *n);
-int	monitor_keys_usb_put(int dirfd, const struct usb_ident *recs,
+#define MONITOR_USB_RECS	48
+int	monitor_keys_usb(int dirfd, struct usb_rec *out, size_t *n);
+int	monitor_keys_usb_put(int dirfd, const struct usb_rec *recs,
 	    size_t n);
 
 /*

@@ -2734,6 +2734,33 @@ fake_get(const char *root, const char *rel, char *buf, size_t len)
 }
 
 /*
+ * port's descriptors, len bytes: its device descriptor and no interface,
+ * zero after it.
+ */
+static int
+fake_desc(const char *root, const char *port, size_t len)
+{
+	unsigned char	d[4097];
+	char		path[PATH_MAX];
+	FILE		*f;
+
+	if (len < 18 || len > sizeof(d))
+		return (-1);
+	memset(d, 0, sizeof(d));
+	d[0] = 18;
+	d[1] = 0x01;
+	(void)snprintf(path, sizeof(path),
+	    "%s/devices/pci0/usb1/%s/descriptors", root, port);
+	if ((f = fopen(path, "w")) == NULL)
+		return (-1);
+	if (fwrite(d, 1, len, f) != len) {
+		(void)fclose(f);
+		return (-1);
+	}
+	return (fclose(f));
+}
+
+/*
  * port's descriptors and its one interface, port:1.0, of class cls (in
  * hex), held: as the kernel leaves a device at its coming.
  */
@@ -2922,8 +2949,8 @@ fake_bus(const char *r, const char *port, int ev, const char *bus)
 static int
 recs_count(int dfd)
 {
-	struct usb_ident	recs[MONITOR_USB_RECS];
-	size_t			n;
+	struct usb_rec	recs[MONITOR_USB_RECS];
+	size_t		n;
 
 	return (monitor_keys_usb(dfd, recs, &n) == 0 ? (int)n : -1);
 }
@@ -2947,9 +2974,13 @@ record_cases(const char *r)
 	struct bus_dev_usb	u;
 	const uint32_t		acc = HELPER_DEVICE_ACCEPT;
 	const uint32_t		rem = HELPER_DEVICE_REMOVE;
-	char			dir[PATH_MAX], ev[256];
+	uint8_t			cls[SYS_USB_SET];
+	uint8_t			old[8 + 64 * 48];
+	uint8_t			env[sizeof(old) + KEYS_BLOB_OVERHEAD];
+	char			dir[PATH_MAX], ev[256], path[PATH_MAX];
+	char			name[KEYS_BLOB_NAME_LEN + 1];
 	size_t			n;
-	int			dfd;
+	int			dfd, fd;
 
 	memset(master, 0x61, sizeof(master));
 	memset(disk, 0x5a, sizeof(disk));
@@ -3001,6 +3032,37 @@ record_cases(const char *r)
 	    (n = usb_add(ev, sizeof(ev), "3-5")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-5") == '1',
 	    "a serial: the device in another port is let in");
+	ASSERT(fake_sys(r, "devices/pci0/usb1/3-5/authorized", "0") == 0 &&
+	    fake_class(r, "3-5", 0x08) == 0 &&
+	    (n = usb_add(ev, sizeof(ev), "3-5")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-5") == '0',
+	    "its classes not its record's (a disk, not a keyboard): held");
+	ASSERT(device_accept(r, "3-5", 0x046dc34b, acc) == 0 &&
+	    fake_auth(r, "3-5") == '1' && recs_count(dfd) == 2 &&
+	    fake_sys(r, "devices/pci0/usb1/3-4/authorized", "0") == 0 &&
+	    (n = usb_add(ev, sizeof(ev), "3-4")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-4") == '0',
+	    "ACCEPT again: its record takes the new classes, the old held");
+	(void)snprintf(path, sizeof(path), "%s/class/input/event1", r);
+	ASSERT(unlink(path) == 0 && (n = usb_add(ev, sizeof(ev), "3-4")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-4") == '1' &&
+	    symlink("../../devices/platform/i8042/serio0/input/input1/event1",
+	    path) == 0,
+	    "no keyboard kept: a keyboard whose classes changed types");
+	ASSERT(fake_sys(r, "devices/pci0/usb1/3-4/authorized", "0") == 0 &&
+	    (n = usb_add(ev, sizeof(ev), "3-4")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-4") == '0' &&
+	    device_accept(r, "3-4", 0x046dc34b, rem) == 0 &&
+	    recs_count(dfd) == 1,
+	    "a keyboard kept: held whole; REMOVE drops its record, held");	ASSERT(fake_desc(r, "3-4", 18) == 0 &&
+	    device_accept(r, "3-4", 0x046dc34b, acc) == 1 &&
+	    fake_auth(r, "3-4") == '0',
+	    "ACCEPT of a device with no class read: refused");
+	ASSERT(fake_desc(r, "3-4", 4096) == 0 &&
+	    sys_usb_classes(r, "3-4", cls) == 0 &&
+	    fake_desc(r, "3-4", 4097) == 0 &&
+	    sys_usb_classes(r, "3-4", cls) == -1,
+	    "descriptors past 4096 bytes: no classes read, none unseen");
 	memset(&u, 0, sizeof(u));
 	(void)strlcpy(u.port, "1-1", sizeof(u.port));
 	(void)strlcpy(u.attr[BUS_DEV_VENDOR], "046d", sizeof(u.attr[0]));
@@ -3010,10 +3072,24 @@ record_cases(const char *r)
 		(void)strlcpy(u.attr[n], "00", sizeof(u.attr[0]));
 	(void)strlcpy(u.str[BUS_DEV_SERIAL], "M1", sizeof(u.str[0]));
 	ASSERT(device_vm_accept(&u, 0x046dc077, acc) == 0 &&
-	    recs_count(dfd) == 3, "dev.vm's ACCEPT: its record in the table");
+	    recs_count(dfd) == 2, "dev.vm's ACCEPT: its record in the table");
 	u.authorized = 1;
 	ASSERT(device_vm_accept(&u, 0x046dc077, rem) == 0 &&
-	    recs_count(dfd) == 2, "dev.vm's REMOVE: its record out");
+	    recs_count(dfd) == 1, "dev.vm's REMOVE: its record out");
+	/* The older table, of records with no classes, in a world's dir. */
+	memset(old, 0, sizeof(old));
+	memcpy(old, "SWUT", 4);
+	old[4] = 1;
+	(void)snprintf(dir, sizeof(dir), "%s/usbold", r);
+	(void)close(dfd);
+	ASSERT(mkdir(dir, 0700) == 0 && (dfd = open(dir, O_RDONLY |
+	    O_DIRECTORY)) >= 0 && keys_blob_name(master, KEYS_BLOB_USB, NULL,
+	    name) == 0 && (n = keys_blob_seal(master, name, old, sizeof(old),
+	    env, sizeof(env))) > 0 && snprintf(path, sizeof(path), "%s/%s",
+	    dir, name) > 0 && (fd = open(path, O_WRONLY | O_CREAT | O_EXCL,
+	    0600)) >= 0 && write(fd, env, n) == (ssize_t)n && close(fd) == 0 &&
+	    device_recs_open(dfd) == 0 && recs_count(dfd) == 0,
+	    "the older table: none, written over as this one's, empty");
 	ASSERT(device_recs_open(-1) == 0 &&
 	    fake_usb(r, "3-6", "c36b", "K6", 206, "0") == 0 &&
 	    device_accept(r, "3-6", 0x046dc36b, acc) ==

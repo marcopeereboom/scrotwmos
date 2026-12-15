@@ -54,9 +54,10 @@ void	usb_ident(const struct bus_dev_usb *u, const char *tag,
  * when it comes again in any port -- a replug, a wake that lost its
  * power, a VT's return.  RAM alone: each boot's floor is its own.
  * settle: the boot's settle is on.  recorded: whether the device at port
- * has an owner's record (the monitor's, 0 for yes), or NULL for none (the
- * stick).  late: a keyboard plugged in after the settle is let in, its
- * HID interfaces, not onto the floor (allow_hotplug).  held:
+ * has an owner's record (the monitor's, 0 for yes, the classes it was
+ * let in with into cls), or NULL for none (the stick).  late: a
+ * keyboard plugged in after the settle is let in, its HID interfaces,
+ * not onto the floor (allow_hotplug).  held:
  * each root hub holds its devices' interfaces at their coming, as the
  * last scan found it.
  */
@@ -65,7 +66,8 @@ struct usb_floor {
 	int			 settle;
 	int			 late;
 	int			 held;
-	int			(*recorded)(const char *, const char *);
+	int			(*recorded)(const char *, const char *,
+				    uint8_t cls[SYS_USB_SET]);
 	size_t			 n;
 	struct usb_ident	 kb[USB_FLOOR_MAX];
 };
@@ -90,7 +92,9 @@ const char	*usb_why_words(enum usb_why);
  * The USB device at port judged and let in or held, interface by
  * interface:
  *   on a port inside     whole
- *   recorded             whole
+ *   recorded             the classes of its record, when it has exactly
+ *                        those; another class or one fewer: held whole,
+ *                        but its HID interfaces with no keyboard kept
  *   a hub                its hub interfaces, at any time
  *   on the floor         its HID interfaces
  *   in the settle        its HID and disk interfaces, onto the floor
@@ -119,11 +123,11 @@ int	usb_floor_scan(struct usb_floor *, const char *sysroot,
 	    const char *who);
 
 /*
- * The device at port let in whole, each root hub held first: an owner's
- * ACCEPT.  0, or -1 (said).
+ * The device at port let in, its interfaces of cls's classes, each root
+ * hub held first: an owner's ACCEPT.  0, or -1 (said).
  */
 int	usb_floor_let(struct usb_floor *, const char *sysroot,
-	    const char *port);
+	    const char *port, const uint8_t cls[SYS_USB_SET]);
 
 /* port's device taken off the floor (an owner's REMOVE). */
 void	usb_floor_drop(struct usb_floor *, const char *sysroot,
