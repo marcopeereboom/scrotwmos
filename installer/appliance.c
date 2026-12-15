@@ -87,6 +87,24 @@ static const uint8_t	*const release_pk = release_key;
 static const uint8_t	*const release_pk = NULL;
 #endif
 #ifdef APPLIANCE_RELEASE_PK_IS_TEST
+/*
+ * A TEST build's MOD+Shift+F1, a world's and byol's: a file of the
+ * session's home opened through its MIME handler, scrotwmd -o, so in a
+ * disposable when the session lists the viewer.
+ */
+#define APPLIANCE_OPENPROBE \
+	"program[openprobe]\t= sh -c 'echo disp open >~/o.txt;" \
+	"$XDG_RUNTIME_DIR/scrotwm/scrotwmd -o ~/o.txt'\n" \
+	"bind[openprobe]\t\t= MOD+Shift+F1\n"
+/*
+ * And its MOD+Shift+End: the session's clipboard and its ~/Downloads,
+ * what a disposable copied and saved out to it, after "== disp", to
+ * out, run in the directory cd goes to.
+ */
+#define APPLIANCE_DISPPROBE(cd, out) \
+	"program[dispprobe]\t= sh -c '" cd "{ echo == disp;wl-paste -n;" \
+	"echo;ls ~/Downloads;cat ~/Downloads/*;}" out " 2>&1'\n" \
+	"bind[dispprobe]\t\t= MOD+Shift+End\n"
 #pragma message "swmtool: built with the TEST release key -- dev/regress ONLY, never ship"
 static const int	release_test = 1;
 #else
@@ -495,9 +513,7 @@ slot_conf(const struct install_answer *ans, const struct install_world *w,
 	    "\"$HOME/mnt.probe\"; if touch /.probe 2>/dev/null; then echo "
 	    "root-rw; else echo root-ro; fi >> \"$HOME/mnt.probe\"'\n"
 	    "bind[probe]\t\t= MOD+Shift+F9\n"
-	    "program[openprobe]\t= sh -c 'echo disp open >~/o.txt;"
-	    "$XDG_RUNTIME_DIR/scrotwm/scrotwmd -o ~/o.txt'\n"
-	    "bind[openprobe]\t\t= MOD+Shift+F1\n"
+	    APPLIANCE_OPENPROBE
 	    "program[netprobe]\t= sh -c '{ cat /etc/resolv.conf "
 	    "/proc/net/route; ping -c1 -W3 10.0.2.2; for i in 1 2 3 4 5 6 7 8 "
 	    "9 10; do curl -s -m 3 http://10.0.2.100/ && break; sleep 1; "
@@ -546,10 +562,8 @@ slot_conf(const struct install_answer *ans, const struct install_world *w,
 		    "stat -c\"%%u %%a\" $d;}>>hot.dlog 2>&1;"
 		    "cp hot.dlog ~/hot.probe'\n"
 		    "bind[hotprobe]\t\t= MOD+Shift+F2\n"
-		    "program[dispprobe]\t= sh -c 'cd /share;umask 7;{ echo == "
-		    "disp;wl-paste -n;echo;ls ~/Downloads;cat ~/Downloads/*;}"
-		    ">>hot.dlog 2>&1'\n"
-		    "bind[dispprobe]\t\t= MOD+Shift+End\n", APPLIANCE_SHARE_GID);
+		    APPLIANCE_DISPPROBE("cd /share;umask 7;", ">>hot.dlog"),
+		    APPLIANCE_SHARE_GID);
 #endif
 	if (strcmp(ans->allow_hotplug, "yes") == 0)
 		fprintf(f, "allow_hotplug\t\t= 1\n");
@@ -702,6 +716,14 @@ appliance_byol_conf(const struct install_answer *ans)
 	}
 	if (share)
 		appliance_share_lines(f, NULL);
+#ifdef APPLIANCE_RELEASE_PK_IS_TEST
+	/*
+	 * The probes test_travel's byol disposable leg drives, a world's;
+	 * MOD+Shift+End's into ~/disp.probe of the session's home.
+	 */
+	fputs(APPLIANCE_OPENPROBE APPLIANCE_DISPPROBE("", ">~/disp.probe"),
+	    f);
+#endif
 	if (ans->peers != NULL && strcmp(ans->peers, "yes") == 0)
 		fputs("byol_peers\t\t= 1\n", f);
 	if (fclose(f) != 0) {
