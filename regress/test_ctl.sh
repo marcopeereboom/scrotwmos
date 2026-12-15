@@ -51,7 +51,7 @@ LYING="${4:?usage}"
 REAL_WL="${5:?usage}"
 IDLE="$(dirname "$LYING")/ctl_idle"
 
-PLAN=66
+PLAN=67
 . "$(cd "$(dirname "$0")" && pwd)/tally.sh"
 
 for _b in "$SWM_WL" "$SCROTWMD" "$CTL" "$LYING" "$REAL_WL" "$IDLE"; do
@@ -690,7 +690,8 @@ kill_bounded "$BG_PID" 50
 BG_PID=""
 
 echo "--- the shipped swm-wl ---"
-# Its wtype keys are a program's: they open no list and decide nothing.
+# Its wtype keys are a program's: they open no list and decide nothing,
+# and take no data out (save_out, copy_out).
 W5=$WORK/real
 mkdir -m 0700 "$W5"
 sed 's/^session_default.*/session_default		= test/' "$WORK/swm.conf" \
@@ -714,6 +715,16 @@ refused" "$W5/wm.log" 50 && ! grep -q "panel 15: open" "$W5/wm.log" &&
 	pass "the shipped swm-wl: wtype opens no list, approves nothing"
 else
 	fail "the shipped swm-wl took wtype's keys" "$(tail -5 "$W5/wm.log")"
+fi
+WAYLAND_DISPLAY="$WL5" XDG_RUNTIME_DIR="$W5" wtype -M alt -M shift -k g \
+    -k c -m shift -m alt 2> /dev/null
+if [ -n "$WL5" ] && wait_log "save_out: not a device's key, refused" \
+    "$W5/wm.log" 50 && wait_log "copy_out: not a device's key, refused" \
+    "$W5/wm.log" 50; then
+	pass "the shipped swm-wl: wtype's save_out and copy_out refused"
+else
+	fail "the shipped swm-wl: wtype's save_out or copy_out not refused" \
+	    "$(tail -5 "$W5/wm.log")"
 fi
 kill_bounded "$BG_PID" 20
 kill_bounded "$RW_PID" 50

@@ -4654,10 +4654,11 @@ action_focus_pointer(void)
 }
 
 /*
- * Dispatch a libswm binding action.
+ * Dispatch a libswm binding action; real, a device's key, never a
+ * program's keyboard's or a button's.
  */
 static bool
-dispatch_binding(struct swm_binding *bp)
+dispatch_binding(struct swm_binding *bp, bool real)
 {
 
 	switch (bp->action) {
@@ -4761,8 +4762,8 @@ dispatch_binding(struct swm_binding *bp)
 	case FN_SPAWN_CUSTOM:		action_spawn_custom(bp->spawn_name); break;
 	case FN_DISPOSABLE:		action_disposable(); break;
 	case FN_OPEN_HERE:		open_here(); break;
-	case FN_SAVE_OUT:		out_start(BUS_OWN_FILE_OUT); break;
-	case FN_COPY_OUT:		out_start(BUS_OWN_CLIP_OUT); break;
+	case FN_SAVE_OUT:	out_start(BUS_OWN_FILE_OUT, real); break;
+	case FN_COPY_OUT:	out_start(BUS_OWN_CLIP_OUT, real); break;
 	case FN_FOCUS:			action_focus_pointer(); break;
 	case FN_BUTTON2:		action_button2(); break;
 	case FN_NAME_WORKSPACE:	action_name_workspace(); break;
@@ -5773,7 +5774,8 @@ keyboard_handle_key(struct wl_listener *listener, void *data)
 		 * the session daemon.
 		 */
 		if (bp != NULL)
-			handled = dispatch_binding(bp);
+			handled = dispatch_binding(bp,
+			    wlkb->trust != KEY_PROGRAM);
 	}
 
 	/* Cancel interactive grab on cancel_key press (default: Escape). */
@@ -6439,7 +6441,7 @@ cursor_button_handler(struct wl_listener *listener, void *data)
 				    swm_btn);
 
 			if (bp != NULL) {
-				handled = dispatch_binding(bp);
+				handled = dispatch_binding(bp, false);
 
 				/*
 				 * BINDING_F_REPLAY: the click should also

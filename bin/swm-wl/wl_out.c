@@ -17,7 +17,7 @@
 /*
  * Data out of a disposable into its owner, the real keyboard's alone
  * (scrotwmos.conf(5), save_out, copy_out): no message of a session
- * starts one.  A pipe of two jobs (wl_ctl.c, ctl_pipe): the disposable's
+ * starts one, nor a program's keyboard, nor a button.  A pipe of two jobs (wl_ctl.c, ctl_pipe): the disposable's
  * own, its output the newest file in BUS_OPEN_DIR or its CLIPBOARD's
  * text, and the owner's own, its stdin the same, to a name the
  * compositor gives in BUS_OWN_DIR or into its CLIPBOARD.  Recorded,
@@ -42,7 +42,7 @@
 #define OUT_SETTLE_MS	500
 
 void
-out_start(uint64_t what)
+out_start(uint64_t what, bool real)
 {
 	const char		*verb = what == BUS_OWN_FILE_OUT ?
 				    "save_out" : "copy_out";
@@ -55,6 +55,10 @@ out_start(uint64_t what)
 	struct tm		 tm;
 	static uint64_t		 n;
 
+	if (!real) {
+		warnx("%s: not a device's key, refused", verb);
+		return;
+	}
 	if (w == NULL || !wl_win_is_bus(w) || (from = w->bus_session) ==
 	    NULL || (owner = bus_session_owner(from)) == NULL) {
 		warnx("%s: the focused window is no disposable's", verb);

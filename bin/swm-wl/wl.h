@@ -818,9 +818,9 @@ void	bus_session_drop(struct bus_session *, const char *why);
  * Data out of a disposable into its owner, the real keyboard's alone
  * (bus_msg.h SPAWN_OWN): out_start of the focused window's disposable,
  * what BUS_OWN_FILE_OUT (save_out) or BUS_OWN_CLIP_OUT (copy_out), a
- * pipe of two jobs (ctl_pipe).
+ * pipe of two jobs (ctl_pipe); refused unless real, a device's key.
  */
-void	out_start(uint64_t what);
+void	out_start(uint64_t what, bool real);
 
 /* What the bar says of the sessions' own handlers ("" none). */
 const char *open_bar_mark(void);
