@@ -27,7 +27,10 @@
 #   play: the wav holds the tone, about three seconds of it;
 #   yank: the session yanked before it plays: the guest ends as before,
 #      and the wav holds none of it;
-#   off:  the mixer with no card: the same.
+#   off:  the mixer with no card: the same;
+#   ct:   a container, not a VM: its program writes the tone into the
+#      FIFO the monitor binds in, as PipeWire's sink does: the wav holds
+#      it.
 #
 # Needs QEMU, nested KVM, cpio, signify and swm-vmm.  make check-sound
 # builds first what it boots: L1's kernel and the sound guest's, two
@@ -38,7 +41,7 @@
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/regress/tally.sh"
-PLAN=21
+PLAN=25
 
 [ $# -eq 3 ] || { echo "usage: test_sound_boot.sh <nested dir>" \
     "<out dir> <build dir>" >&2; exit 1; }
@@ -72,7 +75,7 @@ die() {
 
 [ -f "$KERNEL" ] || die "no $KERNEL (make check-sound builds it)"
 [ -f "$L2KERNEL" ] || die "no $L2KERNEL"
-for _p in snd_drive wavpeak; do
+for _p in snd_drive wavpeak ct_tone; do
 	[ -x "$NB/$_p" ] || die "no $NB/$_p (make -C regress nested-sound)"
 done
 
@@ -93,6 +96,7 @@ signify -S -s "$OUT/key/kernel.sec" -m "$K/index" -x "$K/index.sig" ||
     die "signing the index"
 rm -f "$OUT/key/kernel.sec"
 cp "$NB/snd_drive" "$OUT/rd/tree/bin/snd_drive"
+cp "$NB/ct_tone" "$OUT/rd/tree/bin/ct_tone"
 cp "$VMM" "$OUT/rd/tree/bin/swm-vmm"
 ln -sf tree/bin/snd_drive "$OUT/rd/init"
 chmod -R go-w "$OUT/rd"
@@ -133,7 +137,7 @@ field() {
 	    head -1
 }
 
-for leg in play yank off; do
+for leg in play yank off ct; do
 	boot $leg
 done
 
@@ -180,5 +184,18 @@ for leg in yank off; do
 		fail "$leg: the wav holds none of the tone" "$P"
 	fi
 done
+
+has "$OUT/ct.log" "sndinit: sound given" "ct: the container's FIFO made"
+has "$OUT/ct.log" "cttone: wrote 144000 frames" \
+    "ct: the container wrote its tone into its FIFO"
+has "$OUT/ct.log" "sndinit: guest ended exit 0" "ct: the container ended"
+P=$(peak ct)
+echo "    ct: $P"
+if [ "$(field "$P" peak)" -gt 4000 ] &&
+    [ "$(field "$P" loud_ms)" -ge 2500 ]; then
+	pass "ct: the wav holds the container's tone"
+else
+	fail "ct: the wav holds the container's tone" "$P"
+fi
 
 tally_done

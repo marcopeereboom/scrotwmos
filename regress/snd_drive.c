@@ -27,7 +27,10 @@
  *   play: the mix on the card: qemu's wav holds the tone;
  *   yank: the session yanked before it plays: the guest's tone still
  *      completes, on the host's clock, and the wav holds none of it;
- *   off:  the mixer with no card: the same.
+ *   off:  the mixer with no card: the same;
+ *   ct:   a container, not a VM: its program (ct_tone) writes the tone
+ *      into the FIFO bound in for its sound, as PipeWire's sink does: the
+ *      wav holds it.
  *
  * It says each step on the console, "sndinit: done" last, and powers
  * off.  Static.
@@ -41,6 +44,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
@@ -58,6 +62,8 @@
 #define SD_GUEST_S	60
 #define SD_GUEST_RAM	(256ULL << 20)
 #define SD_SLOT		0		/* the session's mixer slot */
+#define SD_CT_ROOT	"/srv/sndct"	/* the ct leg's container's root */
+#define SD_SOUND_DIR	"/run/scrotwm-sound"
 
 static void
 off(void)
@@ -78,6 +84,119 @@ put(const char *path, const char *v)
 	rv = write(fd, v, strlen(v)) == (ssize_t)strlen(v) ? 0 : -1;
 	(void)close(fd);
 	return (rv);
+}
+
+/* src's bytes into a new file dst, mode 0755: 0, or -1. */
+static int
+copy(const char *src, const char *dst)
+{
+	char	b[65536];
+	ssize_t	n;
+	int	in, out, rv = 0;
+
+	if ((in = open(src, O_RDONLY | O_CLOEXEC)) < 0)
+		return (-1);
+	if ((out = open(dst, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC,
+	    0755)) < 0) {
+		(void)close(in);
+		return (-1);
+	}
+	while ((n = read(in, b, sizeof(b))) > 0)
+		if (write(out, b, (size_t)n) != n)
+			rv = -1;
+	if (n < 0)
+		rv = -1;
+	(void)close(in);
+	(void)close(out);
+	return (rv);
+}
+
+/* The container's root's fixed directories (tree_fixed_ok's) and bin. */
+static int
+ct_dirs(void)
+{
+	static const char *const d[] = { "bin", ".old_root", "proc", "sys",
+	    "tmp", "var", "var/tmp", "run", "dev", "etc" };
+	char	p[PATH_MAX];
+	size_t	i;
+
+	for (i = 0; i < sizeof(d) / sizeof(d[0]); i++) {
+		(void)snprintf(p, sizeof(p), "%s/%s", SD_CT_ROOT, d[i]);
+		if (mkdir(p, strcmp(d[i], ".old_root") == 0 ? 0700 : 0755) != 0)
+			return (-1);
+	}
+	return (0);
+}
+
+/*
+ * The ct leg: a container whose one program, ct_tone, writes a tone into
+ * its sound FIFO as PipeWire's sink would.  Its root a tmpfs at
+ * SD_CT_ROOT, the program copied in; its FIFO made and bound in as
+ * monitor_sound_fifo does (mix_add_fifo, a mount at SESSION_SOUND_PATH).
+ * 0 when it ran, or -1.
+ */
+static int
+ct_run(void)
+{
+	struct session_config	cfg;
+	static const char *const argv[] = { "/bin/ct_tone", NULL };
+	time_t			t0;
+	pid_t			pid, r;
+	int			st = 0;
+
+	if (mkdir("/srv", 0755) != 0 && errno != EEXIST)
+		return (-1);
+	(void)mkdir(SD_CT_ROOT, 0755);
+	(void)mkdir("/run", 0755);
+	(void)mkdir(SD_SOUND_DIR, 0711);
+	if (mount("tmpfs", SD_CT_ROOT, "tmpfs", 0, "mode=0755") != 0 ||
+	    ct_dirs() != 0 ||
+	    copy("/tree/bin/ct_tone", SD_CT_ROOT "/bin/ct_tone") != 0) {
+		printf("sndinit: FAIL the container's root: %s\n",
+		    strerror(errno));
+		return (-1);
+	}
+	memset(&cfg, 0, sizeof(cfg));
+	cfg.name = "ct";
+	cfg.rootfs = SD_CT_ROOT;
+	cfg.kind = SESSION_KIND_CONTAINER;
+	cfg.net = SESSION_NET_NONE;
+	cfg.seccomp = SESSION_SECCOMP_BASIC;
+	cfg.session_uid = cfg.run_uid = cfg.run_gid = 500200;
+	cfg.cg_mem_max = 64ULL << 20;
+	cfg.bus_fd = -1;
+	cfg.daemon_path = "/bin/ct_tone";
+	cfg.argv = argv;
+	if (mix_add_fifo(SD_SLOT, SD_SOUND_DIR "/ct", cfg.run_uid,
+	    cfg.run_gid) != 0) {
+		printf("sndinit: FAIL no FIFO: %s\n", strerror(errno));
+		return (-1);
+	}
+	cfg.mounts[0].src = SD_SOUND_DIR "/ct";
+	cfg.mounts[0].dst = SESSION_SOUND_PATH;
+	cfg.mounts[0].flags = SESSION_MOUNT_RW;
+	cfg.nmounts = 1;
+	printf("sndinit: sound given\n");
+	if ((pid = session_launch(&cfg)) < 0) {
+		printf("sndinit: FAIL launch\n");
+		return (-1);
+	}
+	printf("sndinit: container launched %d\n", (int)pid);
+	t0 = time(NULL);
+	while ((r = waitpid(pid, &st, WNOHANG)) == 0 &&
+	    time(NULL) - t0 < SD_GUEST_S)
+		(void)nanosleep(&(struct timespec){ 0, 200000000 }, NULL);
+	if (r == 0) {
+		(void)kill(pid, SIGKILL);
+		(void)waitpid(pid, &st, 0);
+	}
+	printf("sndinit: guest ended %s %d in %ld s\n", WIFSIGNALED(st) ?
+	    "signal" : "exit", WIFSIGNALED(st) ? WTERMSIG(st) :
+	    WEXITSTATUS(st), (long)(time(NULL) - t0));
+	(void)session_cleanup("ct");
+	mix_end(SD_SLOT);
+	(void)unlink(SD_SOUND_DIR "/ct");
+	return (0);
 }
 
 int
@@ -139,6 +258,11 @@ main(void)
 	}
 	if (strcmp(leg, "off") != 0)
 		mix_card(card);
+	if (strcmp(leg, "ct") == 0) {
+		if (ct_run() != 0)
+			off();
+		goto end;
+	}
 
 	/* The session VM, as the monitor launches one with a slot. */
 	memset(&cfg, 0, sizeof(cfg));
@@ -202,11 +326,12 @@ main(void)
 	    WEXITSTATUS(st), (long)(time(NULL) - t0));
 	(void)session_cleanup("work");
 	mix_end(SD_SLOT);
+	(void)close(qz[0]);
+	(void)close(hot[0]);
+end:
 	/* The card plays out its buffer, and the mixer closes it. */
 	(void)nanosleep(&ts, NULL);
 	mix_card(-1);
-	(void)close(qz[0]);
-	(void)close(hot[0]);
 	printf("sndinit: done\n");
 	off();
 	return (0);

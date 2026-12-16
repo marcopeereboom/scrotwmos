@@ -798,7 +798,8 @@ $(NB)/mkrom: mkrom.c $(MKDEPS) | $(NB)
 nested-handoff: $(NB)/handoff_drive $(NB)/mkrom
 
 # check-sound's own: L1's /init, static; L2's, l2_snd, the top Makefile's
-# nest-l2snd makes into its initramfs; wavpeak reads qemu's wav on L0.
+# nest-l2snd makes into its initramfs; ct_tone, static, the ct leg's
+# container's program; wavpeak reads qemu's wav on L0.
 $(NB)/l2_snd: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ l2_snd.c
 $(NB)/l2_snd: l2_snd.c $(MKDEPS) | $(NB)
 	$(cmd_cc)
@@ -809,7 +810,10 @@ $(NB)/snd_drive: snd_drive.c $(NESTED_LIBS) $(MKDEPS) | $(NB)
 $(NB)/wavpeak: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ wavpeak.c
 $(NB)/wavpeak: wavpeak.c $(MKDEPS) | $(NB)
 	$(cmd_cc)
-nested-sound: $(NB)/snd_drive $(NB)/wavpeak
+$(NB)/ct_tone: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ ct_tone.c
+$(NB)/ct_tone: ct_tone.c $(MKDEPS) | $(NB)
+	$(cmd_cc)
+nested-sound: $(NB)/snd_drive $(NB)/wavpeak $(NB)/ct_tone
 
 $(B)/handoff_scan: private cmd_cc = $(CC) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ handoff_scan.c $(LIBKEYS)
 $(B)/handoff_scan: handoff_scan.c $(LIBKEYS) $(MKDEPS) | $(B)
