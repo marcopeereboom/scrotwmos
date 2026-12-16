@@ -359,7 +359,8 @@ boot_disk_why() {
 	grep -aq "monitor: the boot partition: $ESP_GUID\$" "$W/boot.log" ||
 	    { echo "the boot partition was not $ESP_GUID"; return; }
 	[ -n "$OTHER_DISK" ] || return
-	_bd=$(sed -n "s|^.*dom0 init: the boot disk /dev/\([a-z0-9]*\): its partitions asked\$|\1|p" \
+	# Said by its first asker: the USB floor's monitor, or dom0 init.
+	_bd=$(sed -n "s|^.*: the boot disk /dev/\([a-z0-9]*\): its partitions asked\$|\1|p" \
 	    "$W/boot.log" | head -1)
 	[ -n "$_bd" ] || { echo "the boot disk's partitions were not asked"; return; }
 	# The kernel's line for each table it read: "[ t]  sda: sda1 ...".
