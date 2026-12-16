@@ -1278,9 +1278,6 @@ main(int argc, char **argv)
 		errx(VMM_EXIT_FAILURE, "disk setup failed");
 	if (rodisk >= 0 && vblk_start(&vm, rodisk, 1, 0) != 0)
 		errx(VMM_EXIT_FAILURE, "read-only disk setup failed");
-	if (hot >= 0 && vblk_hot_start(&vm, hot, fuse < 0 ? vsnd_give :
-	    NULL) != 0)
-		errx(VMM_EXIT_FAILURE, "hot-plug slot setup failed");
 
 	/* A share that is not a directory is refused the same way. */
 	if (share >= 0 && viofs_start(&vm, share, share_gid) != 0)
@@ -1326,6 +1323,14 @@ main(int argc, char **argv)
 	 */
 	if (hot >= 0 && fuse < 0 && vsnd_start(&vm) != 0)
 		errx(VMM_EXIT_FAILURE, "sound device setup failed");
+	/*
+	 * The slot's thread after the sound device: the monitor gives the
+	 * sound's socket on the slot as the VMM starts, and the device takes
+	 * it.
+	 */
+	if (hot >= 0 && vblk_hot_start(&vm, hot, fuse < 0 ? vsnd_give :
+	    NULL) != 0)
+		errx(VMM_EXIT_FAILURE, "hot-plug slot setup failed");
 
 	/*
 	 * A tap the launcher opened and routed before it dropped

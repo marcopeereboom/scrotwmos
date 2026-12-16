@@ -17,7 +17,8 @@
 /*
  * snd_drive -- the /init of check-sound's L1 (test_sound_boot.sh).  Never
  * shipped.  It does what the monitor does for a session VM's sound: the
- * onboard card's master set (mon_sound_apply), the mixer's thread
+ * boot's hold, the onboard card given its driver and its master set
+ * (device_sound_onboard, mon_sound_apply), the mixer's thread
  * (mon_mix.h) on that card, the VM launched with its quiesce and hot-plug
  * sockets, its sound socket given on the slot (mon_hot_sound) and added
  * to the mixer.  The guest (l2_snd) plays a tone and powers off.  The
@@ -50,9 +51,9 @@
 #include "lib/libsession/mon_disk.h"
 #include "lib/libsession/mon_mix.h"
 #include "lib/libsession/mon_sound.h"
+#include "lib/libsession/privsep.h"	/* device_gpu_hold */
 #include "lib/libsession/session.h"
 
-#define SD_FN		"0000:00:1b.0"	/* qemu's ich9-intel-hda */
 #define SD_DISK		"/dev/vda"	/* the guest's -b */
 #define SD_GUEST_S	60
 #define SD_GUEST_RAM	(256ULL << 20)
@@ -126,7 +127,11 @@ main(void)
 	ks.sound = KEYS_SET_ON;
 	ks.volume = KEYS_SET_VOLUME_MAX;
 	ks.mute = KEYS_SET_OFF;
-	card = mon_sound_apply("/sys", "/dev", SD_FN, &ks);
+	/* The boot's hold, then the sound on, as the monitor does both. */
+	printf("sndinit: held %d\n", device_gpu_hold("/sys", "/proc/iomem",
+	    "/proc/cmdline"));
+	card = mon_sound_apply("/sys", "/dev", device_sound_onboard("/sys",
+	    1), &ks);
 	printf("sndinit: card %d\n", card);
 	if (mix_start("/dev") != 0) {
 		printf("sndinit: FAIL no mixer\n");
@@ -148,7 +153,7 @@ main(void)
 	cfg.vm_vcpus = 1;
 	cfg.cg_mem_max = 2 * SD_GUEST_RAM;
 	cfg.bus_fd = -1;
-	cfg.image = "work";
+	cfg.image = "/swmdata/images/work";
 	(void)snprintf(cfg.image_node, sizeof(cfg.image_node), "%s", SD_DISK);
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, qz) != 0 ||
 	    socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, hot) != 0) {

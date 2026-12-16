@@ -251,7 +251,7 @@
 #define HOT_PLAN	4		/* TRAVEL_ONLY=hotdisk: its checks */
 #define DEVVM_PLAN	2		/* TRAVEL_ONLY=devvm: its checks */
 #define DISP_PLAN	6		/* TRAVEL_ONLY=disposable: its checks */
-#define SND_PLAN	3		/* TRAVEL_ONLY=sound: its checks */
+#define SND_PLAN	4		/* TRAVEL_ONLY=sound: its checks */
 #define PLAN		(LOCAL_PLAN + NFS_PLAN + HOT_PLAN + DISP_PLAN + SND_PLAN)
 #define BOOTS		38
 #define QZ_BOOT		27		/* the quiesce's: an hour passes in it */
@@ -348,6 +348,8 @@ static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
 #define SND_FN		"0000:00:1b.0"
 #define SND_SET		"monitor: sound: card 0 set"
 /* Down presses on F12 from its first row: output, then volume. */
+#define SND_YANK	" yanked"
+#define SND_BACK	" given back"
 #define SND_OUTPUT_DOWNS	8
 #define SMB_END		24		/* past its last */
 #define BOOT_S		900	/* a boot's deadline: qemu_console's own is 300 */
@@ -3406,6 +3408,11 @@ snd_legs(void)
 	    "--key", "volumeup", "--wait", "5", "--key", "equal",
 	    "--within", "60", "--until", "monitor: sound: " SND_FN
 	    " on, driver snd_hda_intel", "--wait", "5",
+	    "--key", "down", "--key", "down", "--key", "down",
+	    "--key", "minus",
+	    "--within", "30", "--until", SND_YANK,
+	    "--key", "equal",
+	    "--within", "30", "--until", SND_BACK, "--wait", "3",
 	    "--key", "esc", "--wait", "3", "--powerdown", NULL },
 	    (const char *[]){ SND_SET, NULL },
 	    (const char *[]){ "monitor: sound: card 0's",
@@ -3415,7 +3422,8 @@ snd_legs(void)
 	tally_check(boots[SND_BOOT].ok, "sound: the world's settings on the "
 	    "onboard card at login; the volume down and mute keys and F12's "
 	    "volume each set it; F12's output off holds it and on gives it "
-	    "its driver back%s%s", boots[SND_BOOT].ok ? "" : ": ",
+	    "its driver back; F12's first session row yanks and gives back "
+	    "its sound%s%s", boots[SND_BOOT].ok ? "" : ": ",
 	    boot_why(SND_BOOT));
 	log = boots[SND_BOOT].ok ? slurp(boots[SND_BOOT].log) : NULL;
 	sets = log != NULL ? occurs(log, SND_SET) : -1;
@@ -3426,6 +3434,10 @@ snd_legs(void)
 	/* Down, mute, F12's volume, off, on: the key while off saves none. */
 	tally_check(saves == 5, "sound: five saves, none for the volume key "
 	    "while the sound is off: %d", saves);
+	/* The session VM got its sound, and the yank is no setting. */
+	tally_check(log != NULL && occurs(log, SND_YANK) == 1 &&
+	    occurs(log, SND_BACK) == 1 && occurs(log, "no sound") == 0,
+	    "sound: one yank, one given back, every VM with its sound");
 	free(log);
 }
 

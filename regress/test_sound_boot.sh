@@ -38,7 +38,7 @@
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/regress/tally.sh"
-PLAN=18
+PLAN=21
 
 [ $# -eq 3 ] || { echo "usage: test_sound_boot.sh <nested dir>" \
     "<out dir> <build dir>" >&2; exit 1; }
@@ -139,6 +139,8 @@ done
 
 for leg in play yank off; do
 	has "$OUT/$leg.log" "sndinit: sound given" "$leg: the VM's sound given"
+	has "$OUT/$leg.log" "virtio-snd: the monitor's socket taken" \
+	    "$leg: the VMM took its sound socket"
 	has "$OUT/$leg.log" "sndinit: guest ended exit 0" \
 	    "$leg: the guest played and powered off"
 	has "$OUT/$leg.log" "sndinit: done" "$leg: L1 to its end"

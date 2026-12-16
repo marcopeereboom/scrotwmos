@@ -329,28 +329,27 @@ pcm_write(void)
 	return (-1);
 }
 
-/* The PCM writable: periods to it while it takes them. */
+/*
+ * The PCM has room for a period (poll's POLLOUT is avail_min, one
+ * period): one mixed, or silence while the sources pause, until
+ * MIX_IDLE_MS of none closes it.  A period is taken only with room for
+ * it.
+ */
 static void
 play(uint64_t t)
 {
-	int	rv, data;
+	int	data = have_on();
 
-	for (;;) {
-		data = have_on();
-		if (!data && t - mx.played >= MIX_IDLE_MS * 1000000ULL) {
-			pcm_close();
-			return;
-		}
-		if (data)
-			mx.played = t;
-		mix_one();
-		if ((rv = pcm_write()) < 0) {
-			pcm_close();
-			mx.card = -1;
-			return;
-		}
-		if (rv == 0 || !data)
-			return;
+	if (!data && t - mx.played >= MIX_IDLE_MS * 1000000ULL) {
+		pcm_close();
+		return;
+	}
+	if (data)
+		mx.played = t;
+	mix_one();
+	if (pcm_write() < 0) {
+		pcm_close();
+		mx.card = -1;
 	}
 }
 
@@ -414,11 +413,15 @@ static void
 run(const struct pollfd *pfd, int n)
 {
 	uint64_t	t;
-	int		i, k;
+	int		i, k, room = 0;
 
 	for (k = 0; k < n; k++) {
-		if (pfd[k].revents == 0 || pfd[k].fd == mx.pcm)
+		if (pfd[k].revents == 0)
 			continue;
+		if (pfd[k].fd == mx.pcm) {
+			room = 1;	/* or its error, which the write says */
+			continue;
+		}
 		for (i = 0; i < MIX_SRC_MAX; i++)
 			if (mx.src[i].fd == pfd[k].fd) {
 				recv_one(i);
@@ -426,11 +429,12 @@ run(const struct pollfd *pfd, int n)
 			}
 	}
 	t = now_ns();
-	if (mx.pcm < 0 && mx.card >= 0 && !mx.refused && have_on()) {
-		if (pcm_open() == 0)
-			mx.played = t;
+	if (mx.pcm < 0 && mx.card >= 0 && !mx.refused && have_on() &&
+	    pcm_open() == 0) {
+		mx.played = t;
+		room = 1;		/* prepared: the whole buffer free */
 	}
-	if (mx.pcm >= 0)
+	if (mx.pcm >= 0 && room)
 		play(t);
 	drop(t);
 }

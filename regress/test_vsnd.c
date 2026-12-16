@@ -592,8 +592,12 @@ test_reset(void)
 	tally_check(pcm(VIRTIO_SND_R_PCM_STOP) == VIRTIO_SND_S_OK &&
 	    pcm(VIRTIO_SND_R_PCM_RELEASE) == VIRTIO_SND_S_OK,
 	    "STOP, RELEASE: OK");
-	tally_check(pcm(VIRTIO_SND_R_PCM_PREPARE) == VIRTIO_SND_S_BAD_MSG,
-	    "PREPARE after RELEASE, no SET_PARAMS: BAD_MSG");
+	tally_check(pcm(VIRTIO_SND_R_PCM_PREPARE) == VIRTIO_SND_S_OK &&
+	    pcm(VIRTIO_SND_R_PCM_START) == VIRTIO_SND_S_OK &&
+	    pcm(VIRTIO_SND_R_PCM_STOP) == VIRTIO_SND_S_OK &&
+	    pcm(VIRTIO_SND_R_PCM_RELEASE) == VIRTIO_SND_S_OK,
+	    "PREPARE after RELEASE, its parameters kept: an underrun's "
+	    "way back");
 	tally_check(set_params(8 * SND_PERIOD_BYTES, SND_PERIOD_BYTES,
 	    VIRTIO_SND_PCM_RATE_48000) == VIRTIO_SND_S_OK &&
 	    pcm(VIRTIO_SND_R_PCM_PREPARE) == VIRTIO_SND_S_OK,

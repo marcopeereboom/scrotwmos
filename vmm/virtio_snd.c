@@ -268,10 +268,10 @@ request(struct vm *vm, const uint8_t *req, uint32_t len, uint8_t *resp,
 		vs.state = VSND_PREPARED;
 		*irq |= complete_all(vm);
 		return (VIRTIO_SND_S_OK);
-	default:		/* RELEASE */
+	default:		/* RELEASE: the parameters kept (spec 5.14) */
 		if (vs.state == VSND_RUNNING)
 			return (VIRTIO_SND_S_BAD_MSG);
-		vs.state = VSND_IDLE;
+		vs.state = vs.state == VSND_IDLE ? VSND_IDLE : VSND_SET;
 		*irq |= complete_all(vm);
 		return (VIRTIO_SND_S_OK);
 	}
@@ -576,6 +576,7 @@ vsnd_give(int fd)
 	vs.credit = SND_WINDOW;
 	(void)pthread_mutex_unlock(&vs.t.mtx);
 	(void)write(vs.wake[1], "g", 1);
+	warnx("virtio-snd: the monitor's socket taken");
 	return (0);
 }
 
