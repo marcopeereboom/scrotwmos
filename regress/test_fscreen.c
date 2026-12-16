@@ -1408,6 +1408,9 @@ render_f11(void)
 	tabs = ta;
 }
 
+/* No session with sound: F12's rows alone. */
+static struct f12_snd			ns;
+
 /* F12 at its defaults: wl_f12.c's lines, msg a failed save's or "". */
 static const struct keys_settings	f12_s = { 21, KEYS_SET_ADAPTIVE,
 					    KEYS_SET_OFF, KEYS_SET_OFF,
@@ -1424,7 +1427,7 @@ f12_body(int at, const char *msg)
 
 	frame("");
 	for (i = 1; i < F12_LINES; i++) {
-		f12_line(raw, sizeof(raw), i, &f12_s, msg);
+		f12_line(raw, sizeof(raw), i, &f12_s, msg, &ns);
 		body(i - 1, raw);
 	}
 	sel = 5 + f12_sel_line(at, msg[0] != '\0') - 1;
@@ -1456,6 +1459,7 @@ static void
 test_f12(void)
 {
 	struct keys_settings	 s = f12_s;
+	struct f12_snd		 ss;
 	char			 raw[RAW];
 	int			 first = 0, row, ok = 1;
 
@@ -1463,14 +1467,16 @@ test_f12(void)
 	    "Esc close    Up/Down select    + increase    - decrease    "
 	    "h help") == 0, "F12: common keys, + and -, h last");
 	for (row = 0; row < F12_ROWS; row++) {
-		f12_line(raw, sizeof(raw), f12_sel_line(row, false), &s, "");
+		f12_line(raw, sizeof(raw), f12_sel_line(row, false), &s, "",
+		    &ns);
 		if (strncmp(raw, "  ", 2) != 0 || raw[2] == ' ')
 			ok = 0;
-		f12_line(raw, sizeof(raw), f12_sel_line(row, true), &s, "x");
+		f12_line(raw, sizeof(raw), f12_sel_line(row, true), &s, "x",
+		    &ns);
 		if (strncmp(raw, "  ", 2) != 0 || raw[2] == ' ')
 			ok = 0;
 	}
-	f12_line(raw, sizeof(raw), 1, &s, "busy, press again");
+	f12_line(raw, sizeof(raw), 1, &s, "busy, press again", &ns);
 	tally_check(ok && strcmp(raw, "  save            failed: busy, press "
 	    "again") == 0,
 	    "F12: the selected line is a row's, a failed save first");
@@ -1488,14 +1494,16 @@ test_f12(void)
 	    "F12: cursor, delay and rate a step each");
 
 	s = f12_s;
-	f12_line(raw, sizeof(raw), f12_sel_line(F12_OUTPUT, false), &s, "");
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_OUTPUT, false), &s, "",
+	    &ns);
 	ok = strcmp(raw, "  output          onboard") == 0;
-	f12_line(raw, sizeof(raw), f12_sel_line(F12_VOLUME, false), &s, "");
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_VOLUME, false), &s, "",
+	    &ns);
 	ok = ok && strcmp(raw, "  volume          60%") == 0;
-	f12_line(raw, sizeof(raw), f12_sel_line(F12_MUTE, false), &s, "");
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_MUTE, false), &s, "", &ns);
 	ok = ok && strcmp(raw, "  mute            off") == 0;
 	f12_line(raw, sizeof(raw), f12_sel_line(F12_OUTPUT, false) - 1, &s,
-	    "");
+	    "", &ns);
 	tally_check(ok && strcmp(raw, "SOUND") == 0,
 	    "F12: SOUND, then output, volume and mute at their defaults");
 	for (row = 0; row < 30; row++)
@@ -1506,7 +1514,8 @@ test_f12(void)
 	tally_check(ok && s.volume == 1,
 	    "F12: the volume stops at its top and at 0");
 	f12_step(&s, F12_OUTPUT, -1);
-	f12_line(raw, sizeof(raw), f12_sel_line(F12_OUTPUT, false), &s, "");
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_OUTPUT, false), &s, "",
+	    &ns);
 	tally_check(s.sound == KEYS_SET_OFF &&
 	    strcmp(raw, "  output          off") == 0 &&
 	    f12_sound_key(&s, XKB_KEY_XF86AudioRaiseVolume) == F12_REFUSED &&
@@ -1526,24 +1535,24 @@ test_f12(void)
 	    "letter is none");
 
 	s = f12_s;
-	tally_check(f12_change(&s, F12_TAP, XKB_KEY_plus, KEY_REAL, true,
+	tally_check(f12_change(&s, &ns, F12_TAP, XKB_KEY_plus, KEY_REAL, true,
 	    true) == F12_CHANGED && s.tap == KEYS_SET_ON &&
-	    f12_change(&s, F12_TAP, XKB_KEY_minus, KEY_REAL, true, true) ==
+	    f12_change(&s, &ns, F12_TAP, XKB_KEY_minus, KEY_REAL, true, true) ==
 	    F12_CHANGED && s.tap == KEYS_SET_OFF &&
-	    f12_change(&s, F12_TAP, XKB_KEY_Left, KEY_REAL, true, true) ==
+	    f12_change(&s, &ns, F12_TAP, XKB_KEY_Left, KEY_REAL, true, true) ==
 	    F12_NONE, "F12: + and - from a real key change the row, Left not");
 	s = f12_s;
-	tally_check(f12_change(&s, F12_DELAY, XKB_KEY_equal, KEY_REAL, true,
-	    true) == F12_CHANGED && s.delay == f12_s.delay + 50 &&
-	    f12_change(&s, F12_DELAY, XKB_KEY_KP_Add, KEY_REAL, true, true) ==
-	    F12_CHANGED && s.delay == f12_s.delay + 100 &&
-	    f12_change(&s, F12_DELAY, XKB_KEY_KP_Subtract, KEY_REAL, true,
+	tally_check(f12_change(&s, &ns, F12_DELAY, XKB_KEY_equal, KEY_REAL,
+	    true, true) == F12_CHANGED && s.delay == f12_s.delay + 50 &&
+	    f12_change(&s, &ns, F12_DELAY, XKB_KEY_KP_Add, KEY_REAL, true, true)
+	    == F12_CHANGED && s.delay == f12_s.delay + 100 &&
+	    f12_change(&s, &ns, F12_DELAY, XKB_KEY_KP_Subtract, KEY_REAL, true,
 	    true) == F12_CHANGED && s.delay == f12_s.delay + 50,
 	    "F12: = and keypad + up, keypad - down, from a real key");
-	tally_check(f12_change(&s, F12_DELAY, XKB_KEY_equal, KEY_PROGRAM, true,
-	    true) == F12_REFUSED && f12_change(&s, F12_DELAY, XKB_KEY_KP_Add,
-	    KEY_REAL, false, true) == F12_REFUSED &&
-	    f12_change(&s, F12_DELAY, XKB_KEY_KP_Subtract, KEY_REAL, true,
+	tally_check(f12_change(&s, &ns, F12_DELAY, XKB_KEY_equal, KEY_PROGRAM,
+	    true, true) == F12_REFUSED && f12_change(&s, &ns, F12_DELAY,
+	    XKB_KEY_KP_Add, KEY_REAL, false, true) == F12_REFUSED &&
+	    f12_change(&s, &ns, F12_DELAY, XKB_KEY_KP_Subtract, KEY_REAL, true,
 	    false) == F12_REFUSED && s.delay == f12_s.delay + 50,
 	    "F12: a program's =, keypad + or - on an F12 not real or not "
 	    "drawn, refused");
@@ -1552,12 +1561,36 @@ test_f12(void)
 	    &first), "Esc close    Up/Down select    + increase    - decrease"
 	    "    h help") == 0, "F12: keys line + and -, help says = and "
 	    "the keypad");
-	tally_check(f12_change(&s, F12_TAP, XKB_KEY_plus, KEY_PROGRAM, true,
-	    true) == F12_REFUSED && f12_change(&s, F12_TAP, XKB_KEY_minus,
-	    KEY_PROGRAM, false, true) == F12_REFUSED &&
-	    f12_change(&s, F12_TAP, XKB_KEY_plus, KEY_REAL, true, false) ==
+	tally_check(f12_change(&s, &ns, F12_TAP, XKB_KEY_plus, KEY_PROGRAM,
+	    true, true) == F12_REFUSED && f12_change(&s, &ns, F12_TAP,
+	    XKB_KEY_minus, KEY_PROGRAM, false, true) == F12_REFUSED &&
+	    f12_change(&s, &ns, F12_TAP, XKB_KEY_plus, KEY_REAL, true, false) ==
 	    F12_REFUSED && s.tap == KEYS_SET_OFF,
 	    "F12: a program's + or -, or one on an F12 not drawn, refused");
+
+	memset(&ss, 0, sizeof(ss));
+	ss.n = 2;
+	(void)strlcpy(ss.name[0], "work", sizeof(ss.name[0]));
+	(void)strlcpy(ss.name[1], "music", sizeof(ss.name[1]));
+	ss.on[0] = true;
+	s = f12_s;
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_ROWS, false), &s, "",
+	    &ss);
+	ok = strcmp(raw, "  work            on") == 0;
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_ROWS + 1, false), &s, "",
+	    &ss);
+	tally_check(ok && strcmp(raw, "  music           off") == 0 &&
+	    f12_lines(&ss) == F12_LINES + 2 && f12_rows(&ss) == F12_ROWS + 2,
+	    "F12: a row for each session with sound, on or off");
+	tally_check(f12_change(&s, &ss, F12_ROWS, XKB_KEY_minus, KEY_REAL,
+	    true, true) == F12_SESSION && !ss.on[0] && f12_change(&s, &ss,
+	    F12_ROWS + 1, XKB_KEY_plus, KEY_REAL, true, true) == F12_SESSION &&
+	    ss.on[1] && f12_change(&s, &ss, F12_ROWS + 2, XKB_KEY_plus,
+	    KEY_REAL, true, true) == F12_NONE && f12_change(&s, &ss, F12_ROWS,
+	    XKB_KEY_plus, KEY_PROGRAM, true, true) == F12_REFUSED &&
+	    !ss.on[0] && memcmp(&s, &f12_s, sizeof(s)) == 0,
+	    "F12: - yanks a session's sound, + gives it back; past the rows "
+	    "none, a program's refused, no setting changed");
 }
 
 /* An answer, as a screen's callback has it. */
@@ -3740,7 +3773,7 @@ main(int argc, char *argv[])
 	while ((ch = getopt(argc, argv, "r")) != -1)
 		if (ch == 'r')
 			print = true;
-	tally_plan(167);
+	tally_plan(169);
 	test_keys();
 	test_help();
 	test_popup();

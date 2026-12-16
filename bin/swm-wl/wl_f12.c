@@ -43,6 +43,7 @@ static const char *const	f12_note[] = {
 	"repeat rate: 5 to 100 per second, in steps of 5",
 	"output: onboard or off; off frees the onboard card",
 	"volume: 0 to 100%, in steps of 5; also the volume keys",
+	"a session's row: - yanks its sound, + gives it back",
 	"also: = and keypad + / -",
 };
 
@@ -78,9 +79,21 @@ f12_on(uint8_t v)
 	return (v == KEYS_SET_ON ? "on" : "off");
 }
 
+int
+f12_lines(const struct f12_snd *snd)
+{
+	return (F12_LINES + snd->n);
+}
+
+int
+f12_rows(const struct f12_snd *snd)
+{
+	return (F12_ROWS + snd->n);
+}
+
 void
 f12_line(char *raw, size_t len, int idx, const struct keys_settings *s,
-    const char *msg)
+    const char *msg, const struct f12_snd *snd)
 {
 	char	v[32], why[256];
 	int	i, row;
@@ -100,8 +113,13 @@ f12_line(char *raw, size_t len, int idx, const struct keys_settings *s,
 	row = i - 1 - (i > F12_POINTER + 2 ? 2 : 0) -
 	    (i > F12_SOUND + 4 ? 2 : 0);
 	if (i < 0 || i == F12_POINTER + 1 || i == F12_SOUND + 3 ||
-	    row >= F12_ROWS)
+	    row >= f12_rows(snd))
 		return;
+	if (row >= F12_ROWS) {
+		(void)panel_status(raw, len, snd->name[row - F12_ROWS],
+		    snd->on[row - F12_ROWS] ? "on" : "off");
+		return;
+	}
 	switch (row) {
 	case F12_SPEED:
 		(void)snprintf(v, sizeof(v), "%+.1f", (s->speed - 11) / 10.0);
@@ -221,8 +239,8 @@ f12_sound_key(struct keys_settings *s, xkb_keysym_t sym)
 }
 
 int
-f12_change(struct keys_settings *s, int row, xkb_keysym_t sym,
-    enum key_trust key, bool real, bool drawn)
+f12_change(struct keys_settings *s, struct f12_snd *snd, int row,
+    xkb_keysym_t sym, enum key_trust key, bool real, bool drawn)
 {
 	int	dir;
 
@@ -236,6 +254,12 @@ f12_change(struct keys_settings *s, int row, xkb_keysym_t sym,
 		return (F12_NONE);
 	if (!panel_may_act(key, KEY_REAL, real, drawn))
 		return (F12_REFUSED);
+	if (row >= F12_ROWS) {
+		if (row >= f12_rows(snd))
+			return (F12_NONE);
+		snd->on[row - F12_ROWS] = dir > 0;
+		return (F12_SESSION);
+	}
 	f12_step(s, row, dir);
 	return (F12_CHANGED);
 }

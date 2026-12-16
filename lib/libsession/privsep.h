@@ -392,6 +392,7 @@ void	privsep_async_disk_add(const char *name, uint64_t seq, uint32_t kind,
 void	privsep_async_disk_give(const char *name, uint64_t seq,
 	    const char *session, uint32_t op, privsep_done_fn, void *);
 void	privsep_async_wifi(struct helper_wifi *, privsep_done_fn, void *);
+void	privsep_async_sound(struct helper_sound *, privsep_done_fn, void *);
 void	privsep_async_settings(struct helper_settings *, privsep_done_fn,
 	    void *);
 void	privsep_async_sleep(char *why, privsep_done_fn, void *);

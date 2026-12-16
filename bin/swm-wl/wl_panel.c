@@ -5532,6 +5532,61 @@ static int		f12_sel;
 /* A failed save's reason, "" none: the body's first line says it. */
 static char		f12_msg[PANEL_RAW - PANEL_STATUS_COL -
 			    sizeof("failed: ")];
+/*
+ * The sessions with sound, as the monitor last said (HELPER_OP_SOUND):
+ * asked as F12 opens, and again as a row is turned, the answer the rows.
+ */
+static struct f12_snd		f12_snd;
+static struct helper_sound	f12_snd_req;
+
+/* The monitor's rows: F12's, or why not in the body. */
+static void
+f12_snd_done(int rc, const char *err, void *arg)
+{
+	uint32_t	i;
+
+	(void)arg;
+	if (rc != 0) {
+		warnx("panel 12: sound: %s", err);
+		(void)strlcpy(f12_msg, err, sizeof(f12_msg));
+	} else {
+		memset(&f12_snd, 0, sizeof(f12_snd));
+		for (i = 0; i < f12_snd_req.n && i < F12_SND_MAX; i++) {
+			(void)strlcpy(f12_snd.name[i], f12_snd_req.row[i].name,
+			    sizeof(f12_snd.name[i]));
+			f12_snd.on[i] = f12_snd_req.row[i].on != 0;
+		}
+		f12_snd.n = (int)i;
+	}
+	if (f12_sel >= f12_rows(&f12_snd))
+		f12_sel = f12_rows(&f12_snd) - 1;
+	if (panel_open == 12)
+		panel_draw();
+}
+
+/*
+ * The monitor asked for the rows, with row (a session's, F12_ROWS on)
+ * turned as f12_snd says, or -1 for none: 0, or -1 (one still out).
+ */
+static int
+f12_snd_ask(int row)
+{
+	if (privsep_monitor_fd < 0)
+		return (0);
+	if (privsep_async_pending(f12_snd_done))
+		return (-1);
+	memset(&f12_snd_req, 0, sizeof(f12_snd_req));
+	f12_snd_req.mode = HELPER_SOUND_GET;
+	if (row >= F12_ROWS) {
+		f12_snd_req.mode = HELPER_SOUND_SET;
+		(void)strlcpy(f12_snd_req.row[0].name,
+		    f12_snd.name[row - F12_ROWS],
+		    sizeof(f12_snd_req.row[0].name));
+		f12_snd_req.row[0].on = f12_snd.on[row - F12_ROWS];
+	}
+	privsep_async_sound(&f12_snd_req, f12_snd_done, NULL);
+	return (0);
+}
 
 /* A setting's save answered: not saved, the body says why. */
 static void
@@ -5556,17 +5611,25 @@ f12_key(xkb_keysym_t sym, enum key_trust key)
 	}
 	if (sym == XKB_KEY_Up || sym == XKB_KEY_Down) {
 		f12_sel = panel_step(f12_sel, sym == XKB_KEY_Up ? -1 : 1,
-		    F12_ROWS - 1);
+		    f12_rows(&f12_snd) - 1);
 		panel_draw();
 		return;
 	}
 	/* Saved, the row shows its new value; not, the body says why. */
 	settings_now(&s);
-	switch (f12_change(&s, f12_sel, sym, key, panel_real, panel_drawn)) {
+	switch (f12_change(&s, &f12_snd, f12_sel, sym, key, panel_real,
+	    panel_drawn)) {
 	case F12_NONE:
 		return;
 	case F12_REFUSED:
 		warnx("panel 12: a client's keyboard cannot change a setting");
+		return;
+	case F12_SESSION:
+		f12_msg[0] = '\0';
+		if (f12_snd_ask(f12_sel) != 0)
+			(void)strlcpy(f12_msg, "busy, press again",
+			    sizeof(f12_msg));
+		panel_draw();
 		return;
 	default:
 		break;
@@ -5810,7 +5873,7 @@ panel_words(char *raw, size_t len, int n, int idx)
 		break;
 	case 12:
 		settings_now(&s);
-		f12_line(raw, len, idx, &s, f12_msg);
+		f12_line(raw, len, idx, &s, f12_msg, &f12_snd);
 		break;
 	case 9:
 		f9_line(raw, len, idx);
@@ -6319,7 +6382,8 @@ panel_draw(void)
 	    panel_open == 7 ? (f7d.port[0] != '\0' ? 1 + f7d.n : f7_lines()) :
 	    panel_open == 8 ? f8_view_lines(&f8v, f8_over()) :
 	    panel_open == 11 ? F11_LINES :
-	    panel_open == 12 ? F12_LINES : panel_open == 5 ? F5_LINES :
+	    panel_open == 12 ? f12_lines(&f12_snd) :
+	    panel_open == 5 ? F5_LINES :
 	    PANEL_LINES;
 	/* F2's list scrolls under its header, line 1, held; F6's all of it. */
 	hold = 0;
@@ -7626,6 +7690,8 @@ panel_toggle(int n, bool real)
 	case 12:
 		f12_sel = 0;
 		f12_msg[0] = '\0';
+		memset(&f12_snd, 0, sizeof(f12_snd));
+		(void)f12_snd_ask(-1);
 		break;
 	default:
 		break;

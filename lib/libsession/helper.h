@@ -53,7 +53,8 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		77	/* v77: DEVICE's cls, ACCEPT's;
+#define HELPER_VERSION		78	/* v78: SOUND, F12's sessions;
+					 * v77: DEVICE's cls, ACCEPT's;
 					 * v76: DEVICE's TB_ACCEPT, TB_REMOVE;
 					 * v75: DEVICE's SCAN and END gone;
 					 * v74: DEVICE's TAKE and SHUT gone;
@@ -207,6 +208,7 @@
 #define HELPER_OP_DISK_GIVE	25	/* F6: a hot-plug disk given, ejected */
 #define HELPER_OP_DEVVM_UPLINK	26	/* dev.vm's uplink: let in, consent */
 #define HELPER_OP_JOB_RECORD	27	/* the world's job record, its fd */
+#define HELPER_OP_SOUND		28	/* F12: the sessions' sound, a yank */
 
 /* Maximum total size of the string table (64 KiB). */
 #define HELPER_STR_MAX		(64 * 1024)
@@ -1097,6 +1099,29 @@ struct helper_settings {
 };
 _Static_assert(sizeof(struct helper_settings) == 24,
     "helper_settings is packed");
+
+/*
+ * SOUND: F12's session rows.  GET: each running session with sound (the
+ * mixer's sources, mon_mix.h), in slot order, HELPER_SOUND_ROWS at most,
+ * each on or yanked.  SET: row[0]'s session on (1) or yanked (0), then
+ * the rows as GET's.  The reply a status then a helper_sound; refused, an
+ * error string ("no such session with sound", "a request F12 does not
+ * make").  A yank is never saved: a session starts on.
+ */
+#define HELPER_SOUND_GET	1
+#define HELPER_SOUND_SET	2
+#define HELPER_SOUND_ROWS	16
+struct helper_sound_row {
+	char			name[SESSION_NAME_MAX];
+	uint32_t		on;
+};
+struct helper_sound {
+	uint32_t		mode;	/* HELPER_SOUND_* */
+	uint32_t		n;
+	struct helper_sound_row	row[HELPER_SOUND_ROWS];
+};
+_Static_assert(sizeof(struct helper_sound) == 8 + HELPER_SOUND_ROWS *
+    (SESSION_NAME_MAX + 4), "helper_sound is packed");
 
 /*
  * WIFI: the world's networks, in its place record (keys.h, KEYS_WIFI_SLOTS).

@@ -20,7 +20,9 @@
  *
  * The body: a failed save's line and a blank first, when there is one;
  * then POINTER and its six rows, a blank, KEYBOARD and its two, a blank,
- * SOUND and its three.  + and - step the selected row; Left/Right are
+ * SOUND and its three, then a row for each running session with sound
+ * (struct f12_snd), on or off.  + and - step the selected row; - on a
+ * session's row yanks its sound, + gives it back.  Left/Right are
  * the keys line's (wl_fscreen.h).  The volume keys step the volume and
  * the mute from any screen (f12_sound_key).
  */
@@ -50,6 +52,15 @@
 #define F12_SOUND	8	/* the first row under SOUND */
 /* The keys line, the failed save and its blank, three headers, two blanks. */
 #define F12_LINES	(1 + 2 + 3 + 2 + F12_ROWS)
+#define F12_SND_MAX	16	/* session rows; HELPER_SOUND_ROWS */
+#define F12_SND_NAME	64	/* SESSION_NAME_MAX */
+
+/* The running sessions with sound, as the monitor said, each on or off. */
+struct f12_snd {
+	int	n;
+	char	name[F12_SND_MAX][F12_SND_NAME];
+	bool	on[F12_SND_MAX];
+};
 #define F12_VOLUME_STEP	5	/* percent */
 
 /* F12's own keys: + and - on the selected row. */
@@ -61,7 +72,10 @@ extern const struct panel_keys	f12_keys;
  * keys line's, not F12's.
  */
 void	f12_line(char *raw, size_t len, int idx, const struct keys_settings *s,
-	    const char *msg);
+	    const char *msg, const struct f12_snd *snd);
+/* F12's lines and rows with snd's sessions. */
+int	f12_lines(const struct f12_snd *snd);
+int	f12_rows(const struct f12_snd *snd);
 /* Row sel's line, f12_line's: the one drawn inverse. */
 int	f12_sel_line(int sel, bool msg);
 /*
@@ -75,14 +89,15 @@ void	f12_step(struct keys_settings *s, int row, int dir);
 #define F12_CHANGED	1	/* s stepped, to be saved */
 #define F12_REFUSED	2	/* + or -, but not a real key on an F12 a
 				 * real keyboard opened and drew */
+#define F12_SESSION	3	/* a session's row turned: snd's, to send */
 
 /*
  * Key sym on row of s: + (or =, keypad +) steps it up, - (keypad -)
  * down (f12_step), only when panel_may_act lets key on an F12 opened by
  * a real keyboard (real) and drawn.
  */
-int	f12_change(struct keys_settings *s, int row, xkb_keysym_t sym,
-	    enum key_trust key, bool real, bool drawn);
+int	f12_change(struct keys_settings *s, struct f12_snd *snd, int row,
+	    xkb_keysym_t sym, enum key_trust key, bool real, bool drawn);
 
 /*
  * A volume key sym (XF86AudioRaiseVolume, XF86AudioLowerVolume,

@@ -2096,6 +2096,37 @@ privsep_async_wifi(struct helper_wifi *b, privsep_done_fn done, void *arg)
 	    sizeof(*b), sizeof(*b), wifi_check, b->mode, done, arg);
 }
 
+/* SOUND's reply: its mode, its count in range, each name a string. */
+static int
+sound_check(void *out, uint32_t mode, char *err, size_t errlen)
+{
+	struct helper_sound	*b = out;
+	uint32_t		 i;
+
+	for (i = 0; b->mode == mode && b->n <= HELPER_SOUND_ROWS && i < b->n;
+	    i++)
+		if (memchr(b->row[i].name, '\0', sizeof(b->row[i].name)) ==
+		    NULL || b->row[i].name[0] == '\0' || b->row[i].on > 1)
+			break;
+	if (b->mode != mode || b->n > HELPER_SOUND_ROWS || i < b->n) {
+		memset(b, 0, sizeof(*b));
+		(void)snprintf(err, errlen, "bad monitor answer");
+		return (-1);
+	}
+	return (0);
+}
+
+/*
+ * SOUND (helper.h): b's mode and, for SET, row[0]; done with *b the
+ * rows, checked, or an error.
+ */
+void
+privsep_async_sound(struct helper_sound *b, privsep_done_fn done, void *arg)
+{
+	privsep_async_call(HELPER_OP_SOUND, b, sizeof(*b), b, sizeof(*b),
+	    sizeof(*b), sound_check, b->mode, done, arg);
+}
+
 void
 privsep_async_settings(struct helper_settings *b, privsep_done_fn done,
     void *arg)

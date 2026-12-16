@@ -6109,6 +6109,54 @@ handle_settings(int ctl_fd)
 }
 
 /*
+ * SOUND: F12's session rows (helper.h).  SET yanks row[0]'s session's
+ * sound, or gives it back, by its name; then, as GET, each session the
+ * mixer holds a source of, in slot order.  The log says the yank.
+ */
+static int
+handle_sound(int ctl_fd)
+{
+	struct helper_sound	 b;
+	const char		*why = NULL;
+	int			 i, slot = -1;
+
+	if (readn(ctl_fd, &b, sizeof(b)) != 0)
+		return (-1);	/* the stream is dead */
+	b.row[0].name[sizeof(b.row[0].name) - 1] = '\0';
+	if ((b.mode != HELPER_SOUND_GET && b.mode != HELPER_SOUND_SET) ||
+	    (b.mode == HELPER_SOUND_SET && b.row[0].on > 1))
+		why = "a request F12 does not make";
+	else if (b.mode == HELPER_SOUND_SET) {
+		for (i = 0; i < MONITOR_MAX_SESSIONS && slot < 0; i++)
+			if (msessions[i].active && strcmp(msessions[i].name,
+			    b.row[0].name) == 0 && mix_get(i) >= 0)
+				slot = i;
+		if (slot < 0)
+			why = "no such session with sound";
+		else {
+			mix_set(slot, (int)b.row[0].on);
+			warnx("monitor: sound: %s %s", msessions[slot].name,
+			    b.row[0].on ? "given back" : "yanked");
+		}
+	}
+	if (why != NULL) {
+		warnx("monitor: sound: F12 refused: %s", why);
+		send_error(ctl_fd, why);
+		return (0);
+	}
+	b.n = 0;
+	memset(b.row, 0, sizeof(b.row));
+	for (i = 0; i < MONITOR_MAX_SESSIONS && b.n < HELPER_SOUND_ROWS; i++) {
+		if (!msessions[i].active || mix_get(i) < 0)
+			continue;
+		(void)strlcpy(b.row[b.n].name, msessions[i].name,
+		    sizeof(b.row[b.n].name));
+		b.row[b.n++].on = (uint32_t)mix_get(i);
+	}
+	return (send_record(ctl_fd, &b, sizeof(b)));
+}
+
+/*
  * WIFI (helper.h): the world's networks, read from its record, and for
  * CHOOSE the one the net VM is to join (mon_wifi_choose), F5's pick,
  * net's SSID, first; ADD and FORGET written before the answer.  No
@@ -11922,6 +11970,7 @@ static const struct {
 	{ HELPER_OP_GPU_APPROVE, handle_gpu_approve },
 	{ HELPER_OP_TM_STATUS, handle_tm_status },
 	{ HELPER_OP_SETTINGS, handle_settings },
+	{ HELPER_OP_SOUND, handle_sound },
 	{ HELPER_OP_WIFI, handle_wifi },
 	{ HELPER_OP_GPU_ROMS, handle_gpu_roms },
 	{ HELPER_OP_GPU_REVOKE, handle_gpu_revoke },
