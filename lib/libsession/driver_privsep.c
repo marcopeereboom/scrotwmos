@@ -2197,6 +2197,23 @@ privsep_async_device(const char *name, const struct bus_dev_usb *vm,
 }
 
 void
+privsep_async_device_record(const char *port, uint8_t *cls,
+    privsep_done_fn done, void *arg)
+{
+	struct helper_device	body;
+
+	memset(&body, 0, sizeof(body));
+	body.mode = HELPER_DEVICE_RECORD;
+	if (strlcpy(body.name, port, sizeof(body.name)) >= sizeof(body.name)) {
+		privsep_async_refuse(done, arg, cls, HELPER_DEVICE_CLS,
+		    "a name too long");
+		return;
+	}
+	privsep_async_call(HELPER_OP_DEVICE, &body, sizeof(body), cls,
+	    HELPER_DEVICE_CLS, HELPER_DEVICE_CLS, NULL, 0, done, arg);
+}
+
+void
 privsep_async_screen_scene(const char *const *names, size_t n,
     privsep_done_fn done, void *arg)
 {

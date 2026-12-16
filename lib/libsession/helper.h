@@ -53,7 +53,8 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		78	/* v78: SOUND, F12's sessions;
+#define HELPER_VERSION		79	/* v79: DEVICE's RECORD;
+					 * v78: SOUND, F12's sessions;
 					 * v77: DEVICE's cls, ACCEPT's;
 					 * v76: DEVICE's TB_ACCEPT, TB_REMOVE;
 					 * v75: DEVICE's SCAN and END gone;
@@ -780,14 +781,20 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
  * device not let in, or let in in part, if it still is that id with
  * those classes exactly, let in with them and recorded with them in the
  * world's table in swmdata, at any time.
- * REMOVE, the same: that authorized one, its record dropped and its
- * authorization off.  KEPT, a port: whether it is kept, at any time,
- * nothing taken (F7's detail).  id is 0 for every other mode.  With vm
- * (its port not "") the device is dev.vm's, its record as the compositor
- * holds it, name "": CHECK and KEPT on its record, ACCEPT of one not
- * authorized, REMOVE of one authorized, each of that id; the compositor
- * sends its AUTH on a yes.  The reply is a plain helper_resp, status 0
- * for done, 1 for no (a bad body, another id, not the box's init), or
+ * REMOVE, the same: that one authorized, or held with a record, its
+ * record dropped and its authorization off.  KEPT, a port: whether it is
+ * kept, at any time, nothing taken (F7's detail).  RECORD, a port: the
+ * classes the dom0's device there is recorded with, HELPER_DEVICE_CLS
+ * bytes after a status 0, 1 for no record, at any time, nothing taken
+ * (F7's waiting rows).  KEPT and RECORD of a dom0 device whose strings
+ * would wait on its lock (sys_usb_strings_safe): HELPER_DEVICE_NOT_READ,
+ * neither yes nor no, so asked again.  id is 0 for every
+ * other mode.  With vm (its port not "") the device is dev.vm's, its
+ * record as the compositor holds it, name "": CHECK and KEPT on its
+ * record, ACCEPT of one not authorized, REMOVE of one authorized, each
+ * of that id; the compositor sends its AUTH on a yes; RECORD is the
+ * dom0's alone.  The reply but RECORD's is a plain helper_resp, status
+ * 0 for done, 1 for no (a bad body, another id, not the box's init), or
  * for an ACCEPT HELPER_DEVICE_UNRECORDED: let in, its record not
  * written, so for this boot only; no fd, no error.  An ACCEPT carries
  * the world's password, pass, checked under the screen's backoff before
@@ -806,12 +813,14 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
 #define HELPER_DEVICE_UNRECORDED	2
 #define HELPER_DEVICE_PASS_WRONG	3
 #define HELPER_DEVICE_PASS_WAIT		4
+#define HELPER_DEVICE_NOT_READ		5
 #define HELPER_DEVICE_CHECK	2
 #define HELPER_DEVICE_ACCEPT	5
 #define HELPER_DEVICE_REMOVE	7
 #define HELPER_DEVICE_KEPT	8
 #define HELPER_DEVICE_TB_ACCEPT	9
 #define HELPER_DEVICE_TB_REMOVE	10
+#define HELPER_DEVICE_RECORD	11
 #define HELPER_DEVICE_NAME	32
 #define HELPER_DEVICE_TB	32	/* USB_ID_LEN */
 #define HELPER_DEVICE_CLS	32	/* SYS_USB_SET */

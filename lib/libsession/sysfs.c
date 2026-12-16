@@ -792,3 +792,19 @@ sys_usb_ifaces_held(const char *sysroot, const char *port)
 	(void)closedir(d);
 	return (n);
 }
+
+int
+sys_usb_strings_safe(const char *sysroot, const char *port)
+{
+	char	dir[PATH_MAX], path[PATH_MAX], v[NAME_MAX + 1];
+
+	if (!sys_usb_port_ok(port) || snprintf(dir, sizeof(dir),
+	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dir) ||
+	    snprintf(path, sizeof(path), "%s/driver", dir) >=
+	    (int)sizeof(path))
+		return (0);
+	if (sys_line(dir, "authorized", v, sizeof(v)) == 0 &&
+	    strcmp(v, "0") == 0)
+		return (1);
+	return (sys_link_base(path, v, sizeof(v)) == 0 && v[0] != '\0');
+}

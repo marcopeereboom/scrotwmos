@@ -1426,13 +1426,14 @@ f6_keys_now(int *state)
  * wl_f7.c's, its keys too (wl_fscreen.h): Up and Down select a USB device,
  * PgUp and PgDn scroll.  The devices are sampled each tick while F7 is
  * open.  a accepts the waiting one selected, after its popup and the
- * world's password; d removes an accepted one, after its popup: it waits
- * again, "removed in F7", until an accept.  A kept keyboard's alone, as
- * F11's acts that lose history: an accepted keyboard is kept at its next
- * plug, and a Thunderbolt device reaches memory by DMA, so a keyboard
- * plugged in after boot lets no device in, dom0's or dev.vm's.  One
- * plugged in during the boot's settle is kept.  F7
- * is not open under the lock.  Enter on a USB row opens its detail
+ * world's password; d removes an accepted one, or a waiting one whose
+ * classes are not its record's (shown each + and -: f7_rec_of), after
+ * its popup: it waits again, "removed in F7", until an accept.  A kept
+ * keyboard's alone, as F11's acts that lose history: an accepted
+ * keyboard is kept at its next plug, and a Thunderbolt device reaches
+ * memory by DMA, so a keyboard plugged in after boot lets no device in,
+ * dom0's or dev.vm's.  One plugged in during the boot's settle is kept.
+ * F7 is not open under the lock.  Enter on a USB row opens its detail
  * (wl_f7.c); Esc goes back.
  */
 #define F7_USBS		32
@@ -1459,6 +1460,10 @@ struct f7_usb {
 	bool			removed;	/* waiting, F7 put it out */
 	bool			floor;		/* has a keyboard or a disk */
 	bool			part;		/* in, an interface held */
+	unsigned int		devnum;		/* its plug's */
+	uint8_t			set[SYS_USB_SET];	/* its classes, drawn */
+	bool			changed;	/* waiting, not its record's */
+	uint8_t			was[SYS_USB_SET];	/* its record's set */
 	bool			tb;		/* a Thunderbolt device */
 	char			tbv[TB_STR];	/* its vendor's name */
 	char			tbd[TB_STR];	/* its own */
@@ -1559,6 +1564,44 @@ f7_row(const char *port, bool vm, bool waiting)
 	return (r);
 }
 
+/*
+ * The monitor's records of the dom0's waiting devices (wl_f7.h), each
+ * asked never waited on (f7_rec_done), and only while its strings read
+ * without its lock: the monitor reads them to match, and refuses
+ * otherwise.
+ */
+static struct f7_recs	f7r;
+static uint8_t		f7r_in[HELPER_DEVICE_CLS];	/* the answer */
+
+static void	f7_sample(void);
+
+/* DEVICE RECORD's answer: its device's, F7 drawn again with it. */
+static void
+f7_rec_done(int rc, const char *err, void *arg)
+{
+	(void)err;
+	(void)arg;
+	if (f7_rec_answer(&f7r, rc, f7r_in) && panel_open == 7) {
+		f7_sample();
+		panel_draw();
+	}
+}
+
+/* A dom0 waiting row r: whether its classes are its record's; asked. */
+static void
+f7_rec_of(struct f7_usb *r)
+{
+	enum f7_rec_is	is;
+
+	is = f7_rec_look(&f7r, r->port, r->devnum, r->set, r->was);
+	r->changed = is == F7_REC_CHANGED;
+	if (is != F7_REC_UNKNOWN || privsep_async_pending(f7_rec_done) ||
+	    !sys_usb_strings_safe("/sys", r->port))
+		return;
+	f7_rec_ask(&f7r, r->port, r->devnum, r->set);
+	privsep_async_device_record(r->port, f7r_in, f7_rec_done, NULL);
+}
+
 /* The bus a row's device is on, as the log names it. */
 static const char *
 f7_bus(const struct f7_usb *u)
@@ -1600,7 +1643,6 @@ f7_sample(void)
 	char				 path[PATH_MAX], v[16], w[4];
 	int				 i, j, n;
 	size_t				 k;
-	uint8_t				 seen[SYS_USB_SET];
 	bool				 part;
 
 	/* The record, newest first: a device refused now is never "more". */
@@ -1660,10 +1702,16 @@ f7_sample(void)
 			    "/sys/bus/usb/devices/%s/idProduct", de->d_name);
 			f7_read(path, v, sizeof(v));
 			r->pid = (unsigned int)strtoul(v, NULL, 16);
+			(void)snprintf(path, sizeof(path),
+			    "/sys/bus/usb/devices/%s/devnum", de->d_name);
+			f7_read(path, v, sizeof(v));
+			r->devnum = (unsigned int)strtoul(v, NULL, 10);
 			f7_classes("/sys", de->d_name, r->what,
-			    sizeof(r->what), seen);
-			r->floor = SYS_USB_HAS(seen, SYS_USB_HID) ||
-			    SYS_USB_HAS(seen, SYS_USB_DISK);
+			    sizeof(r->what), r->set);
+			r->floor = SYS_USB_HAS(r->set, SYS_USB_HID) ||
+			    SYS_USB_HAS(r->set, SYS_USB_DISK);
+			if (r->waiting)
+				f7_rec_of(r);
 		}
 		(void)closedir(d);
 	}
@@ -1834,6 +1882,7 @@ f7_line(char *raw, size_t len, int idx)
 	const struct f7_usb	*u;
 	const struct f7_out	*o;
 	struct f7_at		 a;
+	char			 what[F7_CLASSES];
 	int			 k;
 
 	raw[0] = '\0';
@@ -1848,17 +1897,17 @@ f7_line(char *raw, size_t len, int idx)
 		f7_wait_head(raw, len);
 	else if (a.wait > 0 && idx > a.wait && idx - a.wait - 1 < f7u_wait) {
 		u = &f7u[idx - a.wait - 1];
-		/*
-		 * XXX: one held with a record says "its classes changed",
-		 * each class added (+) and gone (-), and offers d.
-		 */
-		f7_wait_row(raw, len, u->port, u->vid, u->pid, u->what,
-		    u->removed ? "removed in F7" : u->part ?
+		/* Not its record's classes: each + and -, and d. */
+		if (u->changed)
+			f7_class_words(u->set, u->was, what, sizeof(what));
+		f7_wait_row(raw, len, u->port, u->vid, u->pid,
+		    u->changed ? what : u->what, u->removed ? "removed in F7" :
+		    u->changed ? "its classes changed" : u->part ?
 		    "let in in part" : u->tb ? (thunderbolt ?
 		    "Thunderbolt device" : "Thunderbolt off at install") :
 		    u->vm ? "in dev.vm" :
 		    u->floor ? "plugged in after boot" :
-		    "not a keyboard or a disk");
+		    "not a keyboard or a disk", u->changed);
 	} else if (idx == a.in)
 		f7_in_head(raw, len);
 	else if (idx > a.in && idx < a.usb - 1 && f7i_n == 0)
@@ -1895,6 +1944,16 @@ f7_line(char *raw, size_t len, int idx)
 		(void)snprintf(raw, len, "  and %d more", f7o_more);
 }
 
+/*
+ * Whether d may ask to remove the row selected: one accepted, or one
+ * waiting whose classes are not its record's.
+ */
+static bool
+f7_removes(void)
+{
+	return (f7_sel < f7u_n && (f7_sel >= f7u_wait || f7u[f7_sel].changed));
+}
+
 /* F7's own keys and *state now (wl_fscreen.h). */
 static const struct panel_keys *
 f7_keys_now(int *state)
@@ -1906,8 +1965,8 @@ f7_keys_now(int *state)
 	}
 	*state = (f7u_n > 0 ? PANEL_S_ROWS : 0) |
 	    (f7_lines() - 1 > f7_shown() ? PANEL_S_SCROLLS : 0) |
-	    (f7_sel < f7u_wait ? F7_S_BLOCKED : f7_sel < f7u_n ?
-	    F7_S_ACCEPTED : 0);
+	    (f7_sel < f7u_wait ? F7_S_BLOCKED : 0) |
+	    (f7_removes() ? F7_S_REMOVES : 0);
 	return (&f7_keys_list);
 }
 
@@ -6964,8 +7023,8 @@ f7_takes(struct f7_take take[INPUT_RECS])
 /*
  * The device f7d opened, read once: the inputs the compositor was handed,
  * whether F7 removed it, and whether the monitor keeps it -- asked while its
- * strings read without a probe's lock (f7_detail_safe), as the monitor
- * reads them to match.
+ * strings read without a probe's lock (sys_usb_strings_safe), as the
+ * monitor reads them to match.
  */
 static void
 f7_detail_fill_now(int kept)
@@ -6997,7 +7056,8 @@ f7_kept_done(int rc, const char *err, void *arg)
 	(void)arg;
 	if (!f7_is(&f7_kept, &f7d_u))
 		return;
-	f7_kept_last = rc == 0 ? F7_KEPT : F7_KEPT_NONE;
+	f7_kept_last = rc == 0 ? F7_KEPT : rc == 1 ? F7_KEPT_NONE :
+	    F7_KEPT_UNREAD;		/* not come, or its probe holds it */
 	f7_detail_fill_now(f7_kept_last);
 	if (panel_open == 7)
 		panel_draw();
@@ -7014,7 +7074,7 @@ f7_detail_sample(void)
 	if (!f7_is(&f7_kept, &f7d_u))
 		f7_kept_last = F7_KEPT_UNREAD;
 	f7_detail_fill_now(f7_kept_last);
-	if ((!f7d_u.vm && !f7_detail_safe("/sys", f7d.port)) ||
+	if ((!f7d_u.vm && !sys_usb_strings_safe("/sys", f7d.port)) ||
 	    privsep_async_pending(f7_kept_done))
 		return;
 	f7_key_of(&f7_kept, &f7d_u);
@@ -7102,6 +7162,7 @@ f7_act_done(int rc, const char *err, void *arg)
 	default:
 		return;
 	}
+	f7_rec_drop(&f7r);	/* a record may have changed */
 	if (panel_open == 7) {
 		f7_sample();
 		panel_draw();
@@ -7239,8 +7300,8 @@ f7_may(enum key_trust key)
  * A key on F7, a real keyboard's only on an F7 a real keyboard opened:
  * Up and Down select a USB device, PgUp and PgDn a page of them -- on a
  * device opened, they scroll its lines.  Enter opens the one selected.  a
- * asks to accept a waiting device selected, d to remove an accepted one,
- * from a kept keyboard (f7_may).  Each key
+ * asks to accept a waiting device selected, d to remove one that can be
+ * (f7_removes), from a kept keyboard (f7_may).  Each key
  * clears the last error.
  */
 static void
@@ -7299,7 +7360,7 @@ f7_key(xkb_keysym_t sym, enum key_trust key)
 		f7_ask(true, id);
 		break;
 	case XKB_KEY_d:
-		if (f7_sel < f7u_wait || f7_sel >= f7u_n)
+		if (!f7_removes())
 			return;
 		if (!f7_may(key))
 			break;
@@ -7636,6 +7697,7 @@ panel_toggle(int n, bool real)
 		break;
 	case 7:
 		f7_sel = f7_top = f7d_top = 0;
+		f7_rec_drop(&f7r);
 		f7d.port[0] = '\0';
 		f7_err[0] = '\0';
 		f7_sample();

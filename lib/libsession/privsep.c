@@ -2616,13 +2616,8 @@ device_rec_put(const struct bus_dev_usb *u, const char *tag,
 	return (device_rec_set(&r, cls, who, on));
 }
 
-/*
- * Whether the dom0's device at port has a record (the floor's recorded):
- * 0, the classes it was let in with into cls, or 1 for no.  Its strings
- * are read only when a record has its ids, so a stranger costs no device
- * lock.
- */
-static int
+/* Its strings read only when a record has its ids: a stranger takes no lock. */
+int
 device_rec_has(const char *sysroot, const char *port,
     uint8_t cls[SYS_USB_SET])
 {
@@ -2632,7 +2627,8 @@ device_rec_has(const char *sysroot, const char *port,
 	size_t			i;
 	int			k;
 
-	if (device_nrecs == 0 || snprintf(dir, sizeof(dir),
+	if (device_nrecs == 0 || !sys_usb_port_ok(port) ||
+	    snprintf(dir, sizeof(dir),
 	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dir) ||
 	    sys_line(dir, "idVendor", v[0], sizeof(v[0])) != 0 ||
 	    sys_line(dir, "idProduct", v[1], sizeof(v[1])) != 0)
@@ -2931,6 +2927,28 @@ device_vm_kept(const struct bus_dev_usb *u)
 	return (device_rec_find(&r) >= 0 ? 0 : 1);
 }
 
+/* Its strings read only when no probe holds it: F7's asks never wait. */
+int
+device_look(const char *sysroot, const struct helper_device *b,
+    uint8_t cls[SYS_USB_SET])
+{
+	int	vm = b->vm.port[0] != '\0';
+
+	memset(cls, 0, SYS_USB_SET);
+	if (b->id != 0 || (b->mode != HELPER_DEVICE_KEPT &&
+	    b->mode != HELPER_DEVICE_RECORD) ||
+	    (vm && b->mode == HELPER_DEVICE_RECORD))
+		return (1);
+	if (vm)
+		return (device_vm_kept(&b->vm));
+	if (!sys_usb_strings_safe(sysroot, b->name))
+		return (HELPER_DEVICE_NOT_READ);
+	if (b->mode == HELPER_DEVICE_KEPT)
+		return (usb_floor_kept(&monitor_floor, sysroot,
+		    b->name) == NULL);
+	return (device_rec_has(sysroot, b->name, cls));
+}
+
 /*
  * The adapter's identity, which the uplink's consent names: no port in
  * it, so it is the adapter in any of dev.vm's ports.
@@ -3171,8 +3189,9 @@ handle_device(int ctl_fd)
 				    "check", "a bad mode", "a bad mode", "accept",
 				    "a bad mode", "remove", "kept",
 				    "thunderbolt accept",
-				    "thunderbolt remove" };
+				    "thunderbolt remove", "record" };
 	struct helper_device	body;
+	uint8_t			cls[SYS_USB_SET];
 	long long		now;
 	int			no = 1, plain, vm, bad, accept, pw;
 
@@ -3182,6 +3201,7 @@ handle_device(int ctl_fd)
 		return (-1);	/* stream dead */
 	}
 	now = monitor_now_ms();
+	memset(cls, 0, sizeof(cls));	/* RECORD's answer, device_look's */
 	plain = body.id == 0;		/* every mode's but ACCEPT's, REMOVE's */
 	bad = device_body_bad(&body);
 	vm = body.vm.port[0] != '\0';
@@ -3207,21 +3227,23 @@ handle_device(int ctl_fd)
 		no = vm ? device_vm_accept(&body.vm, body.id, body.mode) :
 		    device_accept("/sys", body.name, body.id, body.mode,
 		    body.mode == HELPER_DEVICE_ACCEPT ? body.cls : NULL);
-	else if (plain && body.mode == HELPER_DEVICE_KEPT &&
-	    (vm || sys_usb_port_ok(body.name)))
-		no = vm ? device_vm_kept(&body.vm) :
-		    usb_floor_kept(&monitor_floor, "/sys", body.name) == NULL;
+	else if (plain && (body.mode == HELPER_DEVICE_KEPT ||
+	    body.mode == HELPER_DEVICE_RECORD))
+		no = device_look("/sys", &body, cls);
 	warnx("monitor: device %s%s: %s: %s", body.vm.port[0] != '\0' ?
 	    "dev.vm " : "", body.vm.port[0] == '\0' ? body.name :
 	    sys_usb_port_ok(body.vm.port) ? body.vm.port : "?",
-	    body.mode <= HELPER_DEVICE_TB_REMOVE ? what[body.mode] : what[0],
+	    body.mode <= HELPER_DEVICE_RECORD ? what[body.mode] : what[0],
 	    no == 0 ? "yes" : no == HELPER_DEVICE_UNRECORDED ?
 	    "yes, for this boot only" : no == HELPER_DEVICE_PASS_WRONG ?
 	    "no: the password is wrong" : no == HELPER_DEVICE_PASS_WAIT ?
-	    "no: the password is wrong; wait" : "no");
+	    "no: the password is wrong; wait" : no == HELPER_DEVICE_NOT_READ ?
+	    "not read: its probe holds it" : "no");
+	if (body.mode == HELPER_DEVICE_RECORD && no == 0)
+		return (send_record(ctl_fd, cls, sizeof(cls)));
 	return (send_status(ctl_fd, no == 0 || no == HELPER_DEVICE_UNRECORDED ||
-	    no == HELPER_DEVICE_PASS_WRONG || no == HELPER_DEVICE_PASS_WAIT ?
-	    no : 1));
+	    no == HELPER_DEVICE_PASS_WRONG || no == HELPER_DEVICE_PASS_WAIT ||
+	    no == HELPER_DEVICE_NOT_READ ? no : 1));
 }
 
 /* How long the trunk's end may take before a sleep that cuts its NICs. */

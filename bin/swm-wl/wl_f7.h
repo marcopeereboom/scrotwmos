@@ -64,14 +64,8 @@ const char	*f7_class(unsigned int);
 /* d opened on port (B-P, a hub's B-P.P...): 0, or -1 for no port. */
 int	f7_detail_open(struct f7_detail *, const char *);
 /*
- * Whether port's strings read without its lock waiting: unauthorized
- * (no probe runs) or its driver bound (its probe done).  A BadUSB
- * stretches a probe for seconds a transfer, with the lock held.
- */
-bool	f7_detail_safe(const char *, const char *);
-/*
  * d's lines from sysroot: port, id, firmware, maker, product, serial
- * (each "-" if none; not read unless f7_detail_safe), speed and USB
+ * (each "-" if none; not read unless sys_usb_strings_safe), speed and USB
  * version, class, each interface (class, driver, nodes), power, who uses
  * it (take, ntake: the compositor's inputs), state (removed: F7 put it
  * out), whether it is kept (F7_KEPT*), time plugged in.
@@ -103,11 +97,12 @@ void	f7_usb_row(char *, size_t, const char *, unsigned int, unsigned int,
 	    const char *, const char *);
 /*
  * A waiting USB device: its port, vendor, product, class words and why
- * it waits, and the key that accepts it.
+ * it waits, and the key that accepts it; with remove (one recorded) the
+ * key that removes it too.
  */
 void	f7_wait_head(char *, size_t);
 void	f7_wait_row(char *, size_t, const char *, unsigned int, unsigned int,
-	    const char *, const char *);
+	    const char *, const char *, bool);
 void	f7_out_head(char *, size_t);
 /* An output: name, make and model, w x h at Hz, scale, the focus's. */
 void	f7_out_row(char *, size_t, const char *, const char *, int, int,
@@ -126,14 +121,64 @@ void	f7_input_port(const char *, const char *, char *, size_t);
 #define F7_CLASSES	96	/* the words' bytes */
 void	f7_classes(const char *, const char *, char *, size_t,
 	    uint8_t [SYS_USB_SET]);
+/*
+ * set's classes as words onto buf, by their codes; with was (a record's
+ * set) not NULL each of set's alone "+", each of was's alone "-" too.
+ * "unknown" for none.
+ */
+void	f7_class_words(const uint8_t [SYS_USB_SET],
+	    const uint8_t [SYS_USB_SET], char *, size_t);
+
+/*
+ * The monitor's records of the dom0's waiting devices, as F7 asked them
+ * (DEVICE RECORD), one ask out at a time.  A device is its port, its
+ * devnum (each plug's own) and the classes drawn: a replug, or other
+ * classes, is a device not yet asked.  An answer that did not come (the
+ * monitor busy or gone), or a device not read (its probe holding it), is
+ * dropped, so the device is asked again.
+ * Dropped whole on an act's answer, which can change a record, on F7's
+ * open, and when full.
+ */
+#define F7_RECS		32
+struct f7_rec {
+	char		port[SYS_USB_PORT];
+	unsigned int	devnum;
+	uint8_t		set[SYS_USB_SET];	/* drawn when asked */
+	uint8_t		was[SYS_USB_SET];	/* its record's, has */
+	bool		answered, has;
+};
+struct f7_recs {
+	struct f7_rec	r[F7_RECS];
+	int		n, asked;
+};
+enum f7_rec_is { F7_REC_UNKNOWN, F7_REC_SAME, F7_REC_CHANGED };
+/*
+ * The device's record as answered: F7_REC_CHANGED, was its record's
+ * classes, not set; F7_REC_SAME, none or set's; F7_REC_UNKNOWN, not
+ * asked or not answered.
+ */
+enum f7_rec_is	f7_rec_look(const struct f7_recs *, const char *,
+		    unsigned int, const uint8_t [SYS_USB_SET],
+		    uint8_t [SYS_USB_SET]);
+/* The device asked: its entry, the one f7_rec_answer fills. */
+void	f7_rec_ask(struct f7_recs *, const char *, unsigned int,
+	    const uint8_t [SYS_USB_SET]);
+/*
+ * The ask's answer, privsep_async_device_record's rc and its classes:
+ * 0 a record, 1 none; any other none come or not read (the entry
+ * dropped, so asked again).  Whether an entry took it.
+ */
+bool	f7_rec_answer(struct f7_recs *, int, const uint8_t [SYS_USB_SET]);
+void	f7_rec_drop(struct f7_recs *);
 
 /*
  * F7's own keys (wl_fscreen.h), on the list and on a device opened.  The
- * list's state: the row selected waits, or is accepted.
+ * list's state: the row selected waits (a), or can be removed (d): one
+ * accepted, or one waiting whose classes are not its record's.
  */
 extern const struct panel_keys	f7_keys_list, f7_keys_open;
 #define F7_S_BLOCKED	PANEL_S_OWN(2)
-#define F7_S_ACCEPTED	PANEL_S_OWN(3)
+#define F7_S_REMOVES	PANEL_S_OWN(3)
 
 /*
  * d's or a's popup on a USB device: the port and id it was asked of, the

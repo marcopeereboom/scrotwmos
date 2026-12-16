@@ -25,6 +25,7 @@
 #include "lib/libsession/net_dhcp.h"	/* NET_DHCP_NTP_MAX */
 #include "lib/libsession/helper.h"	/* struct helper_fw */
 #include "lib/libsession/session.h"	/* struct session_pins */
+#include "lib/libsession/sysfs.h"	/* SYS_USB_SET */
 
 /*
  * privsep — privilege separation for the compositor.
@@ -413,6 +414,13 @@ void	privsep_sleep_line(char *msg, size_t len, const char *err);
 void	privsep_async_device(const char *name, const struct bus_dev_usb *vm,
 	    const uint8_t *tb, const uint8_t *cls, uint32_t mode, uint32_t id,
 	    const char *pass, privsep_done_fn, void *);
+/*
+ * DEVICE RECORD of the dom0's USB device at port: done's 0 with cls
+ * (HELPER_DEVICE_CLS bytes) the classes it is recorded with, 1 for no
+ * record, -1 not asked or not answered; cls zeroed but on a 0.
+ */
+void	privsep_async_device_record(const char *port, uint8_t *cls,
+	    privsep_done_fn, void *);
 void	privsep_async_screen_scene(const char *const *names, size_t n,
 	    privsep_done_fn, void *);
 void	privsep_async_gpu_approve(const char *addr, uint16_t vendor,
@@ -639,6 +647,20 @@ void	device_devvm_hold(const char *sysroot, int on);
  */
 struct helper_device;
 int	device_body_bad(struct helper_device *);
+/*
+ * Whether the dom0's USB device at port has a record (the floor's
+ * recorded, DEVICE RECORD's): 0, the classes it is recorded with into
+ * cls, or 1 for no record or no such port.
+ */
+int	device_rec_has(const char *sysroot, const char *port,
+	    uint8_t cls[SYS_USB_SET]);
+/*
+ * F7's asks of a DEVICE body judged good (device_body_bad), KEPT and
+ * RECORD, as helper.h's, under sysroot: 0, 1, or HELPER_DEVICE_NOT_READ;
+ * a RECORD's 0 with the record's classes in cls, zeros else.
+ */
+int	device_look(const char *sysroot, const struct helper_device *,
+	    uint8_t cls[SYS_USB_SET]);
 /*
  * A dom0 USB device's ACCEPT, with the classes F7 drew (cls), or its
  * REMOVE (cls NULL), as helper.h's: 0, 1 for no, or

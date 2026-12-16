@@ -20,8 +20,9 @@
  * kernel answers without the device's lock; the bus power is the raw
  * descriptors', not bMaxPower's (which locks).  The strings (manufacturer,
  * product, serial) lock it: read only while no probe can hold it
- * (f7_detail_safe).  Nothing is followed but the device's own directories: a
- * node is a real directory under an interface, never a link.
+ * (sys_usb_strings_safe).  Nothing is followed but the device's own
+ * directories: a node is a real directory under an interface, never a
+ * link.
  */
 
 #include "bin/swm-wl/wl_f7.h"
@@ -138,21 +139,6 @@ f7_driver(const char *dir, char *buf, size_t len)
 	to[n] = '\0';
 	p = strrchr(to, '/');
 	(void)strlcpy(buf, p != NULL ? p + 1 : to, len);
-}
-
-bool
-f7_detail_safe(const char *sysroot, const char *port)
-{
-	char	dev[PATH_MAX], v[8];
-
-	if (!sys_usb_port_ok(port) || snprintf(dev, sizeof(dev),
-	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dev))
-		return (false);
-	f7_dread(dev, "authorized", v, sizeof(v));
-	if (strcmp(v, "0") == 0)
-		return (true);
-	f7_driver(dev, v, sizeof(v));
-	return (v[0] != '\0');
 }
 
 static void	f7_dadd(struct f7_detail *, const char *, const char *, ...)
@@ -476,7 +462,7 @@ f7_detail_fill(struct f7_detail *d, const char *sysroot,
 	}
 	f7_dread(dev, "authorized", v, sizeof(v));
 	waiting = strcmp(v, "0") == 0;
-	safe = f7_detail_safe(sysroot, d->port);
+	safe = sys_usb_strings_safe(sysroot, d->port);
 	for (k = 0; k < sizeof(str) / sizeof(str[0]); k++) {
 		s[k][0] = '\0';
 		if (safe)
@@ -553,6 +539,9 @@ f7_col(char *col, size_t len, const char *s, int width)
 /* The inputs' columns: state, kind, port, name; the last cut, not padded. */
 #define F7_IN_FMT	"  %-8s  %-8s  %s  %s"
 #define F7_COL		64	/* a column's bytes, its cut mark in */
+#define F7_WAIT_A	"  a: accept"	/* a waiting row's keys */
+#define F7_WAIT_D	"  d: remove"	/* and a recorded one's */
+#define F7_WORD		24	/* a class's word and its mark */
 
 void
 f7_in_head(char *raw, size_t len)
@@ -613,13 +602,15 @@ f7_wait_head(char *raw, size_t len)
 
 void
 f7_wait_row(char *raw, size_t len, const char *port, unsigned int vid,
-    unsigned int pid, const char *cls, const char *why)
+    unsigned int pid, const char *cls, const char *why, bool remove)
 {
-	char	id[16], p[F7_COL], c[F7_COL];
+	char	id[16], p[F7_COL];
+	char	c[F7_CLASSES + sizeof(F7_WAIT_A F7_WAIT_D)];
 
 	(void)snprintf(id, sizeof(id), "%04x:%04x", vid & 0xffff,
 	    pid & 0xffff);
-	(void)snprintf(c, sizeof(c), "%s  a: accept", cls);
+	(void)snprintf(c, sizeof(c), "%s%s%s", cls, F7_WAIT_A, remove ?
+	    F7_WAIT_D : "");
 	(void)snprintf(raw, len, F7_WAIT_FMT, PANEL_DRILL,
 	    f7_col(p, sizeof(p), port, 12), id, why, c);
 }
@@ -673,7 +664,7 @@ static const struct panel_key	f7_list_key[] = {
 	{ "Enter", "open", "open selected USB device: its details",
 	    PANEL_S_ROWS },
 	{ "d", "remove", "remove selected device: it waits again, "
-	    "forgotten, asks first", PANEL_S_ROWS | F7_S_ACCEPTED },
+	    "forgotten, asks first", PANEL_S_ROWS | F7_S_REMOVES },
 };
 
 static const char *const	f7_list_note[] = {
@@ -685,7 +676,7 @@ static const char *const	f7_list_note[] = {
 const struct panel_keys	f7_keys_list = {
 	f7_list_key, sizeof(f7_list_key) / sizeof(f7_list_key[0]),
 	f7_list_note, sizeof(f7_list_note) / sizeof(f7_list_note[0]),
-	PANEL_S_ROWS | PANEL_S_SCROLLS | F7_S_BLOCKED | F7_S_ACCEPTED
+	PANEL_S_ROWS | PANEL_S_SCROLLS | F7_S_BLOCKED | F7_S_REMOVES
 };
 const struct panel_keys	f7_keys_open = { NULL, 0, NULL, 0,
 			    PANEL_S_BACK | PANEL_S_SCROLLS };
@@ -694,15 +685,101 @@ void
 f7_classes(const char *sysroot, const char *port, char *buf, size_t len,
     uint8_t set[SYS_USB_SET])
 {
+	(void)sys_usb_classes(sysroot, port, set);
+	f7_class_words(set, NULL, buf, len);
+}
+
+void
+f7_class_words(const uint8_t set[SYS_USB_SET],
+    const uint8_t was[SYS_USB_SET], char *buf, size_t len)
+{
+	char		w[F7_WORD];
 	unsigned int	c;
+	bool		now, then;
 
 	buf[0] = '\0';
-	if (sys_usb_classes(sysroot, port, set) == 0)
-		for (c = 0; c < 8 * SYS_USB_SET; c++)
-			if (SYS_USB_HAS(set, c))
-				f7_cat(buf, len, f7_class(c));
+	for (c = 0; c < 8 * SYS_USB_SET; c++) {
+		now = SYS_USB_HAS(set, c);
+		then = was != NULL && SYS_USB_HAS(was, c);
+		if (!now && !then)
+			continue;
+		(void)snprintf(w, sizeof(w), "%s%s", was == NULL ||
+		    now == then ? "" : now ? "+" : "-", f7_class(c));
+		f7_cat(buf, len, w);
+	}
 	if (buf[0] == '\0')
 		(void)strlcpy(buf, "unknown", len);
+}
+
+/* r's entry for the device, or NULL. */
+static const struct f7_rec *
+f7_rec_find(const struct f7_recs *r, const char *port, unsigned int devnum,
+    const uint8_t set[SYS_USB_SET])
+{
+	int	i;
+
+	for (i = 0; i < r->n; i++)
+		if (strcmp(r->r[i].port, port) == 0 &&
+		    r->r[i].devnum == devnum &&
+		    memcmp(r->r[i].set, set, SYS_USB_SET) == 0)
+			return (&r->r[i]);
+	return (NULL);
+}
+
+enum f7_rec_is
+f7_rec_look(const struct f7_recs *r, const char *port, unsigned int devnum,
+    const uint8_t set[SYS_USB_SET], uint8_t was[SYS_USB_SET])
+{
+	const struct f7_rec	*e = f7_rec_find(r, port, devnum, set);
+
+	if (e == NULL || !e->answered)
+		return (F7_REC_UNKNOWN);
+	if (!e->has || memcmp(e->was, set, SYS_USB_SET) == 0)
+		return (F7_REC_SAME);
+	memcpy(was, e->was, SYS_USB_SET);
+	return (F7_REC_CHANGED);
+}
+
+void
+f7_rec_ask(struct f7_recs *r, const char *port, unsigned int devnum,
+    const uint8_t set[SYS_USB_SET])
+{
+	struct f7_rec	*e;
+
+	if (r->n == F7_RECS)
+		r->n = 0;
+	e = &r->r[r->n];
+	memset(e, 0, sizeof(*e));
+	(void)strlcpy(e->port, port, sizeof(e->port));
+	e->devnum = devnum;
+	memcpy(e->set, set, SYS_USB_SET);
+	r->asked = r->n++;
+}
+
+bool
+f7_rec_answer(struct f7_recs *r, int rc, const uint8_t cls[SYS_USB_SET])
+{
+	struct f7_rec	*e;
+
+	/* The asked entry is the last: no ask goes out while one is. */
+	if (r->asked >= r->n || r->r[r->asked].answered)
+		return (false);		/* dropped since */
+	e = &r->r[r->asked];
+	if (rc != 0 && rc != 1) {
+		r->asked = --r->n;
+		return (false);
+	}
+	e->has = rc == 0;
+	if (e->has)
+		memcpy(e->was, cls, SYS_USB_SET);
+	e->answered = true;
+	return (true);
+}
+
+void
+f7_rec_drop(struct f7_recs *r)
+{
+	r->n = r->asked = 0;
 }
 
 static void	f7_ask_words(struct f7_ask *, bool, const char *, const char *,
@@ -728,7 +805,7 @@ f7_ask_fill(struct f7_ask *a, const char *sysroot, const char *port,
 	f7_classes(sysroot, port, cls, sizeof(cls), a->cls);
 	/* Its own words, a BadUSB's choice: only with no probe holding it. */
 	maker[0] = product[0] = '\0';
-	if (f7_detail_safe(sysroot, port)) {
+	if (sys_usb_strings_safe(sysroot, port)) {
 		f7_dread(dev, "manufacturer", maker, sizeof(maker));
 		f7_dread(dev, "product", product, sizeof(product));
 		if (strlen(maker) > F7_DSTR)

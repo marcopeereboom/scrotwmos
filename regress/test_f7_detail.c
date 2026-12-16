@@ -37,6 +37,7 @@
  */
 
 #include "bin/swm-wl/wl_f7.h"
+#include "lib/libsession/helper.h"	/* HELPER_DEVICE_NOT_READ */
 #include "regress/tally.h"
 
 #include <sys/stat.h>
@@ -315,13 +316,16 @@ main(void)
 	struct f7_detail	d;
 	struct f7_ask		a;
 	struct bus_dev_usb	u;
-	uint8_t			set[SYS_USB_SET];
+	struct f7_recs		recs;
+	uint8_t			set[SYS_USB_SET], was[SYS_USB_SET];
+	uint8_t			got[SYS_USB_SET];
 	const char		*tmp = getenv("TMPDIR");
 	char			raw[RAW], rm[sizeof(root) + 16];
+	char			words[F7_CLASSES];
 	bool			ok;
 	int			i;
 
-	tally_plan(14);
+	tally_plan(18);
 	(void)snprintf(root, sizeof(root), "%s/test_f7_detail.XXXXXX",
 	    tmp != NULL && tmp[0] != '\0' ? tmp : "/var/tmp");
 	if (mkdtemp(root) == NULL) {
@@ -330,7 +334,8 @@ main(void)
 	}
 	fake_box();
 
-	ok = f7_detail_open(&d, "1-2") == 0 && f7_detail_safe(root, "1-2");
+	ok = f7_detail_open(&d, "1-2") == 0 &&
+	    sys_usb_strings_safe(root, "1-2");
 	f7_detail_fill(&d, root, takes, 3, false, F7_KEPT);
 	ok = ok && has(&d, "port", "1-2") &&
 	    has(&d, "id", "046d:c52b") && has(&d, "firmware", "12.10") &&
@@ -360,7 +365,8 @@ main(void)
 	    has(&d, "plugged in", "1 h 2 min");
 	tally_check(ok, "storage: 8 mA units, sda not sda1");
 
-	ok = f7_detail_open(&d, "1-4") == 0 && f7_detail_safe(root, "1-4");
+	ok = f7_detail_open(&d, "1-4") == 0 &&
+	    sys_usb_strings_safe(root, "1-4");
 	f7_detail_fill(&d, root, takes, 3, false, F7_KEPT_NONE);
 	ok = ok && has(&d, "product", "Disk") &&
 	    has(&d, "interface 0", "mass storage  no driver") &&
@@ -376,7 +382,8 @@ main(void)
 	tally_check(ok, "blocked: interfaces from descriptors, alternate 0; "
 	    "removed");
 
-	ok = f7_detail_open(&d, "1-3") == 0 && !f7_detail_safe(root, "1-3");
+	ok = f7_detail_open(&d, "1-3") == 0 &&
+	    !sys_usb_strings_safe(root, "1-3");
 	f7_detail_fill(&d, root, NULL, 0, false, F7_KEPT_UNREAD);
 	ok = ok && has(&d, "maker", "not read: driver starts") &&
 	    has(&d, "product", "not read: driver starts") &&
@@ -403,7 +410,7 @@ main(void)
 	    f7_detail_open(&d, "../1-2") == -1 &&
 	    f7_detail_open(&d, "1-2/x") == -1 &&
 	    f7_detail_open(&d, "") == -1 && d.port[0] == '\0' &&
-	    !f7_detail_safe(root, "../1-2") &&
+	    !sys_usb_strings_safe(root, "../1-2") &&
 	    f7_detail_open(&d, "1-2.4.1") == 0;
 	tally_check(ok, "ports: a device's only");
 
@@ -432,6 +439,69 @@ main(void)
 	    strcmp(f7_class(0x08), "mass storage") == 0 &&
 	    strcmp(f7_class(0x42), "unknown") == 0;
 	tally_check(ok, "class: names, unknown past them");
+
+	memset(set, 0, sizeof(set));
+	memset(was, 0, sizeof(was));
+	f7_class_words(set, was, words, sizeof(words));
+	ok = strcmp(words, "unknown") == 0;
+	SYS_USB_ADD(set, SYS_USB_HID);
+	SYS_USB_ADD(set, SYS_USB_DISK);
+	SYS_USB_ADD(was, SYS_USB_HID);
+	SYS_USB_ADD(was, 0x01);
+	f7_class_words(set, NULL, words, sizeof(words));
+	ok = ok && strcmp(words, "human interface, mass storage") == 0;
+	f7_class_words(set, was, words, sizeof(words));
+	ok = ok && strcmp(words, "-audio, human interface, +mass storage") == 0;
+	f7_class_words(set, set, words, sizeof(words));
+	ok = ok && strcmp(words, "human interface, mass storage") == 0;
+	tally_check(ok, "class words: a record's gone ones -, new ones +");
+
+	/* set: a keyboard and a disk; was: a keyboard and audio. */
+	memset(&recs, 0, sizeof(recs));
+	ok = f7_rec_look(&recs, "1-4", 7, set, got) == F7_REC_UNKNOWN;
+	f7_rec_ask(&recs, "1-4", 7, set);
+	ok = ok && f7_rec_look(&recs, "1-4", 7, set, got) == F7_REC_UNKNOWN &&
+	    f7_rec_answer(&recs, 0, was) &&
+	    f7_rec_look(&recs, "1-4", 7, set, got) == F7_REC_CHANGED &&
+	    memcmp(got, was, sizeof(was)) == 0 &&
+	    !f7_rec_answer(&recs, 0, was);
+	tally_check(ok, "records: unknown till answered, then not its classes");
+
+	ok = f7_rec_look(&recs, "1-4", 8, set, got) == F7_REC_UNKNOWN &&
+	    f7_rec_look(&recs, "1-5", 7, set, got) == F7_REC_UNKNOWN &&
+	    f7_rec_look(&recs, "1-4", 7, was, got) == F7_REC_UNKNOWN;
+	f7_rec_ask(&recs, "1-4", 8, set);
+	ok = ok && f7_rec_answer(&recs, 0, set) &&
+	    f7_rec_look(&recs, "1-4", 8, set, got) == F7_REC_SAME;
+	f7_rec_ask(&recs, "1-5", 3, set);
+	ok = ok && f7_rec_answer(&recs, 1, set) &&
+	    f7_rec_look(&recs, "1-5", 3, set, got) == F7_REC_SAME;
+	tally_check(ok, "records: a replug, another port or other classes "
+	    "asked again; its own classes or none: the same");
+
+	f7_rec_ask(&recs, "1-6", 2, set);
+	ok = !f7_rec_answer(&recs, -1, set) &&
+	    f7_rec_look(&recs, "1-6", 2, set, got) == F7_REC_UNKNOWN &&
+	    recs.n == 3 &&
+	    f7_rec_look(&recs, "1-4", 7, set, got) == F7_REC_CHANGED;
+	f7_rec_ask(&recs, "1-6", 2, set);
+	ok = ok && !f7_rec_answer(&recs, HELPER_DEVICE_NOT_READ, set) &&
+	    recs.n == 3 &&
+	    f7_rec_look(&recs, "1-6", 2, set, got) == F7_REC_UNKNOWN;
+	f7_rec_ask(&recs, "1-6", 2, set);
+	f7_rec_drop(&recs);
+	ok = ok && !f7_rec_answer(&recs, 0, was) &&
+	    f7_rec_look(&recs, "1-4", 7, set, got) == F7_REC_UNKNOWN &&
+	    f7_rec_look(&recs, "1-6", 2, set, got) == F7_REC_UNKNOWN;
+	for (i = 0; i <= F7_RECS; i++) {
+		f7_rec_ask(&recs, "1-7", (unsigned int)i, set);
+		ok = ok && f7_rec_answer(&recs, 1, set);
+	}
+	ok = ok && recs.n == 1 &&
+	    f7_rec_look(&recs, "1-7", F7_RECS, set, got) == F7_REC_SAME &&
+	    f7_rec_look(&recs, "1-7", 0, set, got) == F7_REC_UNKNOWN;
+	tally_check(ok, "records: an answer not come dropped, asked again; "
+	    "an answer after a drop taken by none; full, all dropped");
 
 	ok = f7_ask_fill(&a, root, "2-1", 0x07815583, NULL, 0, false) == 0 &&
 	    !a.accept && a.id == 0x07815583 &&

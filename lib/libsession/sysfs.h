@@ -187,6 +187,14 @@ int	sys_usb_classes(const char *sysroot, const char *port,
 int	sys_usb_ifaces_held(const char *sysroot, const char *port);
 
 /*
+ * Whether the strings of the USB device at port read without its lock
+ * waiting: not authorized (no probe runs) or its driver bound (its probe
+ * done).  A BadUSB stretches a probe for seconds a transfer, with the
+ * lock held.  1 or 0; 0 for a bad port.
+ */
+int	sys_usb_strings_safe(const char *sysroot, const char *port);
+
+/*
  * Each root hub's interfaces held at their coming
  * (interface_authorized_default 0), so a device authorized binds no
  * driver until sys_usb_ifaces_let lets its interfaces in: 0, or -1 when

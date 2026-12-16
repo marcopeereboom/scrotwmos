@@ -790,16 +790,18 @@ f7_sysfs(void)
 
 /*
  * F7's list, wl_f7.c's rows, laid out as wl_panel.c's f7_layout: the
- * waiting device first and alone; at, the row selected, the waiting
- * one's 0, the accepted ones' after.
+ * waiting devices first, one recorded whose classes changed; at, the row
+ * selected, the first waiting one's 0, the recorded one's -1, the
+ * accepted ones' from 1.
  */
 static void
 f7_list(int at)
 {
-	char	raw[RAW];
+	uint8_t	set[SYS_USB_SET] = { 0 }, was[SYS_USB_SET] = { 0 };
+	char	raw[RAW], cls[F7_CLASSES];
 	int	l = 0, wait, usb;
 
-	(void)panel_status(raw, sizeof(raw), "waiting", "1-3");
+	(void)panel_status(raw, sizeof(raw), "waiting", "1-3, 1-4");
 	body(l++, raw);
 	(void)panel_status(raw, sizeof(raw), "new devices",
 	    "wait for approval");
@@ -809,7 +811,15 @@ f7_list(int at)
 	body(l++, raw);
 	wait = l;
 	f7_wait_row(raw, sizeof(raw), "1-3", 0x03eb, 0x2401,
-	    "human interface", "plugged in after boot");
+	    "human interface", "plugged in after boot", false);
+	body(l++, raw);
+	/* A keyboard recorded, come back with a disk too. */
+	SYS_USB_ADD(set, SYS_USB_HID);
+	SYS_USB_ADD(set, SYS_USB_DISK);
+	SYS_USB_ADD(was, SYS_USB_HID);
+	f7_class_words(set, was, cls, sizeof(cls));
+	f7_wait_row(raw, sizeof(raw), "1-4", 0x046d, 0xc31c, cls,
+	    "its classes changed", true);
 	body(l++, raw);
 	l++;
 	f7_in_head(raw, sizeof(raw));
@@ -838,11 +848,12 @@ f7_list(int at)
 	f7_out_row(raw, sizeof(raw), "eDP-1", "BOE 0x0BCA", 2256, 1504, 60,
 	    1.5, true);
 	body(l++, raw);
-	sel = 5 + (at == 0 ? wait : usb + at - 1);
+	sel = 5 + (at == 0 ? wait : at < 0 ? wait + 1 : usb + at - 1);
 }
 
-static const int	f7_idle = PANEL_S_ROWS | F7_S_ACCEPTED;
+static const int	f7_idle = PANEL_S_ROWS | F7_S_REMOVES;
 static const int	f7_wait = PANEL_S_ROWS | F7_S_BLOCKED;
+static const int	f7_recd = PANEL_S_ROWS | F7_S_BLOCKED | F7_S_REMOVES;
 
 /* p as wl_panel.c draws it, over F7's list. */
 static void
@@ -882,7 +893,9 @@ render_f7(void)
 	    "Esc close    Up/Down select    Enter open    d remove    h help")
 	    == 0 && strcmp(keys(&f7_keys_list, f7_wait, WIDTH, &first),
 	    "Esc close    Up/Down select    a accept    Enter open    h help")
-	    == 0 && strcmp(keys(&f7_keys_open, PANEL_S_BACK |
+	    == 0 && strcmp(keys(&f7_keys_list, f7_recd, WIDTH, &first),
+	    "Esc close    Up/Down select    a accept    Enter open    d remove"
+	    "    h help") == 0 && strcmp(keys(&f7_keys_open, PANEL_S_BACK |
 	    PANEL_S_SCROLLS, WIDTH, &first), "Esc back    Up/Down scroll    "
 	    "PgUp/PgDn scroll    h help") == 0,
 	    "F7: its keys where they act");
@@ -891,6 +904,11 @@ render_f7(void)
 	f7_list(0);
 	keysline(keys(&f7_keys_list, f7_wait, WIDTH, &first));
 	show("list, the waiting 1-3 first and selected");
+
+	frame("");
+	f7_list(-1);
+	keysline(keys(&f7_keys_list, f7_recd, WIDTH, &first));
+	show("list, the recorded 1-4 selected, its classes changed");
 
 	frame("");
 	help_page(&f7_keys_list, f7_idle, WIDTH);

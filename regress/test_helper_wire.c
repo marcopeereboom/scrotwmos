@@ -2544,6 +2544,8 @@ test_device_wire(void)
 	struct helper_cmd	 cmd;
 	struct pollfd		 pfd;
 	uint8_t			 cls[HELPER_DEVICE_CLS];
+	uint8_t			 got[2][HELPER_DEVICE_CLS];
+	static const uint8_t	 none[HELPER_DEVICE_CLS];
 	char			 big[HELPER_DEVICE_NAME + 8];
 	pid_t			 pid;
 	int			 sv[2], status, rv[3], i;
@@ -2651,6 +2653,51 @@ test_device_wire(void)
 		;
 	ASSERT(WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
 	    device_rc == 0, "a USB accept: its password and classes, done");
+	/* F7's RECORD: a record's classes after a 0; none after a 1. */
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
+		ASSERT(0, "socketpair");
+	if ((pid = fork()) == 0) {
+		(void)close(sv[0]);
+		memset(&resp, 0, sizeof(resp));
+		resp.magic = HELPER_MAGIC_RESP;
+		resp.pid = -1;
+		for (i = 0; i < 2; i++) {
+			if (fake_readn(sv[1], &cmd, sizeof(cmd)) != 0 ||
+			    cmd.op != HELPER_OP_DEVICE ||
+			    fake_readn(sv[1], &body, sizeof(body)) != 0 ||
+			    body.mode != HELPER_DEVICE_RECORD || body.id != 0 ||
+			    strcmp(body.name, "1-4") != 0 ||
+			    body.vm.port[0] != '\0' || body.pass[0] != '\0')
+				_exit(1);
+			resp.status = (uint32_t)i;
+			if (write(sv[1], &resp, sizeof(resp)) !=
+			    (ssize_t)sizeof(resp) || (i == 0 && write(sv[1],
+			    cls, sizeof(cls)) != (ssize_t)sizeof(cls)))
+				_exit(1);
+		}
+		_exit(0);
+	}
+	(void)close(sv[1]);
+	privsep_monitor_fd = sv[0];
+	for (i = 0; i < 2; i++) {
+		memset(got[i], 0xee, sizeof(got[i]));
+		device_rc = -2;
+		privsep_async_device_record("1-4", got[i], device_done, NULL);
+		for (rv[0] = 0; device_rc == -2 && rv[0] < 50; rv[0]++) {
+			pfd.revents = 0;
+			if (poll(&pfd, 1, 100) == 1)
+				(void)privsep_async_take();
+		}
+		rv[1 + i] = device_rc;
+	}
+	privsep_monitor_fd = -1;
+	(void)close(sv[0]);
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+		;
+	ASSERT(WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+	    rv[1] == 0 && memcmp(got[0], cls, sizeof(cls)) == 0 &&
+	    rv[2] == 1 && memcmp(got[1], none, sizeof(none)) == 0,
+	    "RECORD: its port alone asked; the classes on a 0, zeros on a 1");
 	PASS("test_device_wire");
 }
 
@@ -3061,6 +3108,7 @@ record_cases(const char *r)
 	uint8_t			disk[KEYS_DISK_KEY_LEN];
 	uint8_t			blob[KEYS_HANDOFF_LEN];
 	struct bus_dev_usb	u;
+	struct helper_device	b;
 	const uint32_t		acc = HELPER_DEVICE_ACCEPT;
 	const uint32_t		rem = HELPER_DEVICE_REMOVE;
 	uint8_t			cls[SYS_USB_SET];
@@ -3151,9 +3199,36 @@ record_cases(const char *r)
 	ASSERT(fake_sys(r, "devices/pci0/usb1/3-4/authorized", "0") == 0 &&
 	    (n = usb_add(ev, sizeof(ev), "3-4")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-4") == '0' &&
-	    device_accept(r, "3-4", 0x046dc34b, rem, NULL) == 0 &&
-	    recs_count(dfd) == 1,
-	    "a keyboard kept: held whole; REMOVE drops its record, held");
+	    device_rec_has(r, "3-4", cls) == 0 &&
+	    SYS_USB_HAS(cls, SYS_USB_DISK) && !SYS_USB_HAS(cls, SYS_USB_HID) &&
+	    device_rec_has(r, "../3-4", cls) == 1,
+	    "a keyboard kept: held whole; RECORD says its record's classes");
+	memset(&b, 0, sizeof(b));
+	b.mode = HELPER_DEVICE_RECORD;
+	(void)strlcpy(b.name, "3-4", sizeof(b.name));
+	ASSERT(device_look(r, &b, cls) == 0 &&
+	    SYS_USB_HAS(cls, SYS_USB_DISK) && !SYS_USB_HAS(cls, SYS_USB_HID),
+	    "F7's RECORD of one held: its record's classes");
+	(void)strlcpy(b.name, "3-5", sizeof(b.name));
+	ASSERT(fake_auth(r, "3-5") == '1' &&
+	    device_look(r, &b, cls) == HELPER_DEVICE_NOT_READ &&
+	    cls[SYS_USB_DISK >> 3] == 0,
+	    "F7's RECORD of one in with no driver bound, a probe's: not read");
+	b.mode = HELPER_DEVICE_KEPT;
+	ASSERT(device_look(r, &b, cls) == HELPER_DEVICE_NOT_READ,
+	    "F7's KEPT of it: not read");
+	b.mode = HELPER_DEVICE_RECORD;
+	b.name[0] = '\0';
+	(void)strlcpy(b.vm.port, "1-1", sizeof(b.vm.port));
+	ASSERT(device_look(r, &b, cls) == 1, "RECORD of dev.vm's: no");
+	b.vm.port[0] = '\0';
+	(void)strlcpy(b.name, "3-4", sizeof(b.name));
+	b.mode = HELPER_DEVICE_CHECK;
+	ASSERT(device_look(r, &b, cls) == 1, "a mode not F7's ask: no");
+	ASSERT(device_accept(r, "3-4", 0x046dc34b, rem, NULL) == 0 &&
+	    recs_count(dfd) == 1 && fake_auth(r, "3-4") == '0' &&
+	    device_rec_has(r, "3-4", cls) == 1,
+	    "REMOVE of one held: its record dropped, held, no RECORD");
 	ASSERT(fake_desc(r, "3-4", 18) == 0 &&
 	    device_accept(r, "3-4", 0x046dc34b, acc, drawn(r, "3-4")) == 1 &&
 	    fake_auth(r, "3-4") == '0',
