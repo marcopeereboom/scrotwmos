@@ -33,12 +33,13 @@
  *             boot found it, and read back off it, the password alone
  *             (swmtool place open);
  *             boot 0's whole copy scrubbed, boots 1-3 (and 12) in its day
- *             not, each a delta on a clean base, not read back first
+ *             not, each a delta on a clean base, not read back first;
+ *             at boot 0 the place, a disk not the boot disk, is held
+ *             until F7's a and the password, which record it, and at
+ *             boots 1-3 its record lets it in
  *   hotplug   boot 4 with the place out; then plugged (QMP device_add)
- *             past the boot's settle: a disk, it waits though the
- *             install's answer takes a late keyboard (allow_hotplug=1),
- *             until F7's a and the password, which record it; copied,
- *             read back
+ *             past the boot's settle (allow_hotplug=1, the install's
+ *             answer): its record lets it in, no F7; copied, read back
  *   pulled    boot 5: the disk pulled (QMP device_del) while the job
  *             runs, once the copy is being written: "the place's disk was
  *             pulled", no copy of that hour;
@@ -71,12 +72,13 @@
  *             with the place's password, place restore --share puts
  *             it back, and boot 14 mounts the share
  *   f11 place boot 13, rescue, a blank XFS disk in, no place in its
- *             record: F11's p, the disk, Enter, the password: the place
+ *             record: the disk held until F7's accept (rescue has no
+ *             record of it); F11's p, the disk, Enter, the password: the place
  *             made, the hour's point copied to it whole, and read back
  *             off it with rescue's password alone
  *   record    allow_hotplug dropped from the first world's sealed config
  *             (an install's default); boot 14 with the place out, plugged
- *             past the boot's settle: its record, boot 4's, lets it in,
+ *             past the boot's settle: its record, boot 0's, lets it in,
  *             no F7; then copied, read back, the press boot 12 made in it
  *   quiesce   boot 27 a minute before its hour, the place out: the hour
  *             passes with vm1's guest up, and vm1's point of it is taken
@@ -3584,6 +3586,19 @@ main(int argc, char *argv[])
 				    "allow_hotplug not dropped");
 			goto done;
 		}
+		/* The place recorded first, as boot 0 does in a whole run. */
+		boot(0, WORLD, pass1, "session ab: launched", 0,
+		    (const char *[]){ "--until", "session vm3: launched",
+		    "--key", "meta_l f7", "--wait", "3", "--key", "a",
+		    "--wait", "2", "--type-env", "SWM_TEST_PASS", "--until",
+		    ": accept: yes", "--key", "esc", "--powerdown", NULL },
+		    (const char *[]){ ": its record written", NULL }, NULL);
+		if (boot_why(0)[0] != '\0') {
+			for (k = 0; k < plan; k++)
+				tally_fail("not reached: the place not "
+				    "recorded: %s", boot_why(0));
+			goto done;
+		}
 		goto devvm_leg;
 	}
 	/*
@@ -3613,24 +3628,32 @@ main(int argc, char *argv[])
 	/*
 	 * travel: boots 0-3, each copied to the place.  Boot 0's whole
 	 * copy is scrubbed; boots 1-3, within its day, are not, and each
-	 * builds on a clean base, never read back first.
+	 * builds on a clean base, never read back first.  In at power-on
+	 * and not the boot disk, the place is held at boot 0 until F7's
+	 * accept, which records it; boots 1-3 its record lets in.
 	 */
 	for (k = 0; k < 4; k++)
 		boot(k, WORLD, pass1, "session ab: launched", 0,
 		    k == 0 ? (const char *[]){ "--until",
 		    "session vm3: launched", "--key", "meta_l shift f6",
-		    "--until", F6_SPAWNED, "--until",
-		    "monitor: place: scrubbed",
+		    "--until", F6_SPAWNED, "--key", "meta_l f7", "--wait",
+		    "3", "--key", "a", "--wait", "2", "--type-env",
+		    "SWM_TEST_PASS", "--until", ": accept: yes", "--key",
+		    "esc", "--until", "monitor: place: scrubbed",
 		    "--powerdown", NULL } :
 		    (const char *[]){ "--until", "session vm3: launched",
 		    "--key", "meta_l shift f6", "--until", F6_SPAWNED,
 		    UNTIL_COPIED, "--powerdown", NULL },
 		    k == 0 ? (const char *[]){
+		    "usb: the boot disk: none",
+		    "a disk, not the boot disk: held",
 		    "monitor: points: a point taken",
+		    "panel 7: asking to accept usb", ": accept: yes",
+		    ": its record written",
 		    "monitor: place: copied, whole",
 		    "monitor: place: a scrub is due",
 		    "monitor: place: scrubbed", NULL } : (const char *[]){
-		    "monitor: points: a point taken",
+		    ": recorded: let in", "monitor: points: a point taken",
 		    "monitor: place: copied", NULL },
 		    k == 0 ? (const char *[]){
 		    "monitor: points: this hour's is there",
@@ -3639,27 +3662,22 @@ main(int argc, char *argv[])
 		    "monitor: points: this hour's is there",
 		    "the copy child died", "a scrub is due",
 		    "its base read back whole first", "copied, whole",
-		    NULL });
+		    "panel 7: asking to accept usb", NULL });
 	/*
 	 * hotplug: out at the boot, then in, after the boot's settle.  The
 	 * install proof's box takes a late keyboard (allow_hotplug=1, its
-	 * answer), not a disk: the place waits for F7's accept, which
-	 * records it (the record leg's).
+	 * answer); the place's record, boot 0's, lets it in, no F7.
 	 */
 	boot(4, WORLD, pass1, "session ab: launched", 1, (const char *[]){
 	    "--until", "session vm3: launched", "--key", "meta_l shift f6",
-	    "--wait", "10", "--plug", "--wait", "5", "--key", "meta_l f7",
-	    "--wait", "3", "--key", "a", "--wait", "2", "--type-env",
-	    "SWM_TEST_PASS", UNTIL_COPIED, "--key",
-	    "esc", "--powerdown", NULL }, (const char *[]){
-	    "monitor: points: a point taken",
+	    "--wait", "10", "--plug", UNTIL_COPIED, "--powerdown", NULL },
+	    (const char *[]){ "monitor: points: a point taken",
 	    "runtime hotplug allowed (allow_hotplug=1)",
-	    "qemu_console: the place plugged",
-	    "panel 7: asking to accept usb", ": accept: yes",
-	    ": its record written", "monitor: place: copied",
-	    NULL }, (const char *[]){ "monitor: points: this hour's is there",
-	    "the copy child died", "copied, whole",
-	    "its base read back whole first", NULL });
+	    "qemu_console: the place plugged", ": recorded: let in",
+	    "monitor: place: copied", NULL }, (const char *[]){
+	    "monitor: points: this hour's is there", "the copy child died",
+	    "copied, whole", "its base read back whole first",
+	    "panel 7: asking to accept usb", NULL });
 	/*
 	 * pulled: as the copy begins; the next boot's copy a delta.  The
 	 * place slowed and pulled at the copy's first line: a session starts
@@ -3933,13 +3951,19 @@ main(int argc, char *argv[])
 		say(&boots[13], "the blank place's file system");
 	else {
 		bplace = place2;
+		/* Not rescue's yet: held until F7's accept. */
 		boot(13, RESCUE, pass4, "session rescue: launched", 0,
-		    (const char *[]){ "--wait", "10", "--key", "meta_l f11",
+		    (const char *[]){ "--wait", "10", "--key", "meta_l f7",
+		    "--wait", "3", "--key", "a", "--wait", "2", "--type-env",
+		    "SWM_TEST_PASS", "--until", ": accept: yes", "--key",
+		    "esc", "--wait", "5", "--key", "meta_l f11",
 		    "--key", "p", "--wait", "2", "--key",
 		    "ret", "--wait", "2", "--type-env", "SWM_TEST_PASS",
 		    "--until", "monitor: place: F11: the place is made",
 		    UNTIL_COPIED, "--key", "esc",
 		    "--powerdown", NULL }, (const char *[]){
+		    "a disk, not the boot disk: held",
+		    "panel 7: asking to accept usb", ": accept: yes",
 		    "panel 11: asking for a place",
 		    "monitor: place: F11: the place is made",
 		    "monitor: place: copied, whole", NULL }, (const char *[]){

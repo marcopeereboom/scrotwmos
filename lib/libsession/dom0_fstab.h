@@ -68,6 +68,24 @@ int	dom0_fstab_next(FILE *f, struct dom0_fstab_ent *e);
 int	dom0_boot_part(char *out, size_t outlen);
 
 /*
+ * The disk whose GPT has an entry whose unique GUID is boot -- the ESP
+ * the stub booted from -- into out (PATH_MAX), its sysfs directory, and
+ * its partition table asked of the kernel, on the fd the GPT was read
+ * from, when the kernel has not read it yet: the dom0's kernel reads no
+ * other disk's.  0; -1 not there (yet), or not asked; -2 two disks carry
+ * it: a byte copy of the boot disk is beside it, so the GUID names no
+ * one disk, each is named, at once, and neither is asked.  Only the
+ * disks of this scan are counted: a copy there before the boot disk is
+ * (a disk in the box, its twin booted from a stick a second late) is the
+ * one found, and taken.  The GUID tells the two apart no more than the
+ * key does.  Once taken, the same disk is the answer while it is there,
+ * for the boot: a twin come since changes nothing, so swmdata's disk and
+ * the USB floor's boot disk (usb_floor_boot) are one.  Two said once.
+ * who names the caller in what is said.
+ */
+int	dom0_boot_disk(const char *who, const char *boot, char *out);
+
+/*
  * Resolve e->dev (path or LABEL=) to a device path in out.  0; -1 no such
  * disk in time; -2 more than one with the label (each named, at once).
  * out is written only on 0.  boot (dom0_boot_part, or NULL) is the boot
@@ -75,10 +93,12 @@ int	dom0_boot_part(char *out, size_t outlen);
  * waited for as a missing label is; every other line's, or with boot
  * NULL, the one disk with its label anywhere.  step (or NULL) runs before
  * each look: PID 1 lets in the boot's USB devices with it while it waits
- * for the disk they carry (device_floor_step).
+ * for the disk they carry (device_floor_step).  It says 1 to look, 0 not
+ * yet (the USB floor's boot disk not known: a disk it may still hold is
+ * never mounted), or -2 (two disks carry the boot partition: -2 here).
  */
 int	dom0_fstab_resolve(const struct dom0_fstab_ent *e, const char *boot,
-	    char *out, size_t outlen, void (*step)(void));
+	    char *out, size_t outlen, int (*step)(void));
 
 /*
  * The one block device whose superblock carries label, of kind: an XFS
@@ -160,6 +180,6 @@ int	dom0_mount_of(dev_t dev, char *out, size_t cap);
  * PID 1: mount every plain line, step each look's (dom0_fstab_resolve);
  * crypt lines are the monitor's.
  */
-void	dom0_fstab_mount_plain(void (*step)(void));
+void	dom0_fstab_mount_plain(int (*step)(void));
 
 #endif /* _LIBSESSION_DOM0_FSTAB_H_ */

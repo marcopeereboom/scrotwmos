@@ -175,27 +175,23 @@ gpt_is(const uint8_t *ent, const void *arg)
 	    ((const char *)arg)[sizeof(v) - 1] == '\0');
 }
 
-/*
- * The disk whose GPT has an entry whose unique GUID is boot -- the ESP
- * the stub booted from -- into out (PATH_MAX), its sysfs directory, and
- * its partition table asked of the kernel, on the fd the GPT was read
- * from, when the kernel has not read it yet: the dom0's kernel reads no
- * other disk's.  0; -1 not
- * there (yet), or not asked; -2 two disks carry it: a byte copy of the
- * boot disk is beside it, so the GUID names no one disk, each is named,
- * at once, and neither is asked.  Only the disks of this scan are
- * counted: a copy there before the boot disk is (a disk in the box, its
- * twin booted from a stick a second late) is the one found, and taken.
- * The GUID tells the two apart no more than the key does.
- */
-static int
-boot_disk(const char *who, const char *boot, char *out)
+int
+dom0_boot_disk(const char *who, const char *boot, char *out)
 {
+	static char	 taken[PATH_MAX], taken_of[DOM0_BOOT_PART_LEN];
+	static int	 said;
 	DIR		*d;
 	struct dirent	*e;
 	char		 dir[PATH_MAX], first[NAME_MAX + 1];
 	int		 fd, keep = -1, found = 0, rc = 0;
 
+	/* Taken once: that disk while it is there, a twin come or not. */
+	if (taken[0] != '\0' && strcmp(taken_of, boot) == 0 &&
+	    access(taken, F_OK) == 0) {
+		(void)memcpy(out, taken, sizeof(taken));
+		return (0);
+	}
+	taken[0] = '\0';
 	if ((d = opendir(SYS_BLOCK)) == NULL)
 		return (-1);
 	while ((e = readdir(d)) != NULL) {
@@ -208,17 +204,20 @@ boot_disk(const char *who, const char *boot, char *out)
 			continue;
 		}
 		(void)close(fd);
-		if (found == 2)
+		if (found == 2 && !said)
 			warnx("%s: the boot partition %s: /dev/%s", who, boot,
 			    first);
-		warnx("%s: the boot partition %s: /dev/%s", who, boot,
-		    e->d_name);
+		if (!said)
+			warnx("%s: the boot partition %s: /dev/%s", who, boot,
+			    e->d_name);
 	}
 	(void)closedir(d);
 	if (found > 1) {
 		(void)close(keep);
-		warnx("%s: %d disks carry the boot partition: none taken "
-		    "-- remove all but one", who, found);
+		if (!said)
+			warnx("%s: %d disks carry the boot partition: none "
+			    "taken -- remove all but one", who, found);
+		said = 1;	/* each look again says nothing new */
 		return (-2);
 	}
 	if (found == 0)
@@ -235,7 +234,11 @@ boot_disk(const char *who, const char *boot, char *out)
 	}
 	(void)close(keep);
 	/* What sys_disk_of says of each of its partitions. */
-	return (rc != 0 || realpath(dir, out) == NULL ? -1 : 0);
+	if (rc != 0 || realpath(dir, out) == NULL)
+		return (-1);
+	(void)snprintf(taken, sizeof(taken), "%s", out);
+	(void)snprintf(taken_of, sizeof(taken_of), "%s", boot);
+	return (0);
 }
 
 /* A device's label, its superblock read.  See dom0_fstab.h. */
@@ -354,7 +357,7 @@ dom0_label_dev(const char *who, const char *label, int kind,
 	size_t		 ol = 0;
 	int		 found = 0, rc;
 
-	if (boot != NULL && (rc = boot_disk(who, boot, bdisk)) != 0)
+	if (boot != NULL && (rc = dom0_boot_disk(who, boot, bdisk)) != 0)
 		return (rc);
 	if ((d = opendir(SYS_BLOCK)) == NULL)
 		return (-1);
@@ -418,7 +421,7 @@ dom0_label_dev(const char *who, const char *label, int kind,
 
 int
 dom0_fstab_resolve(const struct dom0_fstab_ent *e, const char *boot,
-    char *out, size_t outlen, void (*step)(void))
+    char *out, size_t outlen, int (*step)(void))
 {
 	const struct timespec	 nap = { 0, DOM0_DISK_STEP_MS * 1000000L };
 	const char		*ask = NULL;
@@ -436,24 +439,34 @@ dom0_fstab_resolve(const struct dom0_fstab_ent *e, const char *boot,
 	 * this world's does not open: taken, it is mapped all the same (the
 	 * mapping checks no key) and its garbage does not mount.  So with the
 	 * boot disk known, swmdata is looked for on it alone, and waited for
-	 * until it comes.  A /srv disk may be any disk: a whole disk, or a
-	 * partition of the boot disk, the one table asked, at each look.  With
-	 * no boot disk named, no table is asked: only a whole disk's file
-	 * system is found.
+	 * until it comes.  A /srv disk is a whole disk let in (a USB one not
+	 * the boot disk only with its record: the USB floor), or a partition
+	 * of the boot disk, the one table asked, at each look.  With no boot
+	 * disk named, no table is asked: only a whole disk's file system is
+	 * found.
 	 */
 	if (strcmp(e->mnt, SESSION_SWMDATA_ROOT) != 0) {
 		ask = boot;
 		boot = NULL;
 	}
 	for (;;) {
-		if (step != NULL)
-			step();
-		if (ask != NULL)
-			(void)boot_disk("dom0 init", ask, bdisk);
-		if ((rc = dom0_label_dev("dom0 init", e->dev + 6, e->crypt ?
-		    DOM0_LABEL_LUKS2 : DOM0_LABEL_XFS, boot,
-		    waited >= DOM0_DISK_WAIT_MS, out, outlen)) == 0)
-			break;
+		/*
+		 * No disk is looked at while the floor may still hold it;
+		 * two disks with the boot partition: two, at once.
+		 */
+		rc = step != NULL ? step() : 1;
+		if (rc == -2)
+			return (-2);
+		if (rc == 0)
+			rc = -1;
+		else {
+			if (ask != NULL)
+				(void)dom0_boot_disk("dom0 init", ask, bdisk);
+			if ((rc = dom0_label_dev("dom0 init", e->dev + 6,
+			    e->crypt ? DOM0_LABEL_LUKS2 : DOM0_LABEL_XFS, boot,
+			    waited >= DOM0_DISK_WAIT_MS, out, outlen)) == 0)
+				break;
+		}
 		if (rc == -2)
 			return (-2);	/* two: named, and no wait mends it */
 		if (waited >= DOM0_DISK_WAIT_MS) {
@@ -526,7 +539,7 @@ dom0_mounted(const char *path)
 }
 
 void
-dom0_fstab_mount_plain(void (*step)(void))
+dom0_fstab_mount_plain(int (*step)(void))
 {
 	struct dom0_fstab_ent	 e;
 	FILE			*ff = fopen(DOM0_FSTAB_PATH, "r");

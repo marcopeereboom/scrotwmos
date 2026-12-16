@@ -36,6 +36,7 @@
 #include "lib/libsession/session_uid.h"	/* SENSE_UID */
 #include "lib/libsession/sysfs.h"	/* sys_usb_under */
 #include "lib/libsession/tb.h"
+#include "lib/libsession/usb_floor.h"
 #include "regress/usb_desc.h"
 #include "tally.h"
 
@@ -3428,6 +3429,215 @@ floor_cases(const char *r)
 	PASS("floor_cases");
 }
 
+/*
+ * port's device as fake_usb makes it, a keyboard, with a disk interface
+ * too (1.1): both in its descriptors.
+ */
+static int
+fake_kbdisk(const char *r, const char *port, const char *pid, int ev)
+{
+	static const unsigned char	ifc[] = { SYS_USB_HID, SYS_USB_DISK };
+	char				rel[PATH_MAX], path[PATH_MAX];
+
+	if (fake_usb(r, port, pid, NULL, ev, "0") != 0)
+		return (-1);
+	(void)snprintf(path, sizeof(path),
+	    "%s/devices/pci0/usb1/%s/descriptors", r, port);
+	if (usb_desc_write(path, 0x00, ifc, 2, 0, 0) != 0)
+		return (-1);
+	(void)snprintf(rel, sizeof(rel), "devices/pci0/usb1/%s/%s:1.1/"
+	    "bInterfaceClass", port, port);
+	if (fake_sys(r, rel, "08") != 0)
+		return (-1);
+	(void)snprintf(rel, sizeof(rel), "devices/pci0/usb1/%s/%s:1.1/"
+	    "authorized", port, port);
+	return (fake_sys(r, rel, "0"));
+}
+
+/* boot_more_cases' records: rec_port's alone, of the classes it has. */
+static const char	*rec_port;
+
+static int
+rec_of(const char *sysroot, const char *port, uint8_t cls[SYS_USB_SET])
+{
+	return (strcmp(port, rec_port) == 0 ? sys_usb_classes(sysroot, port,
+	    cls) != 0 : 1);
+}
+
+/*
+ * The boot disk's edges, a floor of each: the boot disk's port plugged
+ * again (another devnum) is no boot disk; a recorded disk the settle let
+ * in is not held again; with the list full, no disk is let in; a
+ * keyboard's disk interface that does not hold puts the device out
+ * whole, and one that does not go out either is said (-1); a device let
+ * in in part is judged again by a scan, once its record is there.
+ */
+static void
+boot_more_cases(const char *r)
+{
+	struct usb_floor	f;
+	char			sdb[PATH_MAX];
+	size_t			i;
+
+	(void)snprintf(sdb, sizeof(sdb), "%s/devices/pci0/usb1/1-22/1-22:1.0/"
+	    "host0/block/sdb", r);
+	memset(&f, 0, sizeof(f));
+	f.settle = 1;
+	ASSERT(fake_sys(r, "devices/pci0/usb1/1-22/devnum", "5") == 0 &&
+	    usb_floor_boot(&f, r, sdb) == 0 && f.boot_devnum == 5 &&
+	    fake_sys(r, "devices/pci0/usb1/1-22/authorized", "0") == 0 &&
+	    usb_floor_admit(&f, r, "1-22") == USB_SETTLE &&
+	    fake_auth(r, "1-22") == '1' &&
+	    fake_sys(r, "devices/pci0/usb1/1-22/authorized", "0") == 0 &&
+	    fake_sys(r, "devices/pci0/usb1/1-22/devnum", "9") == 0 &&
+	    usb_floor_admit(&f, r, "1-22") == USB_HELD &&
+	    fake_auth(r, "1-22") == '0',
+	    "the boot disk's plug let in again; another plug in its port not");
+
+	memset(&f, 0, sizeof(f));
+	f.settle = 1;
+	f.recorded = rec_of;
+	rec_port = "1-26";
+	ASSERT(fake_usb(r, "1-26", "5596", "D26", 46, "0") == 0 &&
+	    fake_class(r, "1-26", 0x08) == 0 &&
+	    fake_usb(r, "1-27", "5597", "D27", 47, "0") == 0 &&
+	    fake_class(r, "1-27", 0x08) == 0 &&
+	    usb_floor_admit(&f, r, "1-26") == USB_RECORDED &&
+	    usb_floor_admit(&f, r, "1-27") == USB_SETTLE && f.nd == 1 &&
+	    usb_floor_boot(&f, r, NULL) == 0 && fake_auth(r, "1-26") == '1' &&
+	    fake_auth(r, "1-27") == '0',
+	    "a recorded disk is its record's: not held again; another is");
+
+	memset(&f, 0, sizeof(f));
+	f.settle = 1;
+	for (i = 0; i < USB_FLOOR_MAX; i++)
+		(void)snprintf(f.disk[i], sizeof(f.disk[i]), "9-%zu", i + 1);
+	f.nd = USB_FLOOR_MAX;
+	ASSERT(fake_sys(r, "devices/pci0/usb1/1-27/authorized", "0") == 0 &&
+	    usb_floor_admit(&f, r, "1-27") == USB_HELD &&
+	    fake_auth(r, "1-27") == '0',
+	    "the list full: no disk let in, none it could not hold again");
+
+	memset(&f, 0, sizeof(f));
+	f.settle = 1;
+	ASSERT(fake_kbdisk(r, "1-28", "c548", 48) == 0 &&
+	    usb_floor_admit(&f, r, "1-28") == USB_SETTLE &&
+	    unlink("devices/pci0/usb1/1-28/1-28:1.1/authorized") == 0 &&
+	    mkdir("devices/pci0/usb1/1-28/1-28:1.1/authorized", 0755) == 0 &&
+	    usb_floor_boot(&f, r, NULL) == 0 && fake_auth(r, "1-28") == '0',
+	    "a keyboard's disk interface that does not hold: out whole");
+	memset(&f, 0, sizeof(f));
+	f.settle = 1;
+	ASSERT(fake_kbdisk(r, "1-29", "c549", 49) == 0 &&
+	    usb_floor_admit(&f, r, "1-29") == USB_SETTLE &&
+	    unlink("devices/pci0/usb1/1-29/1-29:1.1/authorized") == 0 &&
+	    mkdir("devices/pci0/usb1/1-29/1-29:1.1/authorized", 0755) == 0 &&
+	    unlink("devices/pci0/usb1/1-29/authorized") == 0 &&
+	    mkdir("devices/pci0/usb1/1-29/authorized", 0755) == 0 &&
+	    usb_floor_boot(&f, r, NULL) == -1,
+	    "a disk that goes out neither way: said, -1");
+
+	memset(&f, 0, sizeof(f));
+	f.settle = 1;
+	ASSERT(fake_kbdisk(r, "1-30", "c550", 50) == 0 &&
+	    usb_floor_admit(&f, r, "1-30") == USB_SETTLE &&
+	    usb_floor_boot(&f, r, NULL) == 0 && fake_auth(r, "1-30") == '1' &&
+	    fake_is(r, "devices/pci0/usb1/1-30/1-30:1.1/authorized", "0"),
+	    "no record yet: its disk interface held");
+	f.recorded = rec_of;
+	rec_port = "1-30";
+	ASSERT(usb_floor_scan(&f, r, "test") >= 0 &&
+	    fake_is(r, "devices/pci0/usb1/1-30/1-30:1.1/authorized", "0"),
+	    "a scan with no records opened since: not judged again");
+	f.again = 1;
+	ASSERT(usb_floor_scan(&f, r, "test") >= 0 && f.again == 0 &&
+	    fake_is(r, "devices/pci0/usb1/1-30/1-30:1.1/authorized", "1"),
+	    "its record opened: the next scan judges it again, its disk in");
+}
+
+/*
+ * The boot disk (usb_floor_boot), on a floor of its own, in the settle:
+ * not yet known, each disk is let in; known, every other disk the settle
+ * let in is held again -- a disk whole, a keyboard's disk interface
+ * alone, its keyboard kept in -- and the settle lets in no disk but the
+ * boot disk's device.  None named, or the boot disk inside the box: no
+ * USB disk.  A floor whose boot is known keeps it.
+ */
+static void
+boot_cases(const char *r)
+{
+	struct usb_floor	f, g;
+	char			sdb[PATH_MAX], nvme[PATH_MAX];
+
+	memset(&f, 0, sizeof(f));
+	f.settle = 1;
+	(void)snprintf(sdb, sizeof(sdb), "%s/devices/pci0/usb1/1-22/1-22:1.0/"
+	    "host0/block/sdb", r);
+	(void)snprintf(nvme, sizeof(nvme), "%s/devices/pci0/nvme/nvme0/"
+	    "nvme0n1", r);
+	ASSERT(fake_usb(r, "1-20", "5590", "D20", 40, "0") == 0 &&
+	    fake_class(r, "1-20", 0x08) == 0 &&
+	    fake_kbdisk(r, "1-21", "c540", 41) == 0 &&
+	    fake_usb(r, "1-22", "5592", "D22", 42, "0") == 0 &&
+	    fake_class(r, "1-22", 0x08) == 0 &&
+	    fake_sys(r, "devices/pci0/usb1/1-22/1-22:1.0/host0/block/sdb/"
+	    "size", "1") == 0 &&
+	    fake_sys(r, "devices/pci0/nvme/nvme0/nvme0n1/size", "1") == 0 &&
+	    fake_usb(r, "1-23", "5593", "D23", 43, "0") == 0 &&
+	    fake_class(r, "1-23", 0x08) == 0 &&
+	    fake_kbdisk(r, "1-24", "c544", 44) == 0 &&
+	    fake_usb(r, "1-25", "5595", "D25", 45, "0") == 0 &&
+	    fake_class(r, "1-25", 0x08) == 0, "the fake disks");
+	ASSERT(usb_floor_admit(&f, r, "1-20") == USB_SETTLE &&
+	    usb_floor_admit(&f, r, "1-21") == USB_SETTLE &&
+	    usb_floor_admit(&f, r, "1-22") == USB_SETTLE &&
+	    fake_auth(r, "1-20") == '1' &&
+	    fake_is(r, "devices/pci0/usb1/1-20/1-20:1.0/authorized", "1") &&
+	    fake_is(r, "devices/pci0/usb1/1-21/1-21:1.1/authorized", "1") &&
+	    f.nd == 3, "boot disk not known: the settle lets each disk in");
+	usb_floor_boot(&f, r, sdb);
+	ASSERT(f.boot == USB_BOOT_FOUND && strcmp(f.boot_port, "1-22") == 0 &&
+	    fake_auth(r, "1-20") == '0' && fake_auth(r, "1-21") == '1' &&
+	    fake_is(r, "devices/pci0/usb1/1-21/1-21:1.0/authorized", "1") &&
+	    fake_is(r, "devices/pci0/usb1/1-21/1-21:1.1/authorized", "0") &&
+	    fake_auth(r, "1-22") == '1' &&
+	    fake_is(r, "devices/pci0/usb1/1-22/1-22:1.0/authorized", "1") &&
+	    f.nd == 0, "found on 1-22: the other disk out, the keyboard's "
+	    "disk interface held, its keyboard in, the boot disk in");
+	ASSERT(usb_floor_admit(&f, r, "1-23") == USB_HELD &&
+	    fake_auth(r, "1-23") == '0' &&
+	    usb_floor_admit(&f, r, "1-24") == USB_SETTLE &&
+	    fake_is(r, "devices/pci0/usb1/1-24/1-24:1.0/authorized", "1") &&
+	    fake_is(r, "devices/pci0/usb1/1-24/1-24:1.1/authorized", "0"),
+	    "known: the settle lets in no other disk, a keyboard's HID alone");
+	usb_floor_boot(&f, r, NULL);
+	ASSERT(f.boot == USB_BOOT_FOUND && strcmp(f.boot_port, "1-22") == 0,
+	    "a floor whose boot is known keeps it");
+
+	memset(&g, 0, sizeof(g));
+	g.settle = 1;
+	ASSERT(fake_sys(r, "devices/pci0/usb1/1-25/authorized", "0") == 0 &&
+	    usb_floor_admit(&g, r, "1-25") == USB_SETTLE &&
+	    fake_auth(r, "1-25") == '1', "a second floor: a disk let in");
+	usb_floor_boot(&g, r, NULL);
+	ASSERT(g.boot == USB_BOOT_NONE && fake_auth(r, "1-25") == '0' &&
+	    usb_floor_admit(&g, r, "1-25") == USB_HELD &&
+	    fake_auth(r, "1-25") == '0',
+	    "none named: the disk held again, and held when it comes again");
+	memset(&g, 0, sizeof(g));
+	g.settle = 1;
+	usb_floor_boot(&g, r, nvme);
+	ASSERT(g.boot == USB_BOOT_FOUND && g.boot_port[0] == '\0' &&
+	    usb_floor_admit(&g, r, "1-25") == USB_HELD,
+	    "the boot disk inside: no USB disk let in");
+	memset(&g, 0, sizeof(g));
+	usb_floor_boot(&g, r, "/nonexistent/sda");
+	ASSERT(g.boot == USB_BOOT_NONE,
+	    "a boot disk path that does not resolve: none");
+	boot_more_cases(r);
+	PASS("boot_cases");
+}
+
 /* Counts each device tb_each gives at *arg. */
 static void
 tb_count(struct tb_dev *d, void *arg)
@@ -3574,7 +3784,11 @@ pci_tb_cases(const char *r)
 	    "bus/thunderbolt/devices/domain0/iommu_dma_protection", "1") ==
 	    0 && fake_sys(r, "bus/thunderbolt/devices/domain0/boot_acl",
 	    ",,,,") == 0, "a domain come late");
+	ASSERT(fake_auth(r, "1-3") == '1', "the settle's disk still in");
 	device_settle_close(r);
+	ASSERT(fake_auth(r, "1-3") == '0' && fake_auth(r, "1-9") == '1',
+	    "the settle's close, no boot disk found: the settle's disk held, "
+	    "its keyboard not");
 	tb_cases(r);
 	ASSERT(device_tb_domains(r) == 0,
 	    "level user, DMA protection, an empty boot list: 0");
@@ -3693,6 +3907,7 @@ test_device(void)
 		tally_fail("test_device: a temp dir");
 	else {
 		floor_cases(root);
+		boot_cases(root);
 		pci_tb_cases(root);
 	}
 	(void)chdir(cwd);
@@ -3746,7 +3961,7 @@ test_device_vm(void)
 int
 main(void)
 {
-	tally_plan(105);
+	tally_plan(106);
 	printf("=== helper_wire round-trip tests ===\n");
 
 	test_bus_mode_minimal();

@@ -577,7 +577,8 @@ int	privsep_nic_measure(uint32_t act, const char *addr, uint16_t vendor,
  * their coming and usbcore's default the inside devices alone, then each
  * USB device there judged as one of the boot's while its settle lasts
  * (a hub, the floor's HID and disk interfaces), or as any after: let in
- * or held for F7; 0, or -1 when the hold's writes failed.  The PID 1
+ * or held for F7; 0, or -1 when the hold's writes failed, or a disk not
+ * the boot disk was not held again (usb_floor_boot).  The PID 1
  * scans while it waits for its disks, and once more as the uevents are
  * heard.  device_uevent: a uevent's payload, 1 to re-send it to
  * libudev-zero, 0 not; a USB device's add judged so (boot: in the
@@ -589,8 +590,14 @@ int	privsep_nic_measure(uint32_t act, const char *addr, uint16_t vendor,
  * /proc/cmdline); the functions held, or -1.
  */
 int	device_floor_scan(const char *sysroot);
-/* The box's init's scan of /sys, a disk wait's step (dom0_fstab_resolve). */
-void	device_floor_step(void);
+/*
+ * The box's init's scan of /sys, a disk wait's step (dom0_fstab_resolve):
+ * the boot disk looked for first (dom0_boot_disk; usb_floor_boot).
+ * Whether a disk may be looked at: 1 once the floor knows the boot disk
+ * (or none), or when the box is not the init's; 0 before; -2 while two
+ * disks carry the boot partition (dom0_fstab_resolve's -2).
+ */
+int	device_floor_step(void);
 int	device_uevent(const char *sysroot, const char *buf, size_t len,
 	    int boot);
 /*
@@ -616,7 +623,9 @@ int	device_pci_hold(const char *sysroot);
  */
 int	device_tb_domains(const char *sysroot);
 /*
- * The boot's settle closed: dev.vm's controllers held, the PCI hold
+ * The boot's settle closed: the boot disk, not found by then, none
+ * (usb_floor_boot: each disk the settle let in held again), dev.vm's
+ * controllers held, the PCI hold
  * (device_pci_hold; ALERT_PCI_HOLD when it does not take), the
  * Thunderbolt domains read (device_tb_domains), and each Thunderbolt
  * device in let in or its link taken down.

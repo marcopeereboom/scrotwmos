@@ -764,6 +764,31 @@ sys_usb_ifaces_let(const char *sysroot, const char *port,
 	return (rv);
 }
 
+int
+sys_usb_ifaces_hold(const char *sysroot, const char *port,
+    const uint8_t cls[SYS_USB_SET])
+{
+	struct dirent	*e;
+	DIR		*d;
+	char		 dir[PATH_MAX], p[PATH_MAX], f[PATH_MAX];
+	int		 c, rv = 0;
+
+	if (!sys_usb_port_ok(port) || snprintf(dir, sizeof(dir),
+	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dir) ||
+	    (d = opendir(dir)) == NULL)
+		return (-1);
+	while ((e = readdir(d)) != NULL) {
+		c = usb_iface(dir, port, e->d_name, p, sizeof(p));
+		if (c < 0 || !SYS_USB_HAS(cls, c))
+			continue;
+		if (snprintf(f, sizeof(f), "%s/authorized", p) >=
+		    (int)sizeof(f) || sys_put(f, "0") != 0)
+			rv = -1;
+	}
+	(void)closedir(d);
+	return (rv);
+}
+
 /* A USB device record's attributes, then its strings, in their order. */
 static const char *const	usb_attr[BUS_DEV_ATTRS] = { "idVendor",
 	"idProduct", "bcdDevice", "bDeviceClass", "bDeviceSubClass",

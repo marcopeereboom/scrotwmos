@@ -1458,7 +1458,6 @@ struct f7_usb {
 	char			what[F7_CLASSES];	/* its classes' words */
 	bool			waiting;	/* unauthorized: no driver yet */
 	bool			removed;	/* waiting, F7 put it out */
-	bool			floor;		/* has a keyboard or a disk */
 	bool			part;		/* in, an interface held */
 	unsigned int		devnum;		/* its plug's */
 	uint8_t			set[SYS_USB_SET];	/* its classes, drawn */
@@ -1708,8 +1707,6 @@ f7_sample(void)
 			r->devnum = (unsigned int)strtoul(v, NULL, 10);
 			f7_classes("/sys", de->d_name, r->what,
 			    sizeof(r->what), r->set);
-			r->floor = SYS_USB_HAS(r->set, SYS_USB_HID) ||
-			    SYS_USB_HAS(r->set, SYS_USB_DISK);
 			if (r->waiting)
 				f7_rec_of(r);
 		}
@@ -1909,7 +1906,8 @@ f7_line(char *raw, size_t len, int idx)
 		    "let in in part" : u->tb ? (thunderbolt ?
 		    "Thunderbolt device" : "Thunderbolt off at install") :
 		    u->vm ? "in dev.vm" :
-		    u->floor ? "plugged in after boot" :
+		    SYS_USB_HAS(u->set, SYS_USB_HID) ? "plugged in after boot" :
+		    SYS_USB_HAS(u->set, SYS_USB_DISK) ? "not the boot disk" :
 		    "not a keyboard or a disk", u->changed);
 	} else if (idx == a.in)
 		f7_in_head(raw, len);

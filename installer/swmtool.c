@@ -687,8 +687,12 @@ survey_sys_ok(void)
  * hub, a floor keyboard come again, and the first keyboard of a box with
  * none.  The stick's init runs it at its start, in the background, and
  * looks for the stick's disk until done, a file made when the settle
- * ends, is there: the floor, not the kernel, lets that disk in.  It does
- * not return.
+ * ends, is there: the floor, not the kernel, lets that disk in.  Its
+ * boot disk is never known (USB_BOOT_UNKNOWN), so the settle lets in
+ * each disk there: the stick's own and the install's target.  XXX: the
+ * stick's stub names no partition, and its disk is known by its label
+ * alone, so the floor cannot be told which disk is the stick's.  It
+ * does not return.
  */
 #define FLOOR_SETTLE_S	11
 static __attribute__((noreturn)) void

@@ -169,10 +169,20 @@ usb_let(const char *sysroot, const char *port,
 	if (sys_usb_ifaces_let(sysroot, port, want, &net) != 0) {
 		warnx("usb %s: its interfaces not let in: put out again",
 		    port);
-		(void)sys_put(path, "0");
+		(void)usb_floor_out(sysroot, port);
 		return (-1);
 	}
 	return (0);
+}
+
+int
+usb_floor_out(const char *sysroot, const char *port)
+{
+	char	path[PATH_MAX];
+
+	return (snprintf(path, sizeof(path), "%s/bus/usb/devices/%s/"
+	    "authorized", sysroot, port) >= (int)sizeof(path) ||
+	    sys_put(path, "0") != 0 ? -1 : 0);
 }
 
 /*
@@ -203,18 +213,160 @@ usb_within(const uint8_t have[SYS_USB_SET], const uint8_t want[SYS_USB_SET])
 	return (1);
 }
 
+/* port's index in the settle's disks, or -1. */
+static int
+usb_disk_find(const struct usb_floor *f, const char *port)
+{
+	size_t	i;
+
+	for (i = 0; i < f->nd; i++)
+		if (strcmp(f->disk[i], port) == 0)
+			return ((int)i);
+	return (-1);
+}
+
+/*
+ * dev, a directory under devices (top its first toplen bytes), up to the
+ * USB device that holds it: the first with an idVendor, or "" with
+ * devices reached (not USB).  self: dev is to be that device, 1 if it is
+ * not.  0.
+ */
+static int
+usb_up(char *dev, size_t toplen, int self)
+{
+	char	path[PATH_MAX], *p;
+	int	r;
+
+	while (dev[0] != '\0') {
+		r = snprintf(path, sizeof(path), "%s/idVendor", dev);
+		if (r >= 0 && (size_t)r < sizeof(path) &&
+		    access(path, F_OK) == 0)
+			return (0);
+		if (self || (p = strrchr(dev, '/')) == NULL)
+			return (1);
+		*p = '\0';
+		if (strlen(dev) <= toplen)
+			dev[0] = '\0';		/* devices reached: not USB */
+	}
+	return (0);
+}
+
+/* port's device's number on its bus, each plug's own: 0 when unread. */
+static unsigned long long
+usb_devnum(const char *sysroot, const char *port)
+{
+	char	dir[PATH_MAX];
+
+	return (snprintf(dir, sizeof(dir), "%s/bus/usb/devices/%s", sysroot,
+	    port) >= (int)sizeof(dir) ? 0 : sys_num(dir, "devnum", 0));
+}
+
+/*
+ * Whether the settle may let in port's disk interfaces: the boot disk
+ * not yet known, with room to hold it again once it is (none: no), or
+ * the boot disk's device, the same plug.
+ */
+static int
+usb_boot_may(const struct usb_floor *f, const char *sysroot,
+    const char *port)
+{
+	if (f->boot == USB_BOOT_FOUND)
+		return (f->boot_port[0] != '\0' &&
+		    strcmp(f->boot_port, port) == 0 &&
+		    usb_devnum(sysroot, port) == f->boot_devnum);
+	return (f->boot == USB_BOOT_UNKNOWN && (f->nd < USB_FLOOR_MAX ||
+	    usb_disk_find(f, port) >= 0));
+}
+
+/*
+ * The disk interfaces of port's device held again, a disk the settle let
+ * in that is not the boot disk: its interfaces of that class, or, with no
+ * keyboard on it, the device whole.  One with a record is its own; one
+ * gone is nothing to hold.  0, or -1 when it stays in (said).
+ */
+static int
+usb_disk_hold(struct usb_floor *f, const char *sysroot, const char *port)
+{
+	uint8_t	have[SYS_USB_SET], disk[SYS_USB_SET];
+	char	dir[PATH_MAX];
+
+	if (snprintf(dir, sizeof(dir), "%s/bus/usb/devices/%s", sysroot,
+	    port) >= (int)sizeof(dir) || access(dir, F_OK) != 0)
+		return (0);
+	if (sys_usb_classes(sysroot, port, have) != 0)
+		memset(have, 0, sizeof(have));
+	else if (usb_recorded(f, sysroot, port, have) > 0)
+		return (0);
+	memset(disk, 0, sizeof(disk));
+	SYS_USB_ADD(disk, SYS_USB_DISK);
+	if (SYS_USB_HAS(have, SYS_USB_HID) &&
+	    sys_usb_ifaces_hold(sysroot, port, disk) == 0) {
+		warnx("usb %s: a disk, not the boot disk: its disk held",
+		    port);
+		return (0);
+	}
+	if (usb_floor_out(sysroot, port) != 0) {
+		warnx("usb %s: a disk, not the boot disk: NOT held", port);
+		return (-1);
+	}
+	warnx("usb %s: a disk, not the boot disk: held", port);
+	return (0);
+}
+
+int
+usb_floor_boot(struct usb_floor *f, const char *sysroot, const char *dir)
+{
+	char	path[PATH_MAX], top[PATH_MAX], dev[PATH_MAX], *p;
+	size_t	i, n;
+	int	rv = 0;
+
+	if (f->boot != USB_BOOT_UNKNOWN)
+		return (0);
+	f->boot = USB_BOOT_NONE;
+	f->boot_port[0] = '\0';
+	f->boot_devnum = 0;
+	/* Up from dir to its USB device, if it has one, below devices. */
+	if (dir != NULL && snprintf(path, sizeof(path), "%s/devices",
+	    sysroot) < (int)sizeof(path) && realpath(path, top) != NULL &&
+	    realpath(dir, dev) != NULL) {
+		n = strlen(top);
+		if (strncmp(dev, top, n) == 0 && dev[n] == '/' &&
+		    usb_up(dev, n, 0) == 0) {
+			f->boot = USB_BOOT_FOUND;
+			p = strrchr(dev, '/');
+			/* Under a USB device's port, or inside: "". */
+			if (p != NULL && sys_usb_port_ok(p + 1)) {
+				(void)strlcpy(f->boot_port, p + 1,
+				    sizeof(f->boot_port));
+				f->boot_devnum = usb_devnum(sysroot, p + 1);
+			}
+		}
+	}
+	warnx("usb: the boot disk: %s%s", f->boot == USB_BOOT_NONE ?
+	    "none, no USB disk let in" : f->boot_port[0] == '\0' ?
+	    "inside, no USB disk let in" : "on usb ", f->boot_port);
+	for (i = 0; i < f->nd; i++)
+		if (strcmp(f->disk[i], f->boot_port) != 0 &&
+		    usb_disk_hold(f, sysroot, f->disk[i]) != 0)
+			rv = -1;
+	f->nd = 0;
+	return (rv);
+}
+
 enum usb_why
 usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 {
 	uint8_t		have[SYS_USB_SET], want[SYS_USB_SET];
 	enum usb_why	why;
-	int		recd;
+	int		recd, disk;
 
 	if (!sys_usb_port_ok(port) || sys_usb_classes(sysroot, port,
 	    have) != 0)
 		return (USB_HELD);
 	memset(want, 0, sizeof(want));
 	recd = usb_recorded(f, sysroot, port, have);
+	disk = f->settle && SYS_USB_HAS(have, SYS_USB_DISK) &&
+	    usb_boot_may(f, sysroot, port);
 	if (usb_inside(sysroot, port)) {
 		memset(want, 0xff, sizeof(want));
 		why = USB_INSIDE;
@@ -233,10 +385,10 @@ usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 		SYS_USB_ADD(want, SYS_USB_HUB);
 		why = USB_HUB;
 	} else if (f->settle && (SYS_USB_HAS(have, SYS_USB_HID) ||
-	    SYS_USB_HAS(have, SYS_USB_DISK))) {
+	    (SYS_USB_HAS(have, SYS_USB_DISK) && disk))) {
 		SYS_USB_ADD(want, SYS_USB_HID);
-		/* XXX: every disk there, not the boot disk alone. */
-		SYS_USB_ADD(want, SYS_USB_DISK);
+		if (disk)
+			SYS_USB_ADD(want, SYS_USB_DISK);
 		why = USB_SETTLE;
 	} else if (SYS_USB_HAS(have, SYS_USB_HID) && floor_find(f, sysroot,
 	    port) >= 0) {
@@ -259,6 +411,10 @@ usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 	if (SYS_USB_HAS(have, SYS_USB_HID) && (f->settle ||
 	    why == USB_FIRST))
 		floor_add(f, sysroot, port);
+	if (why == USB_SETTLE && SYS_USB_HAS(have, SYS_USB_DISK) &&
+	    SYS_USB_HAS(want, SYS_USB_DISK) &&
+	    f->boot == USB_BOOT_UNKNOWN && usb_disk_find(f, port) < 0)
+		(void)strlcpy(f->disk[f->nd++], port, sizeof(f->disk[0]));
 	return (why);
 }
 
@@ -281,8 +437,14 @@ usb_floor_scan(struct usb_floor *f, const char *sysroot, const char *who)
 		    (int)sizeof(dir) || sys_line(dir, "authorized", v,
 		    sizeof(v)) != 0)
 			continue;
-		/* One the kernel let in is inside: its interfaces too. */
-		if (strcmp(v, "0") != 0 && !usb_inside(sysroot, de->d_name))
+		/*
+		 * One the kernel let in is inside: its interfaces too.  With
+		 * again, one let in in part is judged again: its record
+		 * opened since an interface of it was held (usb_floor_boot).
+		 */
+		if (strcmp(v, "0") != 0 && !usb_inside(sysroot, de->d_name) &&
+		    (!f->again ||
+		    sys_usb_ifaces_held(sysroot, de->d_name) <= 0))
 			continue;
 		if ((why = usb_floor_admit(f, sysroot, de->d_name)) !=
 		    USB_HELD && strcmp(v, "0") == 0) {
@@ -292,6 +454,7 @@ usb_floor_scan(struct usb_floor *f, const char *sysroot, const char *who)
 		}
 	}
 	(void)closedir(d);
+	f->again = 0;
 	return (f->held ? n : -1);
 }
 
@@ -307,7 +470,7 @@ static int
 usb_dir(const char *sysroot, const char *name, char *ev, size_t evlen,
     char *dev, size_t devlen, size_t *toplen)
 {
-	char	path[PATH_MAX], top[PATH_MAX], real[PATH_MAX], *p;
+	char	path[PATH_MAX], top[PATH_MAX], real[PATH_MAX];
 	int	r, port;
 
 	port = sys_usb_port_ok(name);
@@ -327,19 +490,8 @@ usb_dir(const char *sysroot, const char *name, char *ev, size_t evlen,
 		return (-1);
 	if (strncmp(ev, top, *toplen) != 0 || ev[*toplen] != '/')
 		return (1);
-	while (dev[0] != '\0') {
-		r = snprintf(path, sizeof(path), "%s/idVendor", dev);
-		if (r >= 0 && (size_t)r < sizeof(path) &&
-		    access(path, F_OK) == 0)
-			break;
-		if (port)
-			return (1);	/* a port is the device itself */
-		p = strrchr(dev, '/');
-		*p = '\0';
-		if (strlen(dev) <= *toplen)
-			dev[0] = '\0';		/* devices reached: not USB */
-	}
-	return (0);
+	/* A port is the device itself. */
+	return (usb_up(dev, *toplen, port));
 }
 
 const char *

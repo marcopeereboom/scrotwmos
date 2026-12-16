@@ -59,18 +59,50 @@ void	usb_ident(const struct bus_dev_usb *u, const char *tag,
  * keyboard plugged in after the settle is let in, its HID interfaces,
  * not onto the floor (allow_hotplug).  held:
  * each root hub holds its devices' interfaces at their coming, as the
- * last scan found it.
+ * last scan found it.  boot: whether the boot disk is known
+ * (usb_floor_boot), its USB device's port boot_port ("" for a disk
+ * inside: no USB device's) and that plug's devnum, boot_devnum.  disk:
+ * the devices whose disk interfaces the settle let in while it was not
+ * known, nd of them.  again: the next scan judges again each device let
+ * in in part (its records opened since), then clears it.
  */
 #define USB_FLOOR_MAX	64
+enum usb_boot {
+	USB_BOOT_UNKNOWN,	/* not yet: the settle lets each disk in */
+	USB_BOOT_FOUND,		/* boot_port's alone */
+	USB_BOOT_NONE		/* none named, or not found: no disk */
+};
 struct usb_floor {
 	int			 settle;
 	int			 late;
 	int			 held;
+	int			 again;
 	int			(*recorded)(const char *, const char *,
 				    uint8_t cls[SYS_USB_SET]);
 	size_t			 n;
 	struct usb_ident	 kb[USB_FLOOR_MAX];
+	enum usb_boot		 boot;
+	char			 boot_port[SYS_USB_PORT];
+	unsigned long long	 boot_devnum;
+	size_t			 nd;
+	char			 disk[USB_FLOOR_MAX][SYS_USB_PORT];
 };
+
+/*
+ * The boot disk known: found, its directory under sysroot's devices
+ * (dir: a block device's, or any below its USB device), or none
+ * (dir NULL).  Each disk the settle let in that is not its USB device
+ * has its disk interfaces held again, said; one that has no keyboard on
+ * it is put out whole; one recorded, or gone, is left.  The settle lets
+ * in no other disk from then on, nor the boot disk's port's after a
+ * replug.  Once: a floor whose boot is known keeps it.  0, or -1 when a
+ * disk stays in (its write failed).
+ */
+int	usb_floor_boot(struct usb_floor *, const char *sysroot,
+	    const char *dir);
+
+/* The device at port put out whole: authorized 0.  0, or -1. */
+int	usb_floor_out(const char *sysroot, const char *port);
 
 /*
  * Why a device was let in, or USB_HELD.  usb_why_words: a word or two
@@ -97,7 +129,9 @@ const char	*usb_why_words(enum usb_why);
  *                        but its HID interfaces with no keyboard kept
  *   a hub                its hub interfaces, at any time
  *   on the floor         its HID interfaces
- *   in the settle        its HID and disk interfaces, onto the floor
+ *   in the settle        its HID interfaces, onto the floor, and its
+ *                        disk ones while the boot disk is not known or
+ *                        it is the boot disk's device
  *   no keyboard kept     its HID interfaces, onto the floor: the first
  *                        keyboard that comes to a box with none
  *   late                 its HID interfaces, not onto the floor

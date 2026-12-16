@@ -185,6 +185,13 @@ int	sys_usb_dev(const char *sysroot, const char *port,
 int	sys_usb_classes(const char *sysroot, const char *port,
 	    uint8_t set[SYS_USB_SET]);
 
+/*
+ * The interfaces of cls's classes of the USB device at port held again:
+ * authorized 0, their drivers unbound.  0, or -1 (one not written).
+ */
+int	sys_usb_ifaces_hold(const char *sysroot, const char *port,
+	    const uint8_t cls[SYS_USB_SET]);
+
 /* The interfaces of the USB device at port that are held: n, or -1. */
 int	sys_usb_ifaces_held(const char *sysroot, const char *port);
 

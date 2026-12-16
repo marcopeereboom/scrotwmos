@@ -2664,11 +2664,55 @@ device_rec_has(const char *sysroot, const char *port,
 static struct usb_floor	monitor_floor = { .settle = 1,
 				    .recorded = device_rec_has };
 
-void
+/*
+ * The boot disk looked for (dom0_boot_disk, by the partition the stub
+ * named) and the floor told once it is known (usb_floor_boot): the
+ * settle's other disks held again.  None named: none, at once.  Two
+ * disks with it, or not come yet: asked again, at most each
+ * MONITOR_BOOT_ASK_MS (now: at once), till the settle's close says
+ * none.  0, or -1 when a disk was not held again (monitor_boot_unheld
+ * kept: the next scan says so, ALERT_USB_HOLD).
+ */
+#define MONITOR_BOOT_ASK_MS	500
+static int	monitor_boot_unheld;
+static int	monitor_boot_two;	/* the last ask: two disks carry it */
+
+static int
+device_boot_find(int at_once)
+{
+	static long long	last;
+	char			part[DOM0_BOOT_PART_LEN], disk[PATH_MAX];
+	long long		now = monitor_now_ms();
+	int			rc = 0;
+
+	if (monitor_floor.boot != USB_BOOT_UNKNOWN || (!at_once &&
+	    last != 0 && now - last < MONITOR_BOOT_ASK_MS))
+		return (0);
+	last = now;
+	monitor_boot_two = 0;
+	if (dom0_boot_part(part, sizeof(part)) != 0)
+		rc = usb_floor_boot(&monitor_floor, "/sys", NULL);
+	else if ((rc = dom0_boot_disk("monitor", part, disk)) == 0)
+		rc = usb_floor_boot(&monitor_floor, "/sys", disk);
+	else {
+		monitor_boot_two = rc == -2;
+		rc = 0;		/* not come yet, or two: asked again */
+	}
+	if (rc != 0)
+		monitor_boot_unheld = 1;
+	return (rc);
+}
+
+int
 device_floor_step(void)
 {
-	if (privsep_box_init())
-		(void)device_floor_scan("/sys");
+	if (!privsep_box_init())
+		return (1);
+	(void)device_boot_find(0);
+	(void)device_floor_scan("/sys");
+	if (monitor_floor.boot == USB_BOOT_UNKNOWN)
+		return (monitor_boot_two ? -2 : 0);
+	return (1);
 }
 
 int
@@ -2676,8 +2720,8 @@ device_floor_scan(const char *sysroot)
 {
 	monitor_floor.late = privsep_allow_hotplug;
 	monitor_floor.settle = monitor_boot_until != 0;
-	return (usb_floor_scan(&monitor_floor, sysroot, "monitor") < 0 ? -1 :
-	    0);
+	return (usb_floor_scan(&monitor_floor, sysroot, "monitor") < 0 ||
+	    monitor_boot_unheld ? -1 : 0);
 }
 
 /*
@@ -3037,7 +3081,6 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
 {
 	struct bus_dev_usb	u;
 	struct usb_ident	r;
-	char			path[PATH_MAX];
 	unsigned long		vid, pid;
 	int			on = mode == HELPER_DEVICE_ACCEPT, part;
 
@@ -3058,9 +3101,7 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
 		if (device_rec_put(&u, "usb", device_no_cls, 0) != 0)
 			return (1);
 		usb_floor_drop(&monitor_floor, sysroot, port);
-		return (snprintf(path, sizeof(path),
-		    "%s/bus/usb/devices/%s/authorized", sysroot, port) >=
-		    (int)sizeof(path) || sys_put(path, "0") != 0 ? 1 : 0);
+		return (usb_floor_out(sysroot, port) != 0);
 	}
 	/* Its classes, sys_usb_dev's read (zeros: none). */
 	if (memcmp(u.cls, device_no_cls, sizeof(u.cls)) == 0) {
@@ -4230,6 +4271,14 @@ device_pci_hold(const char *sysroot)
 void
 device_settle_close(const char *sysroot)
 {
+	/* No boot disk found by now: none; every disk the settle let in. */
+	if (monitor_floor.boot == USB_BOOT_UNKNOWN) {
+		warnx("monitor: usb: the boot disk not found by the settle's "
+		    "close");
+		if (usb_floor_boot(&monitor_floor, sysroot, NULL) != 0)
+			mon_async_raise(&monitor_alerts, ALERT_USB_HOLD,
+			    ALERT_OBJ_NONE, NULL, (uint64_t)monitor_now_ms());
+	}
 	if (!devs.nohold)
 		device_devvm_hold(sysroot, privsep_dev_vm);
 	/* Every boot driver bound: a new PCI function waits. */
@@ -12102,7 +12151,7 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 	/* The monitor's own, then each slot's pipes (MONITOR_PFD_N). */
 	struct pollfd		pfd[MONITOR_PFD_N];
 	struct helper_cmd	cmd;
-	long long		quit_deadline_ms, now_ms;
+	long long		quit_deadline_ms, now_ms, settle_now;
 	int			nfds, quit_forwarded, seat_client;
 	int			(*handle)(int);
 	uint64_t		lnow;
@@ -12134,6 +12183,8 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 		device_gpu_read("/sys", "/proc/iomem", "/proc/cmdline");
 	monitor_gpu_dir = monitor_subdir_open(SESSION_GPU_DIR);
 	(void)device_recs_open(monitor_subdir_open(SESSION_USB_DIR));
+	/* The records open: a device let in in part, judged again once. */
+	monitor_floor.again = 1;
 	/* The uplink's consent, the world's: one that does not open is none. */
 	if ((i = monitor_keys_uplink(monitor_gpu_dir, &monitor_uplink_rec)) ==
 	    -1)
@@ -12174,6 +12225,8 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 	if (monitor_time_init) {
 		monitor_boot_until = privsep_allow_hotplug ?
 		    monitor_now_ms() + MONITOR_BOOT_MS : MONITOR_BOOT_WAIT;
+		/* The boot disk looked for first, as each step's. */
+		(void)device_boot_find(1);
 		if (device_floor_scan("/sys") != 0)
 			mon_async_raise(&monitor_alerts, ALERT_USB_HOLD,
 			    ALERT_OBJ_NONE, NULL, (uint64_t)monitor_now_ms());
@@ -12417,9 +12470,19 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 		monitor_time_floor(0);
 		/* The sensors' and batteries' readers, their ends polled. */
 		monitor_sense_tick();
+		/*
+		 * In the settle: the boot disk looked for till it is known,
+		 * a last time at once as the settle ends; one clock read
+		 * for both.
+		 */
+		settle_now = monitor_now_ms();
+		if (monitor_boot_until != 0 && device_boot_find(settle_now >=
+		    monitor_boot_until) != 0)
+			mon_async_raise(&monitor_alerts, ALERT_USB_HOLD,
+			    ALERT_OBJ_NONE, NULL, (uint64_t)settle_now);
 		/* The boot's settle over: the floor is closed, said. */
 		if (monitor_boot_until != 0 &&
-		    monitor_now_ms() >= monitor_boot_until) {
+		    settle_now >= monitor_boot_until) {
 			monitor_boot_until = 0;
 			warnx("monitor: the boot's devices are in; runtime "
 			    "hotplug %s (allow_hotplug=%d)",
