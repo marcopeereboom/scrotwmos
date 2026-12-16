@@ -20,7 +20,8 @@
 # updates everything else, the agent too.
 #
 #   scrotwmd   the static session agent, /opt/scrotwmd/scrotwmd: every
-#              root's
+#              root's; with PipeWire's sink to the monitor's mixer
+#              (share/pipewire/swm-sound.conf), for a container's sound
 #   swmtool    the install and rescue tool, /usr/local/bin/swmtool:
 #              rescue's root's
 #
@@ -73,6 +74,8 @@ define world_repo
     $(call world_repo_no,the time in $(4) is not a number) ;; esac
 rm -rf $(1) $(1).work
 mkdir -p $(1)
+install -D -m 0644 share/pipewire/swm-sound.conf \
+    $(1).work/scrotwmd/usr/share/pipewire/pipewire.conf.d/50-swm-sound.conf
 $(call world_repo_pkg,$(1),scrotwmd,scrotwmos session \
     agent (static),$(2),opt/scrotwmd/scrotwmd,$(4))
 $(call world_repo_pkg,$(1),swmtool,scrotwmos install and \

@@ -20,7 +20,8 @@
  * host's clock, a credit each, about one each 10 ms; yanked, the same.
  * A slot taken twice, or out of range, is refused.  A bad record, or a
  * period past the source's credits, ends the source: its socket closed.
- * mix_end closes it.  check-sound plays a card.
+ * mix_end closes it.  A container's FIFO: drained as its writer writes,
+ * never holding it; mix_end lets it go.  check-sound plays a card.
  */
 
 #include "lib/libsession/mon_mix.h"
@@ -29,9 +30,14 @@
 
 #include <sys/socket.h>
 
+#include <sys/stat.h>
+
 #include <err.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -90,7 +96,7 @@ main(void)
 	int	sv[2], tv[2], k, ok;
 	int64_t	t0;
 
-	tally_plan(9);
+	tally_plan(12);
 	printf("--- test_mon_mix ---\n");
 	if (mix_start("/nonexistent") != 0)
 		errx(1, "no mixer");
@@ -136,5 +142,49 @@ main(void)
 	mix_end(5);
 	tally_check(mix_get(5) == -1 && hung_up(sv[1], 2000),
 	    "mix_end: the source closed");
+
+	/* A container's FIFO: its writer's bytes drained on the clock. */
+	{
+		char		 dir[] = "/tmp/test_mon_mix.XXXXXX", p[64];
+		static uint8_t	 pcm[SND_PERIOD_BYTES * 50];
+		int		 rfd, w;
+		ssize_t		 n;
+		size_t		 off = 0;
+
+		if (mkdtemp(dir) == NULL)
+			err(1, "mkdtemp");
+		(void)snprintf(p, sizeof(p), "%s/sound", dir);
+		if ((rfd = open("/dev/null", O_RDONLY)) < 0)
+			err(1, "/dev/null");
+		tally_check(mix_add_stream(6, rfd, -1) == -1 &&
+		    mix_add_fifo(6, p, getuid(), getgid()) == 0 &&
+		    mix_get(6) == 1,
+		    "a stream source needs its write end; a FIFO made, on");
+		(void)close(rfd);
+		if ((w = open(p, O_WRONLY)) < 0)
+			err(1, "%s", p);
+		t0 = now_ms();
+		/* Half a second of frames, past the FIFO's 64 KiB. */
+		while (off < sizeof(pcm) && now_ms() - t0 < 5000) {
+			if ((n = write(w, pcm + off, sizeof(pcm) - off)) > 0)
+				off += (size_t)n;
+		}
+		tally_check(off == sizeof(pcm),
+		    "its writer never held: half a second of bytes taken, past "
+		    "the FIFO's room");
+		(void)close(w);
+		mix_end(6);
+		/* The thread's poll lets the FIFO go as it wakes. */
+		t0 = now_ms();
+		while ((w = open(p, O_WRONLY | O_NONBLOCK)) >= 0 &&
+		    now_ms() - t0 < 1000) {
+			(void)close(w);
+			(void)usleep(10000);
+		}
+		tally_check(mix_get(6) == -1 && w == -1 && errno == ENXIO,
+		    "mix_end: the FIFO has no reader");
+		(void)unlink(p);
+		(void)rmdir(dir);
+	}
 	return (tally_done());
 }

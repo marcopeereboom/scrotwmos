@@ -600,6 +600,12 @@ const char	*vmm_exit_str(int code);
  */
 const char	*session_end_str(int vm, int code);
 
+/*
+ * A container's sound: the FIFO the monitor binds in, where its
+ * PipeWire's sink writes (share/pipewire/swm-sound.conf).
+ */
+#define SESSION_SOUND_PATH	"/run/swm/sound"
+
 struct session_mount {
 	const char	*src;		/* host path (caller expands ~) */
 	const char	*dst;		/* path inside container */

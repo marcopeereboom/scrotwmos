@@ -25,6 +25,7 @@
 
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 
 #include <err.h>
 #include <errno.h>
@@ -45,6 +46,9 @@
 
 struct mix_src {
 	int		fd;		/* -1: no source */
+	int		wfd;		/* a stream's FIFO's own write end */
+	int		stream;		/* raw bytes, no credits: a container's */
+	uint32_t	fill;		/* a stream's bytes of its next period */
 	int		on;
 	uint32_t	first, n;	/* the periods held, a ring */
 	int16_t		q[SND_WINDOW][SND_PERIOD_FRAMES * SND_CHANNELS];
@@ -76,7 +80,7 @@ now_ns(void)
 static void	src_end(int);
 
 static int
-src_add(int slot, int fd)
+src_add(int slot, int fd, int wfd)
 {
 	struct mix_src	*s;
 
@@ -84,6 +88,9 @@ src_add(int slot, int fd)
 		return (-1);
 	s = &mx.src[slot];
 	s->fd = fd;
+	s->wfd = wfd;
+	s->stream = wfd >= 0;
+	s->fill = 0;
 	s->on = 1;
 	s->first = s->n = 0;
 	return (0);
@@ -95,7 +102,9 @@ src_end(int slot)
 	if (slot < 0 || slot >= MIX_SRC_MAX || mx.src[slot].fd < 0)
 		return;
 	(void)close(mx.src[slot].fd);
-	mx.src[slot].fd = -1;
+	if (mx.src[slot].wfd >= 0)
+		(void)close(mx.src[slot].wfd);
+	mx.src[slot].fd = mx.src[slot].wfd = -1;
 	mx.src[slot].n = 0;
 }
 
@@ -221,11 +230,44 @@ take(int slot)
 
 	s->first = (s->first + 1) % SND_WINDOW;
 	s->n--;
+	if (s->stream)
+		return;
 	c.op = SND_CREDIT;
 	c.n = 1;
 	if (send(s->fd, &c, sizeof(c), MSG_DONTWAIT | MSG_NOSIGNAL) !=
 	    (ssize_t)sizeof(c))
 		src_end(slot);
+}
+
+/*
+ * A stream's bytes, as they came: each whole period held, the oldest
+ * dropped when the window is full (its writer runs on its own clock).
+ * XXX: the container's clock and the card's drift apart; each drift of a
+ * period drops one, or plays a period of silence.
+ */
+static void
+read_stream(int slot)
+{
+	struct mix_src	*s = &mx.src[slot];
+	uint8_t		*at;
+	ssize_t		 r;
+
+	for (;;) {
+		at = (uint8_t *)s->q[(s->first + s->n) % SND_WINDOW] + s->fill;
+		r = read(s->fd, at, SND_PERIOD_BYTES - s->fill);
+		if (r <= 0)
+			return;		/* EAGAIN, or no writer: ours stays */
+		s->fill += (uint32_t)r;
+		if (s->fill < SND_PERIOD_BYTES)
+			continue;
+		s->fill = 0;
+		if (s->n == SND_WINDOW) {
+			memcpy(s->q[s->first], s->q[(s->first + s->n) %
+			    SND_WINDOW], sizeof(s->q[0]));
+			s->first = (s->first + 1) % SND_WINDOW;
+		} else
+			s->n++;
+	}
 }
 
 /* One record from slot's socket: a period held, or the source ended. */
@@ -235,6 +277,10 @@ recv_one(int slot)
 	struct mix_src	*s = &mx.src[slot];
 	ssize_t		 r;
 
+	if (s->stream) {
+		read_stream(slot);
+		return;
+	}
 	r = recv(s->fd, &mx.rec, sizeof(mx.rec), MSG_DONTWAIT);
 	if (r < 0 && (errno == EAGAIN || errno == EINTR))
 		return;
@@ -485,7 +531,7 @@ mix_start(const char *devdir)
 	mx.devdir = devdir;
 	mx.card = mx.pcm = -1;
 	for (i = 0; i < MIX_SRC_MAX; i++)
-		mx.src[i].fd = -1;
+		mx.src[i].fd = mx.src[i].wfd = -1;
 	if (pipe2(mx.wake, O_CLOEXEC | O_NONBLOCK) != 0) {
 		warn("monitor: sound: the mixer's pipe");
 		return (-1);
@@ -503,10 +549,46 @@ mix_add(int slot, int fd)
 	int	rv;
 
 	(void)pthread_mutex_lock(&mx.mtx);
-	rv = src_add(slot, fd);
+	rv = src_add(slot, fd, -1);
 	(void)pthread_mutex_unlock(&mx.mtx);
 	wake();
 	return (rv);
+}
+
+int
+mix_add_stream(int slot, int fd, int wfd)
+{
+	int	rv;
+
+	if (wfd < 0)
+		return (-1);
+	(void)pthread_mutex_lock(&mx.mtx);
+	rv = src_add(slot, fd, wfd);
+	(void)pthread_mutex_unlock(&mx.mtx);
+	wake();
+	return (rv);
+}
+
+int
+mix_add_fifo(int slot, const char *path, uid_t uid, gid_t gid)
+{
+	int	rfd = -1, wfd = -1, e;
+
+	(void)unlink(path);
+	if (mkfifo(path, 0600) == 0 && lchown(path, uid, gid) == 0 &&
+	    (rfd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC |
+	    O_NOFOLLOW)) >= 0 && (wfd = open(path, O_WRONLY | O_NONBLOCK |
+	    O_CLOEXEC | O_NOFOLLOW)) >= 0 && mix_add_stream(slot, rfd,
+	    wfd) == 0)
+		return (0);
+	e = errno;
+	if (rfd >= 0)
+		(void)close(rfd);
+	if (wfd >= 0)
+		(void)close(wfd);
+	(void)unlink(path);
+	errno = e;
+	return (-1);
 }
 
 void

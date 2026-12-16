@@ -152,6 +152,12 @@ struct monitor_port {
 	int		held;
 };
 
+/*
+ * The containers' sound FIFOs (monitor_sound_fifo): root's, 0711, so a
+ * session's uid reaches its own FIFO by name to bind it, and lists none.
+ */
+#define MONITOR_SOUND_DIR	"/run/scrotwm-sound"
+
 /* Monitor-side session tracking. */
 struct monitor_session {
 	char		name[SESSION_NAME_MAX];
@@ -195,6 +201,8 @@ struct monitor_session {
 	 * made with the quiesce's: 0 none.
 	 */
 	int		hot_fd;
+	/* A container's sound FIFO, its host path; "" none. */
+	char		sound[sizeof(MONITOR_SOUND_DIR) + SESSION_NAME_MAX];
 	/*
 	 * Its start held for its home's point (monitor_gate_pair), the
 	 * monitor's end until libtt takes it.  0 none.
@@ -245,6 +253,8 @@ struct monitor_session {
 	 */
 	const char	*cg_stays;
 };
+
+static void	monitor_sound_fifo_gone(struct monitor_session *);
 
 int				privsep_sync_fd = -1;
 int				privsep_async_fd = -1;
@@ -1580,6 +1590,7 @@ monitor_session_release(struct monitor_session *ms)
 		monitor_diskvm_end(ms, 0);
 	/* Its VMM gone: the disks given to it let go, its slot's socket. */
 	mix_end((int)(ms - msessions));
+	monitor_sound_fifo_gone(ms);
 	if (ms->hot_fd > 0) {
 		mon_disk_gone(&monitor_disk, ms->name);
 		(void)close(ms->hot_fd);
@@ -9279,6 +9290,52 @@ monitor_qz_pair(struct monitor_session *ms, struct session_config *cfg)
 	qz_pair_make(ms->name, &ms->qz_fd, &ms->hot_fd, cfg);
 }
 
+/* A container's sound FIFO's host path, by its name: 0, or -1. */
+static int
+monitor_sound_path(const struct monitor_session *ms, char *p, size_t len)
+{
+	return (snprintf(p, len, "%s/%s", MONITOR_SOUND_DIR, ms->name) <
+	    (int)len ? 0 : -1);
+}
+
+/*
+ * A container gets its sound: a FIFO the monitor makes, its session's
+ * own, bound in at SESSION_SOUND_PATH, where its PipeWire's sink writes
+ * (share/pipewire/swm-sound.conf).  The mixer holds its read end, and
+ * its write end so it never reads as hung up.  None made, the container
+ * has no sound and runs.
+ */
+static void
+monitor_sound_fifo(struct monitor_session *ms, struct session_config *cfg)
+{
+	char	p[sizeof(ms->sound)];
+
+	if (cfg->kind != SESSION_KIND_CONTAINER || cfg->run_uid == 0 ||
+	    cfg->rescue || cfg->nmounts >= SESSION_MOUNTS_MAX)
+		return;
+	if ((mkdir(MONITOR_SOUND_DIR, 0711) != 0 && errno != EEXIST) ||
+	    monitor_sound_path(ms, p, sizeof(p)) != 0 ||
+	    mix_add_fifo((int)(ms - msessions), p, cfg->run_uid,
+	    cfg->run_gid) != 0) {
+		warn("monitor: session %s: no sound", ms->name);
+		return;
+	}
+	(void)strlcpy(ms->sound, p, sizeof(ms->sound));
+	cfg->mounts[cfg->nmounts].src = ms->sound;
+	cfg->mounts[cfg->nmounts].dst = SESSION_SOUND_PATH;
+	cfg->mounts[cfg->nmounts++].flags = SESSION_MOUNT_RW;
+}
+
+/* A container's sound FIFO removed at its end. */
+static void
+monitor_sound_fifo_gone(struct monitor_session *ms)
+{
+	if (ms->sound[0] == '\0')
+		return;
+	(void)unlink(ms->sound);
+	ms->sound[0] = '\0';
+}
+
 /*
  * A session VM with a hot-plug slot gets its sound: a SOCK_SEQPACKET
  * pair, the VMM's end given on the slot (HOT_SOUND, not waited for: the
@@ -9699,6 +9756,7 @@ handle_create(int ctl_fd)
 	(void)strlcpy(ms->name, name_copy, sizeof(ms->name));
 	ms->kind = cfg.kind;
 	monitor_qz_pair(ms, &cfg);
+	monitor_sound_fifo(ms, &cfg);
 	monitor_gate_pair(ms, &cfg);
 	monitor_gfx_gpu(&cfg, &gfxgpu, gfxnode, sizeof(gfxnode));
 	if (gfxvm_slot != 0)
