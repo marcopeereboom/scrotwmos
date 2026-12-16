@@ -72,6 +72,7 @@
 #define VSND_NSEGS	64		/* a message's buffers, at most */
 #define VSND_REQ_MAX	64		/* a control request's bytes, at most */
 #define VSND_BUFFER_MAX	(256 * 1024)	/* SET_PARAMS's buffer, at most */
+#define VSND_SAID	8		/* refused requests logged */
 
 #define VSND_CTL	VIRTIO_SND_VQ_CONTROL
 #define VSND_TX		VIRTIO_SND_VQ_TX
@@ -107,6 +108,7 @@ static struct {
 	pthread_t	 th;
 	int		 have_th;
 	int		 wake[2];	/* vsnd_stop -> the thread */
+	int		 said;		/* refusals logged */
 } vs = { .sock = -1, .wake = { -1, -1 } };
 
 static uint64_t
@@ -321,6 +323,13 @@ serve_ctl(struct vm *vm, struct vpci *t)
 		memset(resp, 0, sizeof(resp));
 		h.code = request(vm, req, len, resp + sizeof(h),
 		    (uint32_t)(sizeof(resp) - sizeof(h)), &rlen, &tx);
+		/* A refusal said, the first VSND_SAID: a guest's is its own. */
+		if (h.code != VIRTIO_SND_S_OK && vs.said < VSND_SAID) {
+			vs.said++;
+			warnx("virtio-snd: request 0x%x in state %d: 0x%x",
+			    len >= 4 ? (unsigned)*(const uint32_t *)req : 0,
+			    vs.state, h.code);
+		}
 		memcpy(resp, &h, sizeof(h));
 		rlen += sizeof(h);
 		if (rlen > wlen)
