@@ -253,7 +253,7 @@
 #define HOT_PLAN	4		/* TRAVEL_ONLY=hotdisk: its checks */
 #define DEVVM_PLAN	2		/* TRAVEL_ONLY=devvm: its checks */
 #define DISP_PLAN	6		/* TRAVEL_ONLY=disposable: its checks */
-#define SND_PLAN	4		/* TRAVEL_ONLY=sound: its checks */
+#define SND_PLAN	5		/* TRAVEL_ONLY=sound: its checks */
 #define PLAN		(LOCAL_PLAN + NFS_PLAN + HOT_PLAN + DISP_PLAN + SND_PLAN)
 #define BOOTS		38
 #define QZ_BOOT		27		/* the quiesce's: an hour passes in it */
@@ -353,6 +353,9 @@ static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
 #define SND_YANK	" yanked"
 #define SND_BACK	" given back"
 #define SND_OUTPUT_DOWNS	8
+/* F12's last row, the microphone's: + on for the first session, - off. */
+#define SND_MIC_ON	"monitor: sound: microphone on for "
+#define SND_MIC_OFF	"monitor: sound: microphone off"
 #define SMB_END		24		/* past its last */
 #define BOOT_S		900	/* a boot's deadline: qemu_console's own is 300 */
 #define CMD_S		600	/* a host tool's: a restore reads the copy */
@@ -3415,6 +3418,12 @@ snd_legs(void)
 	    "--within", "30", "--until", SND_YANK,
 	    "--key", "equal",
 	    "--within", "30", "--until", SND_BACK, "--wait", "3",
+	    "--key", "down", "--key", "down", "--key", "down",
+	    "--key", "down", "--key", "down", "--key", "down",
+	    "--key", "equal",
+	    "--within", "30", "--until", SND_MIC_ON, "--wait", "5",
+	    "--key", "minus",
+	    "--within", "30", "--until", SND_MIC_OFF, "--wait", "3",
 	    "--key", "esc", "--wait", "3", "--powerdown", NULL },
 	    (const char *[]){ SND_SET, NULL },
 	    (const char *[]){ "monitor: sound: card 0's",
@@ -3440,6 +3449,12 @@ snd_legs(void)
 	tally_check(log != NULL && occurs(log, SND_YANK) == 1 &&
 	    occurs(log, SND_BACK) == 1 && occurs(log, "no sound") == 0,
 	    "sound: one yank, one given back, every VM with its sound");
+	/* The microphone's row: on, the bar's mark; off, the mark gone. */
+	tally_check(log != NULL && occurs(log, SND_MIC_ON) == 1 &&
+	    occurs(log, SND_MIC_OFF) == 1 && occurs(log, ", marked") == 1 &&
+	    occurs(log, "mic: off, unmarked") == 1,
+	    "sound: F12's microphone row on for a session, the bar marked; "
+	    "off, the mark gone");
 	free(log);
 }
 

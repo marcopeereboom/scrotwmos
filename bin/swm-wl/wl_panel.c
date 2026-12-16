@@ -5636,33 +5636,58 @@ f12_snd_done(int rc, const char *err, void *arg)
 }
 
 /*
- * The monitor asked for the rows, with row (a session's, F12_ROWS on)
- * turned as f12_snd says, or -1 for none: 0, or -1 (one still out).
+ * The monitor asked for the rows, after mode (HELPER_SOUND_*) for the
+ * session name, on: 0, or -1 (one still out).
  */
 static int
-f12_snd_ask(int row)
+f12_snd_send(uint32_t mode, const char *name, uint32_t on)
 {
 	if (privsep_monitor_fd < 0)
 		return (0);
 	if (privsep_async_pending(f12_snd_done))
 		return (-1);
 	memset(&f12_snd_req, 0, sizeof(f12_snd_req));
-	f12_snd_req.mode = HELPER_SOUND_GET;
-	if (row == f12_mic_row(&f12_snd)) {
-		f12_snd_req.mode = HELPER_SOUND_MIC;
-		if (f12_snd.mic > 0)
-			(void)strlcpy(f12_snd_req.row[0].name,
-			    f12_snd.name[f12_snd.mic - 1],
-			    sizeof(f12_snd_req.row[0].name));
-	} else if (row >= F12_ROWS) {
-		f12_snd_req.mode = HELPER_SOUND_SET;
-		(void)strlcpy(f12_snd_req.row[0].name,
-		    f12_snd.name[row - F12_ROWS],
-		    sizeof(f12_snd_req.row[0].name));
-		f12_snd_req.row[0].on = f12_snd.on[row - F12_ROWS];
-	}
+	f12_snd_req.mode = mode;
+	(void)strlcpy(f12_snd_req.row[0].name, name,
+	    sizeof(f12_snd_req.row[0].name));
+	f12_snd_req.row[0].on = on;
 	privsep_async_sound(&f12_snd_req, f12_snd_done, NULL);
 	return (0);
+}
+
+/*
+ * The monitor asked for the rows, with row (a session's, F12_ROWS on)
+ * turned as f12_snd says, or -1 for none: 0, or -1 (one still out).
+ */
+static int
+f12_snd_ask(int row)
+{
+	if (row == f12_mic_row(&f12_snd))
+		return (f12_snd_send(HELPER_SOUND_MIC, f12_snd.mic > 0 ?
+		    f12_snd.name[f12_snd.mic - 1] : "", 0));
+	if (row >= F12_ROWS)
+		return (f12_snd_send(HELPER_SOUND_SET,
+		    f12_snd.name[row - F12_ROWS], f12_snd.on[row - F12_ROWS]));
+	return (f12_snd_send(HELPER_SOUND_GET, "", 0));
+}
+
+/*
+ * The keyboard's mic key, a device's alone: the microphone off, or on
+ * for the session of the focused workspace.  Never on under the lock.
+ */
+void
+panel_mic_key(void)
+{
+	struct swm_region	*r = wscr.base.r_focus;
+	struct swm_session	*ss;
+	char			 name[F12_SND_NAME];
+
+	ss = r != NULL && r->ws != NULL ? ws_spawn_session(r->ws) : NULL;
+	if (f12_mic_key(&f12_snd, ss != NULL ? ss->name : NULL,
+	    session_locked(), name, sizeof(name)) != F12_MIC)
+		warnx("mic key: not on, under the lock or with no session");
+	else if (f12_snd_send(HELPER_SOUND_MIC, name, 0) != 0)
+		warnx("mic key: busy, press again");
 }
 
 /* The microphone on: the rows asked again, its mark with them. */

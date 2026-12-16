@@ -256,6 +256,19 @@ f12_sound_key(struct keys_settings *s, xkb_keysym_t sym)
 }
 
 int
+f12_mic_key(const struct f12_snd *snd, const char *focus, bool locked,
+    char *name, size_t len)
+{
+	name[0] = '\0';
+	if (snd->mic > 0)
+		return (F12_MIC);
+	if (locked || focus == NULL || focus[0] == '\0')
+		return (F12_REFUSED);
+	(void)strlcpy(name, focus, len);
+	return (F12_MIC);
+}
+
+int
 f12_change(struct keys_settings *s, struct f12_snd *snd, int row,
     xkb_keysym_t sym, enum key_trust key, bool real, bool drawn)
 {

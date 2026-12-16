@@ -117,4 +117,13 @@ int	f12_change(struct keys_settings *s, struct f12_snd *snd, int row,
  */
 int	f12_sound_key(struct keys_settings *s, xkb_keysym_t sym);
 
+/*
+ * The mic key, with the microphone as snd says: F12_MIC and in name the
+ * session to turn it on for (focus, the focused workspace's), or "" to
+ * turn it off.  F12_REFUSED to turn it on under the lock (locked) or
+ * with no focus.
+ */
+int	f12_mic_key(const struct f12_snd *snd, const char *focus,
+	    bool locked, char *name, size_t len);
+
 #endif

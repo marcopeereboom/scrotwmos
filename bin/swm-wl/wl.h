@@ -447,6 +447,8 @@ bool	dom0_owns_input(void);
  */
 void	panel_setup(struct wlr_scene_tree *);
 void	panel_cleanup(void);
+/* The mic key: the microphone off, or on for the focused session. */
+void	panel_mic_key(void);
 bool	panel_shown(void);
 bool	panel_on(struct wlr_output *);
 void	panel_toggle(int n, bool real);
@@ -560,11 +562,9 @@ void	panel_the_end(void);
 
 /* --- wl_mic.c ------------------------------------------------------------ */
 
-/* The microphone's mark: above all, the lock too; after the layout. */
-void	mic_setup(struct wlr_scene_tree *);
-void	mic_cleanup(void);
-/* "MIC ON: who" on every output, or no mark for "". */
+/* "MIC ON: who" in the bar, or no mark for "". */
 void	mic_mark(const char *who);
+const char *mic_bar_mark(void);
 
 /* --- wl_bar.c ------------------------------------------------------------ */
 

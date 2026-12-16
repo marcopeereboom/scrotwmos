@@ -5520,12 +5520,18 @@ keyboard_handle_key(struct wl_listener *listener, void *data)
 	 * The volume keys: the onboard sound's volume and mute, on every
 	 * screen and while locked, a device's keys alone.  A key while a
 	 * save is still out, or with the sound off, does nothing; the key
-	 * goes to no session either way.
+	 * goes to no session either way.  The mic key turns the microphone
+	 * off, or on for the focused workspace's session (panel_mic_key).
 	 */
 	if (nsyms == 1 && wlkb->trust != KEY_PROGRAM &&
 	    event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
 		struct keys_settings	ks;
 
+		if (syms[0] == XKB_KEY_XF86AudioMicMute) {
+			panel_mic_key();
+			key_set_pressed(wlkb, event->keycode, true);
+			return;
+		}
 		settings_now(&ks);
 		switch (f12_sound_key(&ks, syms[0])) {
 		case F12_CHANGED:
@@ -11086,8 +11092,6 @@ main(int argc, char **argv)
 	output_layout = wlr_output_layout_create(wl_dpy);
 	if (output_layout == NULL)
 		errx(1, "wlr_output_layout_create failed");
-	/* The microphone's mark: above the panels, every output's. */
-	mic_setup(dom0_tree);
 	scene_layout = wlr_scene_attach_output_layout(scene, output_layout);
 	if (scene_layout == NULL)
 		errx(1, "wlr_scene_attach_output_layout failed");
@@ -11656,7 +11660,6 @@ main(int argc, char **argv)
 	lock_cleanup();
 	panel_cleanup();
 	guru_cleanup();
-	mic_cleanup();
 	xwayland_cleanup();
 	layer_cleanup();
 	bar_cleanup();

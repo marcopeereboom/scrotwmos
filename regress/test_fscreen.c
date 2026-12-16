@@ -1618,6 +1618,21 @@ test_f12(void)
 	    KEY_PROGRAM, true, true) == F12_REFUSED && ss.mic == 2,
 	    "F12: the microphone off, + on for each session, then off; - "
 	    "back; a program's refused");
+	{
+		char	name[F12_SND_NAME];
+
+		ok = f12_mic_key(&ss, "work", true, name, sizeof(name)) ==
+		    F12_MIC && name[0] == '\0';
+		ss.mic = 0;
+		ok = ok && f12_mic_key(&ss, "music", false, name,
+		    sizeof(name)) == F12_MIC && strcmp(name, "music") == 0;
+		ok = ok && f12_mic_key(&ss, "music", true, name,
+		    sizeof(name)) == F12_REFUSED && name[0] == '\0';
+		tally_check(ok && f12_mic_key(&ss, NULL, false, name,
+		    sizeof(name)) == F12_REFUSED, "F12: the mic key turns "
+		    "the microphone off, locked too; on for the focus, never "
+		    "locked or with no focus");
+	}
 	ss.mic = 0;
 	tally_check(f12_change(&s, &ss, F12_ROWS, XKB_KEY_minus, KEY_REAL,
 	    true, true) == F12_SESSION && !ss.on[0] && f12_change(&s, &ss,
@@ -3810,7 +3825,7 @@ main(int argc, char *argv[])
 	while ((ch = getopt(argc, argv, "r")) != -1)
 		if (ch == 'r')
 			print = true;
-	tally_plan(170);
+	tally_plan(171);
 	test_keys();
 	test_help();
 	test_popup();
