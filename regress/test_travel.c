@@ -3893,6 +3893,12 @@ main(int argc, char *argv[])
 	    "--until", F5_SPAWNED, "--key", "meta_l f11", "--wait", "3",
 	    "--key", "u",
 	    "--until", "monitor: points: a point unmounted",
+	    /*
+	     * F11 refuses the share's point while the share's copy or
+	     * scrub runs ("busy"): its copy, after its record lets the
+	     * place in, may still run here.
+	     */
+	    "--until", "monitor: place (share): scrubbed",
 	    "--key", "s", "--wait", "3", "--key", "m", "--until",
 	    "monitor: points: a point of the share mounted in its session",
 	    "--wait", "3", "--key", "u",
