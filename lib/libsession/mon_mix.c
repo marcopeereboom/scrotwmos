@@ -58,7 +58,6 @@ static struct {
 	int		 card;
 	int		 pcm;		/* -1 closed */
 	int		 refused;	/* the open's failure said */
-	uint64_t	 played;	/* the last period with a source's */
 	uint64_t	 tick;		/* the next dropped period */
 	struct mix_src	 src[MIX_SRC_MAX];
 	struct snd_play	 rec;
@@ -252,18 +251,6 @@ recv_one(int slot)
 	s->n++;
 }
 
-/* 1 when a source on has a period. */
-static int
-have_on(void)
-{
-	int	i;
-
-	for (i = 0; i < MIX_SRC_MAX; i++)
-		if (mx.src[i].fd >= 0 && mx.src[i].on && mx.src[i].n > 0)
-			return (1);
-	return (0);
-}
-
 /* 1 when a source the clock takes has a period: yanked, or no card. */
 static int
 have_dropped(void)
@@ -329,23 +316,30 @@ pcm_write(void)
 	return (-1);
 }
 
+/* 1 when the mixer holds a source, on or yanked. */
+static int
+have_src(void)
+{
+	int	i;
+
+	for (i = 0; i < MIX_SRC_MAX; i++)
+		if (mx.src[i].fd >= 0)
+			return (1);
+	return (0);
+}
+
 /*
  * The PCM has room for a period (poll's POLLOUT is avail_min, one
- * period): one mixed, or silence while the sources pause, until
- * MIX_IDLE_MS of none closes it.  A period is taken only with room for
- * it.
+ * period): one mixed, or silence while the sources pause; closed once
+ * the last source is gone.  A period is taken only with room for it.
  */
 static void
-play(uint64_t t)
+play(void)
 {
-	int	data = have_on();
-
-	if (!data && t - mx.played >= MIX_IDLE_MS * 1000000ULL) {
+	if (!have_src()) {
 		pcm_close();
 		return;
 	}
-	if (data)
-		mx.played = t;
 	mix_one();
 	if (pcm_write() < 0) {
 		pcm_close();
@@ -428,14 +422,18 @@ run(const struct pollfd *pfd, int n)
 				break;
 			}
 	}
-	t = now_ns();
-	if (mx.pcm < 0 && mx.card >= 0 && !mx.refused && have_on() &&
-	    pcm_open() == 0) {
-		mx.played = t;
+	/*
+	 * Open while a source is: a codec's wake from its power save takes
+	 * up to a second, and a guest's write with a small buffer fails
+	 * after 100 ms with no period taken (ALSA's wait_for_avail).  So
+	 * the card opens as the session starts, never as it plays.
+	 */
+	if (mx.pcm < 0 && mx.card >= 0 && !mx.refused && have_src() &&
+	    pcm_open() == 0)
 		room = 1;		/* prepared: the whole buffer free */
-	}
-	if (mx.pcm >= 0 && room)
-		play(t);
+	if (mx.pcm >= 0 && (room || !have_src()))
+		play();
+	t = now_ns();
 	drop(t);
 }
 

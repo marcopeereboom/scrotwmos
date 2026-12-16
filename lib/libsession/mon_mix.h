@@ -27,8 +27,10 @@
  *
  * A source that is off (yanked) has its periods taken and dropped on the
  * host's clock: no sample of it plays.  With no card, or the output off,
- * every source is taken that way.  The PCM opens at the first period to
- * play and closes after MIX_IDLE_MS with none.  An underrun is PREPARE
+ * every source is taken that way.  The PCM opens as the first source is
+ * added, plays silence while no source plays, and closes as the last
+ * one ends: a codec's wake takes too long to wait for a period.  An
+ * underrun is PREPARE
  * and on; a card gone is closed, said in the log, and taken as none.
  *
  * A source that sends a bad record, or more than its credits, is ended.
@@ -38,7 +40,6 @@
  */
 
 #define MIX_SRC_MAX	256		/* MONITOR_MAX_SESSIONS */
-#define MIX_IDLE_MS	1000
 
 /*
  * The mixer's thread, the mixer empty, its card none, its nodes under
