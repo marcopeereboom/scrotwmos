@@ -626,9 +626,11 @@ int	vblk_check_fd(int fd, int ro);
 int	vblk_start(struct vm *vm, int fd, int ro, int direct);
 /*
  * The hot-plug slot, empty, and its thread on ctl, the monitor's -H
- * socket (vmm/hot_wire.h).  Before the filter.
+ * socket (vmm/hot_wire.h).  HOT_SOUND's descriptor goes to sound (the
+ * sound device's vsnd_give), or is refused when it is NULL.  Before the
+ * filter.
  */
-int	vblk_hot_start(struct vm *vm, int ctl);
+int	vblk_hot_start(struct vm *vm, int ctl, int (*sound)(int));
 void	vblk_stop(void);
 /* Every request a QueueNotify kicked so far served: a test's barrier. */
 void	vblk_settle(void);
@@ -703,6 +705,17 @@ void	vfio_stop(void);
  * VMM_PCI_TEST=1), on the bus until the VMM ends (pci_stop).
  */
 int	vrng_start(struct vm *vm);
+
+/*
+ * virtio_snd.c — a session VM's sound device on virtio-pci at 00:1f.0,
+ * with -H.  vsnd_give takes the monitor's end of the sound socket
+ * (snd_wire.h), from the hot-plug slot's thread: 0, or an errno.
+ * vsnd_stop, at exit, after the slot's thread: the device's thread
+ * joined, the socket closed.
+ */
+int	vsnd_start(struct vm *vm);
+int	vsnd_give(int fd);
+void	vsnd_stop(void);
 
 /*
  * virtio_net.c — the network device; fd is the launcher's tap, opened,

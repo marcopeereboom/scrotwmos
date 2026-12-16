@@ -1278,7 +1278,8 @@ main(int argc, char **argv)
 		errx(VMM_EXIT_FAILURE, "disk setup failed");
 	if (rodisk >= 0 && vblk_start(&vm, rodisk, 1, 0) != 0)
 		errx(VMM_EXIT_FAILURE, "read-only disk setup failed");
-	if (hot >= 0 && vblk_hot_start(&vm, hot) != 0)
+	if (hot >= 0 && vblk_hot_start(&vm, hot, fuse < 0 ? vsnd_give :
+	    NULL) != 0)
 		errx(VMM_EXIT_FAILURE, "hot-plug slot setup failed");
 
 	/* A share that is not a directory is refused the same way. */
@@ -1318,6 +1319,13 @@ main(int argc, char **argv)
 	 */
 	if (nvfg > 0 && (rv = vfio_start(&vm, vfc, vfg, nvfg)) != 0)
 		exit(rv);
+	/*
+	 * A session VM's sound device, after the GPU's functions, at
+	 * 00:1f.0: the monitor gives its socket on the slot's (-H).  The disk
+	 * VM's slot (-x) is no session's: it gets no sound.
+	 */
+	if (hot >= 0 && fuse < 0 && vsnd_start(&vm) != 0)
+		errx(VMM_EXIT_FAILURE, "sound device setup failed");
 
 	/*
 	 * A tap the launcher opened and routed before it dropped
@@ -1464,6 +1472,7 @@ main(int argc, char **argv)
 	rv = vm_run(&vm);
 	vcon_stop();
 	vblk_stop();
+	vsnd_stop();
 	viofs_stop();
 	vbal_stop();
 	vgpu_stop();

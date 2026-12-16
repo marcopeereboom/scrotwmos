@@ -204,6 +204,7 @@ struct vblk {
 	int		hot;		/* -H: the slot, its fd -1 when empty */
 	int		ctl;		/* -H: the monitor's socket */
 	int		hot_wake[2];	/* -H: vblk_stop -> its thread */
+	int		(*sound)(int);	/* -H: HOT_SOUND's taker, or NULL */
 	pthread_t	hot_t;
 	int		have_hot_t;
 	int		enabled;
@@ -1221,6 +1222,8 @@ hot_ctl(void *arg)
 			r.rc = (uint32_t)hot_give(vb, fd);
 		else if (m.op == HOT_EMPTY && fd < 0)
 			r.rc = (uint32_t)hot_empty(vb);
+		else if (m.op == HOT_SOUND && fd >= 0 && vb->sound != NULL)
+			r.rc = (uint32_t)vb->sound(fd);
 		else
 			r.rc = EPROTO;
 		if (fd >= 0 && r.rc != 0)
@@ -1233,7 +1236,7 @@ hot_ctl(void *arg)
 }
 
 int
-vblk_hot_start(struct vm *vm, int ctl)
+vblk_hot_start(struct vm *vm, int ctl, int (*sound)(int))
 {
 	struct vblk	*vb = &vbs[VB_HOT];
 	int		 rv;
@@ -1247,6 +1250,7 @@ vblk_hot_start(struct vm *vm, int ctl)
 	if (dev_start(vm, vb, VB_HOT) != 0)
 		return (-1);
 	vb->ctl = ctl;
+	vb->sound = sound;
 	if ((rv = vm_io_thread(&vb->hot_t, hot_ctl, vb)) != 0) {
 		warnx("virtio-blk: the slot's thread: %s", strerror(rv));
 		return (-1);

@@ -23,7 +23,7 @@ LDFLAGS += -pthread
 ARCH := $(shell uname -m)
 
 PROG = swm-vmm
-SRCS = main.c kvm.c acpi.c serial.c seccomp_vmm.c virtqueue.c virtio_console.c virtio_blk.c virtio_fs.c virtio_balloon.c virtio_gpu.c virtio_net.c fuse_srv.c pci.c virtio_pci.c virtio_rng.c
+SRCS = main.c kvm.c acpi.c serial.c seccomp_vmm.c virtqueue.c virtio_console.c virtio_blk.c virtio_fs.c virtio_balloon.c virtio_gpu.c virtio_net.c fuse_srv.c pci.c virtio_pci.c virtio_rng.c virtio_snd.c
 SRCS += vfio.c vgfx_trunk.c
 ifeq ($(ARCH),x86_64)
 SRCS += arch_x86_64.c
