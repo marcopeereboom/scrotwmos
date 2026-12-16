@@ -56,6 +56,7 @@
 #include "lib/libsession/mon_place.h"
 #include "lib/libsession/mon_tm.h"
 #include "lib/libsession/mon_sound.h"
+#include "lib/libsession/mon_mix.h"
 #include "lib/libsession/mon_scrub.h"
 #include "lib/libsession/mon_nicm.h"
 #include "lib/libsession/mon_wipe.h"
@@ -1578,6 +1579,7 @@ monitor_session_release(struct monitor_session *ms)
 	if (ms->kind == SESSION_KIND_CONTAINER)
 		monitor_diskvm_end(ms, 0);
 	/* Its VMM gone: the disks given to it let go, its slot's socket. */
+	mix_end((int)(ms - msessions));
 	if (ms->hot_fd > 0) {
 		mon_disk_gone(&monitor_disk, ms->name);
 		(void)close(ms->hot_fd);
@@ -6086,10 +6088,18 @@ handle_settings(int ctl_fd)
 	explicit_bzero(&r, sizeof(r));	/* held the place's keys */
 	if (sfd >= 0)
 		(void)close(sfd);
-	/* The sound as the world's settings say: at the first GET too. */
-	if (why == NULL)
-		mon_sound_apply("/sys", "/dev", device_sound_onboard("/sys",
-		    b.s.sound != KEYS_SET_OFF), &b.s);
+	/*
+	 * The sound as the world's settings say, at the first GET too, and
+	 * the mixer on its card.  Off: the mixer lets the card go first,
+	 * as the card's unbind waits for its last open node.
+	 */
+	if (why == NULL) {
+		if (b.s.sound == KEYS_SET_OFF)
+			mix_card(-1);
+		mix_card(mon_sound_apply("/sys", "/dev",
+		    device_sound_onboard("/sys", b.s.sound != KEYS_SET_OFF),
+		    &b.s));
+	}
 	if (why != NULL) {
 		warnx("monitor: settings: F12 refused: %s", why);
 		send_error(ctl_fd, why);
@@ -9183,6 +9193,32 @@ monitor_qz_pair(struct monitor_session *ms, struct session_config *cfg)
 }
 
 /*
+ * A session VM with a hot-plug slot gets its sound: a SOCK_SEQPACKET
+ * pair, the VMM's end given on the slot (HOT_SOUND, not waited for: the
+ * VMM reads it once it runs), the monitor's to the mixer under the
+ * session's slot.  None made, the VM plays to nothing.  XXX: a
+ * disposable VM has no slot, so it gets no sound.
+ */
+static void
+monitor_sound_give(struct monitor_session *ms)
+{
+	int	sv[2];
+
+	if (ms->hot_fd <= 0)
+		return;
+	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
+		warn("monitor: session %s: no sound", ms->name);
+		return;
+	}
+	if (mon_hot_sound(ms->hot_fd, sv[1]) != 0 ||
+	    mix_add((int)(ms - msessions), sv[0]) != 0) {
+		warnx("monitor: session %s: no sound", ms->name);
+		(void)close(sv[0]);
+	}
+	(void)close(sv[1]);
+}
+
+/*
  * A session whose disk libtt takes points of (monitor_points_disk) waits
  * at its start for the hour's point: a container with its home mounted, a
  * VM before its VMM.  A SOCK_STREAM pair: the session's end point_gate,
@@ -9593,6 +9629,8 @@ handle_create(int ctl_fd)
 		(void)close(cfg.hot_fd);
 		cfg.hot_fd = 0;
 	}
+	if (child_pid > 0)
+		monitor_sound_give(ms);
 	/* The session has its gate's end, or nobody does. */
 	if (cfg.point_gate > 0) {
 		(void)close(cfg.point_gate);
@@ -12064,6 +12102,7 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 	/* The hand-off, on the box's held GPUs. */
 	mon_scrub_init(&monitor_scrub, &monitor_scrub_ops, "/sys", "/dev");
 	mon_disk_init(&monitor_disk);
+	(void)mix_start("/dev");
 	/* Its hot-plug disks' records, and the nodes of their crypts. */
 	monitor_disk.hot_dir = monitor_subdir_open(SESSION_HOTPLUG_DIR);
 	(void)strlcpy(monitor_disk.node_dir, MONITOR_IMAGE_NODE_DIR,

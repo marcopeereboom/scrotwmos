@@ -21,6 +21,7 @@
 #endif
 
 #include "lib/libsession/mon_disk.h"
+#include "lib/libsession/net_rec.h"
 #include "lib/libsession/monitor_keys.h"
 #include "lib/libsession/qz.h"
 #include "lib/libsession/session.h"	/* session_now_ms */
@@ -98,14 +99,7 @@ hot_free(struct mon_hot *e)
 static int
 hot_ask(int vmm, uint32_t op, int fd, int wait)
 {
-	union {
-		struct cmsghdr	h;
-		char		b[CMSG_SPACE(sizeof(int))];
-	}		 c;
 	struct hot_msg	 m, a;
-	struct msghdr	 mh;
-	struct cmsghdr	*cm;
-	struct iovec	 iov;
 	struct pollfd	 p;
 	uint64_t	 end;
 
@@ -113,22 +107,7 @@ hot_ask(int vmm, uint32_t op, int fd, int wait)
 	m.op = op;
 	if (getrandom(&m.nonce, sizeof(m.nonce), 0) != sizeof(m.nonce))
 		return (-1);
-	memset(&mh, 0, sizeof(mh));
-	iov.iov_base = &m;
-	iov.iov_len = sizeof(m);
-	mh.msg_iov = &iov;
-	mh.msg_iovlen = 1;
-	if (fd >= 0) {
-		memset(&c, 0, sizeof(c));
-		mh.msg_control = c.b;
-		mh.msg_controllen = sizeof(c.b);
-		cm = CMSG_FIRSTHDR(&mh);
-		cm->cmsg_level = SOL_SOCKET;
-		cm->cmsg_type = SCM_RIGHTS;
-		cm->cmsg_len = CMSG_LEN(sizeof(int));
-		memcpy(CMSG_DATA(cm), &fd, sizeof(int));
-	}
-	if (sendmsg(vmm, &mh, MSG_NOSIGNAL) != (ssize_t)sizeof(m))
+	if (net_rec_send(vmm, &m, sizeof(m), fd) != 0)
 		return (-1);
 	if (!wait)
 		return (0);
@@ -144,6 +123,12 @@ hot_ask(int vmm, uint32_t op, int fd, int wait)
 			return ((int)a.rc);
 	}
 	return (-1);
+}
+
+int
+mon_hot_sound(int vmm, int fd)
+{
+	return (hot_ask(vmm, HOT_SOUND, fd, 0));
 }
 
 /*

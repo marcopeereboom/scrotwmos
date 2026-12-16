@@ -129,6 +129,12 @@ const char	*mon_disk_eject(struct mon_disk *md, const char *name,
 		    uint64_t seq, const char *who, int qz);
 /* The session who ended: every disk given to it let go, as an eject's. */
 void	mon_disk_gone(struct mon_disk *md, const char *who);
+/*
+ * The VMM on the slot's socket vmm given fd, its end of the session's
+ * sound socket (HOT_SOUND, vmm/snd_wire.h), its answer not waited for:
+ * 0 sent, or -1.
+ */
+int	mon_hot_sound(int vmm, int fd);
 /* 1 when a disk is given to the session who, else 0. */
 int	mon_disk_given(const struct mon_disk *md, const char *who);
 /*

@@ -31,9 +31,10 @@
  * s put to the card of the onboard function addr (NULL: none) under
  * sysroot (/sys) and devdir (/dev): the master's volume and mute, when s
  * has the sound on.  Each failure said in the log, never a value; the
- * box plays on as it was.
+ * box plays on as it was.  The card's number, the mixer's to play on, or
+ * -1 for none: no card, or the sound off.
  */
-void	mon_sound_apply(const char *sysroot, const char *devdir,
+int	mon_sound_apply(const char *sysroot, const char *devdir,
 	    const char *addr, const struct keys_settings *s);
 
 /*

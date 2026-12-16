@@ -153,7 +153,7 @@ sound_card(const char *sysroot, const char *addr)
 	return (card);
 }
 
-void
+int
 mon_sound_apply(const char *sysroot, const char *devdir, const char *addr,
     const struct keys_settings *s)
 {
@@ -162,20 +162,20 @@ mon_sound_apply(const char *sysroot, const char *devdir, const char *addr,
 	int		 card, fd, i, pct;
 
 	if (addr == NULL || s->sound == KEYS_SET_OFF)
-		return;
+		return (-1);
 	/* Just given its driver: its card a moment later. */
 	for (i = 0; (card = sound_card(sysroot, addr)) < 0 &&
 	    i < SOUND_CARD_WAIT_MS / SOUND_CARD_STEP_MS; i++)
 		(void)nanosleep(&ts, NULL);
 	if (card < 0) {
 		warnx("monitor: sound: %s has no card", addr);
-		return;
+		return (-1);
 	}
 	if (snprintf(p, sizeof(p), "%s/snd/controlC%d", devdir, card) >=
 	    (int)sizeof(p) || (fd = open(p, O_RDWR | O_CLOEXEC |
 	    O_NOFOLLOW)) < 0) {
 		warn("monitor: sound: card %d's control", card);
-		return;
+		return (card);
 	}
 	pct = (s->volume != 0 ? s->volume : KEYS_SET_VOLUME_DEFAULT) - 1;
 	if (sound_master(fd, pct, s->mute == KEYS_SET_ON) != 0)
@@ -183,4 +183,5 @@ mon_sound_apply(const char *sysroot, const char *devdir, const char *addr,
 	else
 		warnx("monitor: sound: card %d set", card);
 	(void)close(fd);
+	return (card);
 }
