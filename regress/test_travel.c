@@ -3645,8 +3645,7 @@ main(int argc, char *argv[])
 		    "--key", "meta_l shift f6", "--until", F6_SPAWNED,
 		    UNTIL_COPIED, "--powerdown", NULL },
 		    k == 0 ? (const char *[]){
-		    "usb: the boot disk: none",
-		    "a disk, not the boot disk: held",
+		    "usb: the boot disk: inside", ": record: no",
 		    "monitor: points: a point taken",
 		    "panel 7: asking to accept usb", ": accept: yes",
 		    ": its record written",
@@ -3962,7 +3961,7 @@ main(int argc, char *argv[])
 		    "--until", "monitor: place: F11: the place is made",
 		    UNTIL_COPIED, "--key", "esc",
 		    "--powerdown", NULL }, (const char *[]){
-		    "a disk, not the boot disk: held",
+		    "usb: the boot disk: inside", ": record: no",
 		    "panel 7: asking to accept usb", ": accept: yes",
 		    "panel 11: asking for a place",
 		    "monitor: place: F11: the place is made",
