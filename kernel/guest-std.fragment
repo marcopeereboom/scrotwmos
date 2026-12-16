@@ -27,6 +27,23 @@ CONFIG_VIRTIO_MMIO=y
 CONFIG_VIRTIO_CONSOLE=y
 CONFIG_VIRTIO_BLK=y
 
+# Sound: swm-vmm's virtio-snd (a session VM's, on 00:1f.0), its periods
+# to the dom0 monitor's mixer.  No other card: the base's PCI, HDA, USB
+# and the rest come off, and the sequencer, OSS and the old API too.
+CONFIG_SOUND=y
+CONFIG_SND=y
+CONFIG_SND_VIRTIO=y
+# CONFIG_SND_SEQUENCER is not set
+# CONFIG_SND_OSSEMUL is not set
+# CONFIG_SND_VERBOSE_PROCFS is not set
+# CONFIG_SND_DRIVERS is not set
+# CONFIG_SND_PCI is not set
+# CONFIG_SND_HDA_INTEL is not set
+# CONFIG_SND_USB is not set
+# CONFIG_SND_PCMCIA is not set
+# CONFIG_SND_X86 is not set
+# CONFIG_SND_SOC is not set
+
 # The memory balloon, for free page reporting only: a guest declared
 # generously hands back RAM it is not using, and the host discards it,
 # so the VMM's RSS follows what the guest actually uses.  PAGE_REPORTING
@@ -157,7 +174,6 @@ CONFIG_USER_NS=y
 # CONFIG_BPF_SYSCALL is not set
 # No device behind any of these on this machine.
 # CONFIG_AGP is not set
-# CONFIG_SOUND is not set
 # CONFIG_ETHERNET is not set
 # CONFIG_ATA is not set
 # CONFIG_SCSI is not set
