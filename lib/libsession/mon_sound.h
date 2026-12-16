@@ -44,4 +44,11 @@ int	mon_sound_apply(const char *sysroot, const char *devdir,
  */
 int	sound_master(int fd, int pct, int mute);
 
+/*
+ * The capture switch of card under devdir on (the microphone heard) or
+ * off: 0, or -1 with errno (ENOENT: the card has none).  On sets the
+ * capture's volume to 0 dB first, by the control's dB table.
+ */
+int	sound_capture(const char *devdir, int card, int on);
+
 #endif

@@ -44,6 +44,8 @@ static const char *const	f12_note[] = {
 	"output: onboard or off; off frees the onboard card",
 	"volume: 0 to 100%, in steps of 5; also the volume keys",
 	"a session's row: - yanks its sound, + gives it back",
+	"microphone: + and - step through the sessions, then off; "
+	    "never saved",
 	"also: = and keypad + / -",
 };
 
@@ -82,11 +84,17 @@ f12_on(uint8_t v)
 int
 f12_lines(const struct f12_snd *snd)
 {
-	return (F12_LINES + snd->n);
+	return (F12_LINES + snd->n + 1);
 }
 
 int
 f12_rows(const struct f12_snd *snd)
+{
+	return (F12_ROWS + snd->n + 1);
+}
+
+int
+f12_mic_row(const struct f12_snd *snd)
 {
 	return (F12_ROWS + snd->n);
 }
@@ -115,6 +123,15 @@ f12_line(char *raw, size_t len, int idx, const struct keys_settings *s,
 	if (i < 0 || i == F12_POINTER + 1 || i == F12_SOUND + 3 ||
 	    row >= f12_rows(snd))
 		return;
+	if (row == f12_mic_row(snd)) {
+		if (snd->mic < 1 || snd->mic > snd->n)
+			(void)snprintf(why, sizeof(why), "off");
+		else
+			(void)snprintf(why, sizeof(why), "on for %s",
+			    snd->name[snd->mic - 1]);
+		(void)panel_status(raw, len, "microphone", why);
+		return;
+	}
 	if (row >= F12_ROWS) {
 		(void)panel_status(raw, len, snd->name[row - F12_ROWS],
 		    snd->on[row - F12_ROWS] ? "on" : "off");
@@ -254,6 +271,11 @@ f12_change(struct keys_settings *s, struct f12_snd *snd, int row,
 		return (F12_NONE);
 	if (!panel_may_act(key, KEY_REAL, real, drawn))
 		return (F12_REFUSED);
+	if (row == f12_mic_row(snd)) {
+		/* Off, each session, off: 0 to n, round. */
+		snd->mic = (snd->mic + (dir > 0 ? 1 : snd->n)) % (snd->n + 1);
+		return (F12_MIC);
+	}
 	if (row >= F12_ROWS) {
 		if (row >= f12_rows(snd))
 			return (F12_NONE);

@@ -53,7 +53,8 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		80	/* v80: a dev.vm device's cls;
+#define HELPER_VERSION		81	/* v81: SOUND's MIC;
+					 * v80: a dev.vm device's cls;
 					 * v79: DEVICE's RECORD;
 					 * v78: SOUND, F12's sessions;
 					 * v77: DEVICE's cls, ACCEPT's;
@@ -1113,13 +1114,18 @@ _Static_assert(sizeof(struct helper_settings) == 24,
 /*
  * SOUND: F12's session rows.  GET: each running session with sound (the
  * mixer's sources, mon_mix.h), in slot order, HELPER_SOUND_ROWS at most,
- * each on or yanked.  SET: row[0]'s session on (1) or yanked (0), then
- * the rows as GET's.  The reply a status then a helper_sound; refused, an
- * error string ("no such session with sound", "a request F12 does not
- * make").  A yank is never saved: a session starts on.
+ * each on or yanked, HELPER_SOUND_MIC_ON on the one the microphone is on
+ * for.  SET: row[0]'s session on (1) or yanked (0), then the rows as
+ * GET's.  MIC: the microphone on for row[0]'s session, or off for an
+ * empty name, then the rows as GET's.  The reply a status then a
+ * helper_sound; refused, an error string ("no such session with sound",
+ * "a request F12 does not make").  A yank and the microphone are never
+ * saved: a session starts on, the microphone off.
  */
 #define HELPER_SOUND_GET	1
 #define HELPER_SOUND_SET	2
+#define HELPER_SOUND_MIC	3
+#define HELPER_SOUND_MIC_ON	2	/* in a row's on */
 #define HELPER_SOUND_ROWS	16
 struct helper_sound_row {
 	char			name[SESSION_NAME_MAX];

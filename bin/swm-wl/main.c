@@ -11086,6 +11086,8 @@ main(int argc, char **argv)
 	output_layout = wlr_output_layout_create(wl_dpy);
 	if (output_layout == NULL)
 		errx(1, "wlr_output_layout_create failed");
+	/* The microphone's mark: above the panels, every output's. */
+	mic_setup(dom0_tree);
 	scene_layout = wlr_scene_attach_output_layout(scene, output_layout);
 	if (scene_layout == NULL)
 		errx(1, "wlr_scene_attach_output_layout failed");
@@ -11654,6 +11656,7 @@ main(int argc, char **argv)
 	lock_cleanup();
 	panel_cleanup();
 	guru_cleanup();
+	mic_cleanup();
 	xwayland_cleanup();
 	layer_cleanup();
 	bar_cleanup();

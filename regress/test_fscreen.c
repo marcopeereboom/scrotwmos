@@ -1444,7 +1444,7 @@ f12_body(int at, const char *msg)
 	int	i;
 
 	frame("");
-	for (i = 1; i < F12_LINES; i++) {
+	for (i = 1; i < f12_lines(&ns); i++) {
 		f12_line(raw, sizeof(raw), i, &f12_s, msg, &ns);
 		body(i - 1, raw);
 	}
@@ -1598,12 +1598,31 @@ test_f12(void)
 	f12_line(raw, sizeof(raw), f12_sel_line(F12_ROWS + 1, false), &s, "",
 	    &ss);
 	tally_check(ok && strcmp(raw, "  music           off") == 0 &&
-	    f12_lines(&ss) == F12_LINES + 2 && f12_rows(&ss) == F12_ROWS + 2,
-	    "F12: a row for each session with sound, on or off");
+	    f12_lines(&ss) == F12_LINES + 3 && f12_rows(&ss) == F12_ROWS + 3,
+	    "F12: a row for each session with sound, on or off, and the "
+	    "microphone's");
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_ROWS + 2, false), &s, "",
+	    &ss);
+	ok = strcmp(raw, "  microphone      off") == 0;
+	ok = ok && f12_change(&s, &ss, F12_ROWS + 2, XKB_KEY_plus, KEY_REAL,
+	    true, true) == F12_MIC && ss.mic == 1;
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_ROWS + 2, false), &s, "",
+	    &ss);
+	ok = ok && strcmp(raw, "  microphone      on for work") == 0;
+	ok = ok && f12_change(&s, &ss, F12_ROWS + 2, XKB_KEY_plus, KEY_REAL,
+	    true, true) == F12_MIC && ss.mic == 2 && f12_change(&s, &ss,
+	    F12_ROWS + 2, XKB_KEY_plus, KEY_REAL, true, true) == F12_MIC &&
+	    ss.mic == 0 && f12_change(&s, &ss, F12_ROWS + 2, XKB_KEY_minus,
+	    KEY_REAL, true, true) == F12_MIC && ss.mic == 2;
+	tally_check(ok && f12_change(&s, &ss, F12_ROWS + 2, XKB_KEY_plus,
+	    KEY_PROGRAM, true, true) == F12_REFUSED && ss.mic == 2,
+	    "F12: the microphone off, + on for each session, then off; - "
+	    "back; a program's refused");
+	ss.mic = 0;
 	tally_check(f12_change(&s, &ss, F12_ROWS, XKB_KEY_minus, KEY_REAL,
 	    true, true) == F12_SESSION && !ss.on[0] && f12_change(&s, &ss,
 	    F12_ROWS + 1, XKB_KEY_plus, KEY_REAL, true, true) == F12_SESSION &&
-	    ss.on[1] && f12_change(&s, &ss, F12_ROWS + 2, XKB_KEY_plus,
+	    ss.on[1] && f12_change(&s, &ss, F12_ROWS + 3, XKB_KEY_plus,
 	    KEY_REAL, true, true) == F12_NONE && f12_change(&s, &ss, F12_ROWS,
 	    XKB_KEY_plus, KEY_PROGRAM, true, true) == F12_REFUSED &&
 	    !ss.on[0] && memcmp(&s, &f12_s, sizeof(s)) == 0,
@@ -3791,7 +3810,7 @@ main(int argc, char *argv[])
 	while ((ch = getopt(argc, argv, "r")) != -1)
 		if (ch == 'r')
 			print = true;
-	tally_plan(169);
+	tally_plan(170);
 	test_keys();
 	test_help();
 	test_popup();

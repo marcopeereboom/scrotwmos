@@ -5594,10 +5594,15 @@ static char		f12_msg[PANEL_RAW - PANEL_STATUS_COL -
 			    sizeof("failed: ")];
 /*
  * The sessions with sound, as the monitor last said (HELPER_OP_SOUND):
- * asked as F12 opens, and again as a row is turned, the answer the rows.
+ * asked as F12 opens, and again as a row is turned, the answer the rows
+ * and the microphone's mark.  While the microphone is on, asked again
+ * each F12_MIC_ASK_MS: it goes off as its session ends, and the mark with
+ * it.
  */
+#define F12_MIC_ASK_MS	2000
 static struct f12_snd		f12_snd;
 static struct helper_sound	f12_snd_req;
+static struct wl_event_source	*f12_mic_timer;
 
 /* The monitor's rows: F12's, or why not in the body. */
 static void
@@ -5614,10 +5619,16 @@ f12_snd_done(int rc, const char *err, void *arg)
 		for (i = 0; i < f12_snd_req.n && i < F12_SND_MAX; i++) {
 			(void)strlcpy(f12_snd.name[i], f12_snd_req.row[i].name,
 			    sizeof(f12_snd.name[i]));
-			f12_snd.on[i] = f12_snd_req.row[i].on != 0;
+			f12_snd.on[i] = (f12_snd_req.row[i].on & 1) != 0;
+			if ((f12_snd_req.row[i].on & HELPER_SOUND_MIC_ON) != 0)
+				f12_snd.mic = (int)i + 1;
 		}
 		f12_snd.n = (int)i;
+		mic_mark(f12_snd.mic > 0 ? f12_snd.name[f12_snd.mic - 1] : "");
 	}
+	if (f12_snd.mic > 0 && f12_mic_timer != NULL)
+		(void)wl_event_source_timer_update(f12_mic_timer,
+		    F12_MIC_ASK_MS);
 	if (f12_sel >= f12_rows(&f12_snd))
 		f12_sel = f12_rows(&f12_snd) - 1;
 	if (panel_open == 12)
@@ -5637,7 +5648,13 @@ f12_snd_ask(int row)
 		return (-1);
 	memset(&f12_snd_req, 0, sizeof(f12_snd_req));
 	f12_snd_req.mode = HELPER_SOUND_GET;
-	if (row >= F12_ROWS) {
+	if (row == f12_mic_row(&f12_snd)) {
+		f12_snd_req.mode = HELPER_SOUND_MIC;
+		if (f12_snd.mic > 0)
+			(void)strlcpy(f12_snd_req.row[0].name,
+			    f12_snd.name[f12_snd.mic - 1],
+			    sizeof(f12_snd_req.row[0].name));
+	} else if (row >= F12_ROWS) {
 		f12_snd_req.mode = HELPER_SOUND_SET;
 		(void)strlcpy(f12_snd_req.row[0].name,
 		    f12_snd.name[row - F12_ROWS],
@@ -5645,6 +5662,17 @@ f12_snd_ask(int row)
 		f12_snd_req.row[0].on = f12_snd.on[row - F12_ROWS];
 	}
 	privsep_async_sound(&f12_snd_req, f12_snd_done, NULL);
+	return (0);
+}
+
+/* The microphone on: the rows asked again, its mark with them. */
+static int
+f12_mic_tick(void *data)
+{
+	(void)data;
+	if (f12_snd.mic > 0 && f12_snd_ask(-1) != 0)
+		(void)wl_event_source_timer_update(f12_mic_timer,
+		    F12_MIC_ASK_MS);
 	return (0);
 }
 
@@ -5685,6 +5713,7 @@ f12_key(xkb_keysym_t sym, enum key_trust key)
 		warnx("panel 12: a client's keyboard cannot change a setting");
 		return;
 	case F12_SESSION:
+	case F12_MIC:
 		f12_msg[0] = '\0';
 		if (f12_snd_ask(f12_sel) != 0)
 			(void)strlcpy(f12_msg, "busy, press again",
@@ -8014,6 +8043,8 @@ panel_setup(struct wlr_scene_tree *root)
 		errx(1, "panel_setup: wlr_scene_tree_create failed");
 	if (PANEL_RINGS)
 		f2_arm(true);	/* the graphs' rings, from the start */
+	f12_mic_timer = wl_event_loop_add_timer(
+	    wl_display_get_event_loop(wl_dpy), f12_mic_tick, NULL);
 	/* The screens' password buffers pinned before they hold a byte. */
 	ans_pin(f6q.pw.pass, sizeof(f6q.pw.pass), "panel 6");
 	ans_pin(f7_pop.pw.pass, sizeof(f7_pop.pw.pass), "panel 7");
@@ -8030,6 +8061,9 @@ panel_cleanup(void)
 	if (f2_timer != NULL)
 		wl_event_source_remove(f2_timer);
 	f2_timer = NULL;
+	if (f12_mic_timer != NULL)
+		wl_event_source_remove(f12_mic_timer);
+	f12_mic_timer = NULL;
 	if (sheet != NULL)
 		wlr_scene_node_destroy(&sheet->node);
 	sheet = NULL;

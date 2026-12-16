@@ -558,6 +558,14 @@ void	action_reboot(void);
 void	panel_the_end(void);
 #endif
 
+/* --- wl_mic.c ------------------------------------------------------------ */
+
+/* The microphone's mark: above all, the lock too; after the layout. */
+void	mic_setup(struct wlr_scene_tree *);
+void	mic_cleanup(void);
+/* "MIC ON: who" on every output, or no mark for "". */
+void	mic_mark(const char *who);
+
 /* --- wl_bar.c ------------------------------------------------------------ */
 
 void	bar_setup(struct wlr_scene_tree *);

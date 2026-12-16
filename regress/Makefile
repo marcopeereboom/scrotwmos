@@ -1346,8 +1346,8 @@ $(B)/test_vrng: $(VRNG_SRCS) $(RO)/virtqueue.o ../vmm/virtio_pci.h \
 	$(cmd_cc)
 
 # The monitor's mixer with no card, the test a VMM on a socketpair.
-$(B)/test_mon_mix: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -pthread -o $@ test_mon_mix.c ../lib/libsession/mon_mix.c tally.c
-$(B)/test_mon_mix: test_mon_mix.c ../lib/libsession/mon_mix.c \
+$(B)/test_mon_mix: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -pthread -o $@ test_mon_mix.c ../lib/libsession/mon_mix.c ../lib/libsession/mon_sound.c tally.c
+$(B)/test_mon_mix: test_mon_mix.c ../lib/libsession/mon_mix.c ../lib/libsession/mon_sound.c \
     ../lib/libsession/mon_mix.h ../vmm/snd_wire.h $(MKDEPS) | $(B)
 	$(cmd_cc)
 

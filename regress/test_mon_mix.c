@@ -21,7 +21,9 @@
  * A slot taken twice, or out of range, is refused.  A bad record, or a
  * period past the source's credits, ends the source: its socket closed.
  * mix_end closes it.  A container's FIFO: drained as its writer writes,
- * never holding it; mix_end lets it go.  check-sound plays a card.
+ * never holding it; its microphone's made beside it, its session's own;
+ * mix_end lets it go.  The microphone: on for a source alone, off as that
+ * source ends.  check-sound plays and records a card.
  */
 
 #include "lib/libsession/mon_mix.h"
@@ -96,7 +98,7 @@ main(void)
 	int	sv[2], tv[2], k, ok;
 	int64_t	t0;
 
-	tally_plan(12);
+	tally_plan(19);
 	printf("--- test_mon_mix ---\n");
 	if (mix_start("/nonexistent") != 0)
 		errx(1, "no mixer");
@@ -139,13 +141,22 @@ main(void)
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0)
 		err(1, "socketpair");
 	mix_add(5, sv[0]);
+	tally_check(mix_mic(7) == -1 && mix_mic_get() == -1,
+	    "the microphone refused for a slot with no source");
+	tally_check(mix_mic(5) == 0 && mix_mic_get() == 5,
+	    "the microphone on for a source");
 	mix_end(5);
 	tally_check(mix_get(5) == -1 && hung_up(sv[1], 2000),
 	    "mix_end: the source closed");
+	tally_check(mix_mic_get() == -1,
+	    "the microphone off as its source ends");
+	tally_check(mix_mic(-1) == 0 && mix_mic_get() == -1,
+	    "the microphone off");
 
 	/* A container's FIFO: its writer's bytes drained on the clock. */
 	{
-		char		 dir[] = "/tmp/test_mon_mix.XXXXXX", p[64];
+		char		 dir[] = "/tmp/test_mon_mix.XXXXXX", p[64], m[64];
+		struct stat	 st;
 		static uint8_t	 pcm[SND_PERIOD_BYTES * 50];
 		int		 rfd, w;
 		ssize_t		 n;
@@ -154,12 +165,18 @@ main(void)
 		if (mkdtemp(dir) == NULL)
 			err(1, "mkdtemp");
 		(void)snprintf(p, sizeof(p), "%s/sound", dir);
+		(void)snprintf(m, sizeof(m), "%s/mic", dir);
 		if ((rfd = open("/dev/null", O_RDONLY)) < 0)
 			err(1, "/dev/null");
-		tally_check(mix_add_stream(6, rfd, -1) == -1 &&
-		    mix_add_fifo(6, p, getuid(), getgid()) == 0 &&
+		tally_check(mix_add_stream(6, rfd, -1, -1) == -1 &&
+		    mix_add_fifo(6, p, m, getuid(), getgid()) == 0 &&
 		    mix_get(6) == 1,
 		    "a stream source needs its write end; a FIFO made, on");
+		tally_check(lstat(m, &st) == 0 && S_ISFIFO(st.st_mode) &&
+		    (st.st_mode & 07777) == 0600 && st.st_uid == getuid(),
+		    "its microphone's FIFO made, 0600, its session's");
+		tally_check(mix_mic(6) == 0 && mix_mic_get() == 6,
+		    "the microphone on for a container");
 		(void)close(rfd);
 		if ((w = open(p, O_WRONLY)) < 0)
 			err(1, "%s", p);
@@ -183,7 +200,10 @@ main(void)
 		}
 		tally_check(mix_get(6) == -1 && w == -1 && errno == ENXIO,
 		    "mix_end: the FIFO has no reader");
+		tally_check(mix_mic_get() == -1,
+		    "the microphone off as the container ends");
 		(void)unlink(p);
+		(void)unlink(m);
 		(void)rmdir(dir);
 	}
 	return (tally_done());

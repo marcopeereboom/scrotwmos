@@ -21,6 +21,7 @@
 #define _GNU_SOURCE	/* pipe2 */
 
 #include "lib/libsession/mon_mix.h"
+#include "lib/libsession/mon_sound.h"
 #include "vmm/snd_wire.h"
 
 #include <sys/ioctl.h>
@@ -47,6 +48,7 @@
 struct mix_src {
 	int		fd;		/* -1: no source */
 	int		wfd;		/* a stream's FIFO's own write end */
+	int		mfd;		/* a stream's microphone FIFO, or -1 */
 	int		stream;		/* raw bytes, no credits: a container's */
 	uint32_t	fill;		/* a stream's bytes of its next period */
 	int		on;
@@ -62,9 +64,13 @@ static struct {
 	int		 card;
 	int		 pcm;		/* -1 closed */
 	int		 refused;	/* the open's failure said */
+	int		 mic;		/* the slot it records for, or -1 */
+	int		 cap;		/* the capture PCM, -1 closed */
+	int		 cap_refused;	/* its open's failure said */
 	uint64_t	 tick;		/* the next dropped period */
 	struct mix_src	 src[MIX_SRC_MAX];
 	struct snd_play	 rec;
+	struct snd_play	 heard;		/* a period of the capture, SND_REC */
 	int16_t		 out[SND_PERIOD_FRAMES * SND_CHANNELS];
 } mx;
 
@@ -78,9 +84,10 @@ now_ns(void)
 }
 
 static void	src_end(int);
+static void	cap_close(void);
 
 static int
-src_add(int slot, int fd, int wfd)
+src_add(int slot, int fd, int wfd, int mfd)
 {
 	struct mix_src	*s;
 
@@ -89,6 +96,7 @@ src_add(int slot, int fd, int wfd)
 	s = &mx.src[slot];
 	s->fd = fd;
 	s->wfd = wfd;
+	s->mfd = mfd;
 	s->stream = wfd >= 0;
 	s->fill = 0;
 	s->on = 1;
@@ -104,8 +112,15 @@ src_end(int slot)
 	(void)close(mx.src[slot].fd);
 	if (mx.src[slot].wfd >= 0)
 		(void)close(mx.src[slot].wfd);
-	mx.src[slot].fd = mx.src[slot].wfd = -1;
+	if (mx.src[slot].mfd >= 0)
+		(void)close(mx.src[slot].mfd);
+	mx.src[slot].fd = mx.src[slot].wfd = mx.src[slot].mfd = -1;
 	mx.src[slot].n = 0;
+	/* The microphone goes off with its session: never another's. */
+	if (mx.mic == slot) {
+		mx.mic = -1;
+		cap_close();
+	}
 }
 
 static void
@@ -135,13 +150,26 @@ pcm_close(void)
 }
 
 static void
+cap_close(void)
+{
+	if (mx.cap < 0)
+		return;
+	(void)ioctl(mx.cap, SNDRV_PCM_IOCTL_DROP);
+	(void)close(mx.cap);
+	mx.cap = -1;
+	(void)sound_capture(mx.devdir, mx.card, 0);
+	warnx("monitor: sound: card %d not recording", mx.card);
+}
+
+static void
 card_set(int card)
 {
 	if (card == mx.card)
 		return;
 	pcm_close();
+	cap_close();
 	mx.card = card;
-	mx.refused = 0;
+	mx.refused = mx.cap_refused = 0;
 }
 
 /* The mask m holds bit alone. */
@@ -165,19 +193,19 @@ interval_one(struct snd_interval *i, unsigned int v)
 #define HWI(p, k)	(&(p)->intervals[(k) - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL])
 
 /*
- * The card's PCM open, set to the one format, period and buffer, and
- * prepared: 0, or -1 (said once a card).
+ * The card's PCM, playback (dir 'p') or capture ('c'), open, set to the
+ * one format, period and buffer, and prepared: its fd, or -1.
  */
 static int
-pcm_open(void)
+pcm_setup(char dir)
 {
 	struct snd_pcm_hw_params	hw;
 	struct snd_pcm_sw_params	sw;
 	char				p[PATH_MAX];
-	int				v = SNDRV_PCM_VERSION, k;
+	int				v = SNDRV_PCM_VERSION, k, fd = -1;
 
-	if (snprintf(p, sizeof(p), "%s/snd/pcmC%dD0p", mx.devdir, mx.card) >=
-	    (int)sizeof(p) || (mx.pcm = open(p, O_RDWR | O_NONBLOCK |
+	if (snprintf(p, sizeof(p), "%s/snd/pcmC%dD0%c", mx.devdir, mx.card,
+	    dir) >= (int)sizeof(p) || (fd = open(p, O_RDWR | O_NONBLOCK |
 	    O_CLOEXEC | O_NOFOLLOW)) < 0)
 		goto bad;
 	memset(&hw, 0, sizeof(hw));
@@ -200,25 +228,96 @@ pcm_open(void)
 	hw.rmask = ~0U;
 	memset(&sw, 0, sizeof(sw));
 	sw.avail_min = SND_PERIOD_FRAMES;
-	sw.start_threshold = 2 * SND_PERIOD_FRAMES;
+	sw.start_threshold = dir == 'c' ? 1 : 2 * SND_PERIOD_FRAMES;
 	sw.stop_threshold = MIX_PERIODS * SND_PERIOD_FRAMES;
 	sw.period_step = 1;
 	sw.proto = SNDRV_PCM_VERSION;
-	if (ioctl(mx.pcm, SNDRV_PCM_IOCTL_USER_PVERSION, &v) != 0 ||
-	    ioctl(mx.pcm, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) != 0 ||
-	    ioctl(mx.pcm, SNDRV_PCM_IOCTL_SW_PARAMS, &sw) != 0 ||
-	    ioctl(mx.pcm, SNDRV_PCM_IOCTL_PREPARE) != 0)
+	if (ioctl(fd, SNDRV_PCM_IOCTL_USER_PVERSION, &v) != 0 ||
+	    ioctl(fd, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) != 0 ||
+	    ioctl(fd, SNDRV_PCM_IOCTL_SW_PARAMS, &sw) != 0 ||
+	    ioctl(fd, SNDRV_PCM_IOCTL_PREPARE) != 0 ||
+	    (dir == 'c' && ioctl(fd, SNDRV_PCM_IOCTL_START) != 0))
 		goto bad;
-	warnx("monitor: sound: card %d playing", mx.card);
-	return (0);
+	return (fd);
 bad:
+	k = errno;
+	if (fd >= 0)
+		(void)close(fd);
+	errno = k;
+	return (-1);
+}
+
+/* The playback PCM open and prepared: 0, or -1 (said once a card). */
+static int
+pcm_open(void)
+{
+	if ((mx.pcm = pcm_setup('p')) >= 0) {
+		warnx("monitor: sound: card %d playing", mx.card);
+		return (0);
+	}
 	if (!mx.refused)
 		warn("monitor: sound: card %d's PCM", mx.card);
 	mx.refused = 1;
-	if (mx.pcm >= 0)
-		(void)close(mx.pcm);
-	mx.pcm = -1;
 	return (-1);
+}
+
+/* The capture PCM open and started: 0, or -1 (said once a card). */
+static int
+cap_open(void)
+{
+	/* The codec's capture on: a driver starts it off (no sound in). */
+	if (sound_capture(mx.devdir, mx.card, 1) != 0)
+		warn("monitor: sound: card %d's capture switch", mx.card);
+	if ((mx.cap = pcm_setup('c')) >= 0) {
+		warnx("monitor: sound: card %d recording", mx.card);
+		return (0);
+	}
+	if (!mx.cap_refused)
+		warn("monitor: sound: card %d's capture", mx.card);
+	mx.cap_refused = 1;
+	(void)sound_capture(mx.devdir, mx.card, 0);
+	return (-1);
+}
+
+/*
+ * One period of the capture to the microphone's session, as it came:
+ * a VM's as an SND_REC record, a container's raw into its microphone
+ * FIFO.  A peer with no room loses the period; a VM gone ends it.  An
+ * overrun is PREPARE, START and on; a card gone closes the capture.
+ */
+static void
+hear(void)
+{
+	struct snd_xferi	 x;
+	struct mix_src		*s;
+
+	memset(&x, 0, sizeof(x));
+	x.buf = mx.heard.pcm;
+	x.frames = SND_PERIOD_FRAMES;
+	if (ioctl(mx.cap, SNDRV_PCM_IOCTL_READI_FRAMES, &x) != 0) {
+		if (errno == EAGAIN)
+			return;
+		if (errno == EPIPE && ioctl(mx.cap,
+		    SNDRV_PCM_IOCTL_PREPARE) == 0 && ioctl(mx.cap,
+		    SNDRV_PCM_IOCTL_START) == 0)
+			return;
+		warn("monitor: sound: card %d's capture gone", mx.card);
+		cap_close();
+		mx.cap_refused = 1;
+		return;
+	}
+	if (x.result != SND_PERIOD_FRAMES || mx.mic < 0)
+		return;
+	s = &mx.src[mx.mic];
+	if (s->stream) {
+		/* A period is under PIPE_BUF: it goes whole, or not at all. */
+		if (s->mfd >= 0)
+			(void)write(s->mfd, mx.heard.pcm, SND_PERIOD_BYTES);
+		return;
+	}
+	if (send(s->fd, &mx.heard, sizeof(mx.heard), MSG_DONTWAIT |
+	    MSG_NOSIGNAL) < 0 && errno != EAGAIN && errno != ENOBUFS)
+		src_end(mx.mic);
 }
 
 /* One credit to s: its period taken.  A peer gone ends it. */
@@ -440,6 +539,11 @@ fds(struct pollfd *pfd, int max, int *ms)
 		pfd[n].events = POLLOUT;
 		pfd[n++].revents = 0;
 	}
+	if (mx.cap >= 0 && n < max) {
+		pfd[n].fd = mx.cap;
+		pfd[n].events = POLLIN;
+		pfd[n++].revents = 0;
+	}
 	*ms = -1;
 	if (have_dropped()) {
 		t = now_ns();
@@ -453,13 +557,17 @@ static void
 run(const struct pollfd *pfd, int n)
 {
 	uint64_t	t;
-	int		i, k, room = 0;
+	int		i, k, room = 0, heard = 0;
 
 	for (k = 0; k < n; k++) {
 		if (pfd[k].revents == 0)
 			continue;
 		if (pfd[k].fd == mx.pcm) {
 			room = 1;	/* or its error, which the write says */
+			continue;
+		}
+		if (pfd[k].fd == mx.cap) {
+			heard = 1;	/* or its error, which the read says */
 			continue;
 		}
 		for (i = 0; i < MIX_SRC_MAX; i++)
@@ -479,6 +587,13 @@ run(const struct pollfd *pfd, int n)
 		room = 1;		/* prepared: the whole buffer free */
 	if (mx.pcm >= 0 && (room || !have_src()))
 		play();
+	/* The capture open only while the microphone is on for a session. */
+	if (mx.cap >= 0 && heard)
+		hear();
+	if (mx.cap >= 0 && (mx.mic < 0 || mx.card < 0))
+		cap_close();
+	if (mx.cap < 0 && mx.mic >= 0 && mx.card >= 0 && !mx.cap_refused)
+		(void)cap_open();
 	t = now_ns();
 	drop(t);
 }
@@ -491,14 +606,14 @@ run(const struct pollfd *pfd, int n)
 static void *
 mixer(void *arg)
 {
-	struct pollfd	pfd[MIX_SRC_MAX + 2];
+	struct pollfd	pfd[MIX_SRC_MAX + 3];
 	char		b[64];
 	int		n, ms;
 
 	(void)arg;
 	for (;;) {
 		(void)pthread_mutex_lock(&mx.mtx);
-		n = fds(pfd + 1, MIX_SRC_MAX + 1, &ms);
+		n = fds(pfd + 1, MIX_SRC_MAX + 2, &ms);
 		(void)pthread_mutex_unlock(&mx.mtx);
 		pfd[0].fd = mx.wake[0];
 		pfd[0].events = POLLIN;
@@ -529,9 +644,11 @@ mix_start(const char *devdir)
 	memset(&mx, 0, sizeof(mx));
 	(void)pthread_mutex_init(&mx.mtx, NULL);
 	mx.devdir = devdir;
-	mx.card = mx.pcm = -1;
+	mx.card = mx.pcm = mx.cap = mx.mic = -1;
+	mx.heard.op = SND_REC;
+	mx.heard.frames = SND_PERIOD_FRAMES;
 	for (i = 0; i < MIX_SRC_MAX; i++)
-		mx.src[i].fd = mx.src[i].wfd = -1;
+		mx.src[i].fd = mx.src[i].wfd = mx.src[i].mfd = -1;
 	if (pipe2(mx.wake, O_CLOEXEC | O_NONBLOCK) != 0) {
 		warn("monitor: sound: the mixer's pipe");
 		return (-1);
@@ -549,44 +666,58 @@ mix_add(int slot, int fd)
 	int	rv;
 
 	(void)pthread_mutex_lock(&mx.mtx);
-	rv = src_add(slot, fd, -1);
+	rv = src_add(slot, fd, -1, -1);
 	(void)pthread_mutex_unlock(&mx.mtx);
 	wake();
 	return (rv);
 }
 
 int
-mix_add_stream(int slot, int fd, int wfd)
+mix_add_stream(int slot, int fd, int wfd, int mfd)
 {
 	int	rv;
 
 	if (wfd < 0)
 		return (-1);
 	(void)pthread_mutex_lock(&mx.mtx);
-	rv = src_add(slot, fd, wfd);
+	rv = src_add(slot, fd, wfd, mfd);
 	(void)pthread_mutex_unlock(&mx.mtx);
 	wake();
 	return (rv);
 }
 
-int
-mix_add_fifo(int slot, const char *path, uid_t uid, gid_t gid)
+/* A FIFO made at path, its session's own (uid, gid, 0600): 0, or -1. */
+static int
+fifo_make(const char *path, uid_t uid, gid_t gid)
 {
-	int	rfd = -1, wfd = -1, e;
-
 	(void)unlink(path);
-	if (mkfifo(path, 0600) == 0 && lchown(path, uid, gid) == 0 &&
+	if (mkfifo(path, 0600) == 0 && lchown(path, uid, gid) == 0)
+		return (0);
+	return (-1);
+}
+
+int
+mix_add_fifo(int slot, const char *path, const char *mic, uid_t uid,
+    gid_t gid)
+{
+	int	rfd = -1, wfd = -1, mfd = -1, e;
+
+	if (fifo_make(path, uid, gid) == 0 && fifo_make(mic, uid, gid) == 0 &&
 	    (rfd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC |
 	    O_NOFOLLOW)) >= 0 && (wfd = open(path, O_WRONLY | O_NONBLOCK |
-	    O_CLOEXEC | O_NOFOLLOW)) >= 0 && mix_add_stream(slot, rfd,
-	    wfd) == 0)
+	    O_CLOEXEC | O_NOFOLLOW)) >= 0 && (mfd = open(mic, O_RDWR |
+	    O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)) >= 0 &&
+	    mix_add_stream(slot, rfd, wfd, mfd) == 0)
 		return (0);
 	e = errno;
 	if (rfd >= 0)
 		(void)close(rfd);
 	if (wfd >= 0)
 		(void)close(wfd);
+	if (mfd >= 0)
+		(void)close(mfd);
 	(void)unlink(path);
+	(void)unlink(mic);
 	errno = e;
 	return (-1);
 }
@@ -616,6 +747,50 @@ mix_get(int slot)
 
 	(void)pthread_mutex_lock(&mx.mtx);
 	rv = src_get(slot);
+	(void)pthread_mutex_unlock(&mx.mtx);
+	return (rv);
+}
+
+/*
+ * The microphone FIFO's periods no reader took: the ones from before the
+ * microphone was on for it.  Read off through the mixer's own end.
+ */
+static void
+mic_flush(struct mix_src *s)
+{
+	uint8_t	b[SND_PERIOD_BYTES];
+
+	while (s->mfd >= 0 && read(s->mfd, b, sizeof(b)) > 0)
+		;
+}
+
+int
+mix_mic(int slot)
+{
+	int	rv = 0;
+
+	(void)pthread_mutex_lock(&mx.mtx);
+	if (slot >= 0 && (slot >= MIX_SRC_MAX || mx.src[slot].fd < 0))
+		rv = -1;
+	else if (slot != mx.mic) {
+		cap_close();
+		mx.mic = slot;
+		mx.cap_refused = 0;
+		if (slot >= 0)
+			mic_flush(&mx.src[slot]);
+	}
+	(void)pthread_mutex_unlock(&mx.mtx);
+	wake();
+	return (rv);
+}
+
+int
+mix_mic_get(void)
+{
+	int	rv;
+
+	(void)pthread_mutex_lock(&mx.mtx);
+	rv = mx.mic;
 	(void)pthread_mutex_unlock(&mx.mtx);
 	return (rv);
 }

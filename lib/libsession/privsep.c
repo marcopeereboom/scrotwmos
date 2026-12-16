@@ -157,6 +157,7 @@ struct monitor_port {
  * session's uid reaches its own FIFO by name to bind it, and lists none.
  */
 #define MONITOR_SOUND_DIR	"/run/scrotwm-sound"
+#define MONITOR_MIC_DIR		MONITOR_SOUND_DIR "/mic"
 
 /* Monitor-side session tracking. */
 struct monitor_session {
@@ -203,6 +204,7 @@ struct monitor_session {
 	int		hot_fd;
 	/* A container's sound FIFO, its host path; "" none. */
 	char		sound[sizeof(MONITOR_SOUND_DIR) + SESSION_NAME_MAX];
+	char		mic[sizeof(MONITOR_MIC_DIR) + SESSION_NAME_MAX];
 	/*
 	 * Its start held for its home's point (monitor_gate_pair), the
 	 * monitor's end until libtt takes it.  0 none.
@@ -6222,17 +6224,27 @@ handle_sound(int ctl_fd)
 	if (readn(ctl_fd, &b, sizeof(b)) != 0)
 		return (-1);	/* the stream is dead */
 	b.row[0].name[sizeof(b.row[0].name) - 1] = '\0';
-	if ((b.mode != HELPER_SOUND_GET && b.mode != HELPER_SOUND_SET) ||
+	if ((b.mode != HELPER_SOUND_GET && b.mode != HELPER_SOUND_SET &&
+	    b.mode != HELPER_SOUND_MIC) ||
 	    (b.mode == HELPER_SOUND_SET && b.row[0].on > 1))
 		why = "a request F12 does not make";
-	else if (b.mode == HELPER_SOUND_SET) {
+	else if (b.mode != HELPER_SOUND_GET) {
 		for (i = 0; i < MONITOR_MAX_SESSIONS && slot < 0; i++)
 			if (msessions[i].active && strcmp(msessions[i].name,
 			    b.row[0].name) == 0 && mix_get(i) >= 0)
 				slot = i;
-		if (slot < 0)
+		if (b.mode == HELPER_SOUND_MIC && b.row[0].name[0] == '\0') {
+			if (mix_mic(-1) == 0)
+				warnx("monitor: sound: microphone off");
+		} else if (slot < 0)
 			why = "no such session with sound";
-		else {
+		else if (b.mode == HELPER_SOUND_MIC) {
+			if (mix_mic(slot) != 0)
+				why = "no such session with sound";
+			else
+				warnx("monitor: sound: microphone on for %s",
+				    msessions[slot].name);
+		} else {
 			mix_set(slot, (int)b.row[0].on);
 			warnx("monitor: sound: %s %s", msessions[slot].name,
 			    b.row[0].on ? "given back" : "yanked");
@@ -6250,7 +6262,8 @@ handle_sound(int ctl_fd)
 			continue;
 		(void)strlcpy(b.row[b.n].name, msessions[i].name,
 		    sizeof(b.row[b.n].name));
-		b.row[b.n++].on = (uint32_t)mix_get(i);
+		b.row[b.n++].on = (uint32_t)mix_get(i) |
+		    (mix_mic_get() == i ? HELPER_SOUND_MIC_ON : 0);
 	}
 	return (send_record(ctl_fd, &b, sizeof(b)));
 }
@@ -9339,50 +9352,51 @@ monitor_qz_pair(struct monitor_session *ms, struct session_config *cfg)
 	qz_pair_make(ms->name, &ms->qz_fd, &ms->hot_fd, cfg);
 }
 
-/* A container's sound FIFO's host path, by its name: 0, or -1. */
-static int
-monitor_sound_path(const struct monitor_session *ms, char *p, size_t len)
-{
-	return (snprintf(p, len, "%s/%s", MONITOR_SOUND_DIR, ms->name) <
-	    (int)len ? 0 : -1);
-}
-
 /*
- * A container gets its sound: a FIFO the monitor makes, its session's
- * own, bound in at SESSION_SOUND_PATH, where its PipeWire's sink writes
- * (share/pipewire/swm-sound.conf).  The mixer holds its read end, and
- * its write end so it never reads as hung up.  None made, the container
- * has no sound and runs.
+ * A container gets its sound: two FIFOs the monitor makes, its session's
+ * own, by its name.  One bound in at SESSION_SOUND_PATH, where its
+ * PipeWire's sink writes; one at SESSION_MIC_PATH, where its source
+ * reads (share/pipewire/swm-sound.conf).  The mixer holds their ends, so
+ * neither reads as hung up.  None made, the container has no sound and
+ * runs.
  */
 static void
 monitor_sound_fifo(struct monitor_session *ms, struct session_config *cfg)
 {
-	char	p[sizeof(ms->sound)];
+	char	p[sizeof(ms->sound)], m[sizeof(ms->mic)];
 
 	if (cfg->kind != SESSION_KIND_CONTAINER || cfg->run_uid == 0 ||
-	    cfg->rescue || cfg->nmounts >= SESSION_MOUNTS_MAX)
+	    cfg->rescue || cfg->nmounts + 2 > SESSION_MOUNTS_MAX)
 		return;
 	if ((mkdir(MONITOR_SOUND_DIR, 0711) != 0 && errno != EEXIST) ||
-	    monitor_sound_path(ms, p, sizeof(p)) != 0 ||
-	    mix_add_fifo((int)(ms - msessions), p, cfg->run_uid,
+	    (mkdir(MONITOR_MIC_DIR, 0711) != 0 && errno != EEXIST) ||
+	    snprintf(p, sizeof(p), "%s/%s", MONITOR_SOUND_DIR, ms->name) >=
+	    (int)sizeof(p) || snprintf(m, sizeof(m), "%s/%s",
+	    MONITOR_MIC_DIR, ms->name) >= (int)sizeof(m) ||
+	    mix_add_fifo((int)(ms - msessions), p, m, cfg->run_uid,
 	    cfg->run_gid) != 0) {
 		warn("monitor: session %s: no sound", ms->name);
 		return;
 	}
 	(void)strlcpy(ms->sound, p, sizeof(ms->sound));
+	(void)strlcpy(ms->mic, m, sizeof(ms->mic));
 	cfg->mounts[cfg->nmounts].src = ms->sound;
 	cfg->mounts[cfg->nmounts].dst = SESSION_SOUND_PATH;
 	cfg->mounts[cfg->nmounts++].flags = SESSION_MOUNT_RW;
+	cfg->mounts[cfg->nmounts].src = ms->mic;
+	cfg->mounts[cfg->nmounts].dst = SESSION_MIC_PATH;
+	cfg->mounts[cfg->nmounts++].flags = SESSION_MOUNT_RW;
 }
 
-/* A container's sound FIFO removed at its end. */
+/* A container's sound FIFOs removed at its end. */
 static void
 monitor_sound_fifo_gone(struct monitor_session *ms)
 {
-	if (ms->sound[0] == '\0')
-		return;
-	(void)unlink(ms->sound);
-	ms->sound[0] = '\0';
+	if (ms->sound[0] != '\0')
+		(void)unlink(ms->sound);
+	if (ms->mic[0] != '\0')
+		(void)unlink(ms->mic);
+	ms->sound[0] = ms->mic[0] = '\0';
 }
 
 /*

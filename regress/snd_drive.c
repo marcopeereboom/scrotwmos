@@ -167,8 +167,9 @@ ct_run(void)
 	cfg.bus_fd = -1;
 	cfg.daemon_path = "/bin/ct_tone";
 	cfg.argv = argv;
-	if (mix_add_fifo(SD_SLOT, SD_SOUND_DIR "/ct", cfg.run_uid,
-	    cfg.run_gid) != 0) {
+	(void)mkdir(SD_SOUND_DIR "/mic", 0711);
+	if (mix_add_fifo(SD_SLOT, SD_SOUND_DIR "/ct", SD_SOUND_DIR "/mic/ct",
+	    cfg.run_uid, cfg.run_gid) != 0) {
 		printf("sndinit: FAIL no FIFO: %s\n", strerror(errno));
 		return (-1);
 	}

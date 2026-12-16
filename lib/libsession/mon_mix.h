@@ -34,6 +34,12 @@
  * underrun is PREPARE
  * and on; a card gone is closed, said in the log, and taken as none.
  *
+ * The microphone is on for one source at most (mix_mic).  While it is,
+ * and there is a card, the card's capture is open, and each period of it
+ * goes to that source: a VM's as an SND_REC record, a container's into
+ * its microphone FIFO.  With it off, the capture is closed and no source
+ * gets a period: a VM records silence.  It goes off as its source ends.
+ *
  * A source that sends a bad record, or more than its credits, is ended.
  * The mixer is a thread of the monitor's own: the monitor's loop can
  * wait seconds (an unlock's bcrypt, a disk's answer), and the card's
@@ -56,21 +62,30 @@ int	mix_add(int slot, int fd);
  * Slot's source a stream (a container's): fd the read end of its FIFO,
  * raw S16_LE 48 kHz stereo, its writer's own pace, no credits; wfd the
  * FIFO's write end, the mixer's to hold, so the FIFO never reads as
- * hung up while the container's writer is away.  0, or -1.
+ * hung up while the container's writer is away; mfd its microphone
+ * FIFO, open both ways for the same reason, or -1.  0, or -1.
  */
-int	mix_add_stream(int slot, int fd, int wfd);
+int	mix_add_stream(int slot, int fd, int wfd, int mfd);
 /*
- * Slot's source a FIFO made at path, its session's own (uid, gid, 0600),
- * any old one there removed first: mix_add_stream on its two ends.  0, or
- * -1 with errno, nothing left made.
+ * Slot's source a FIFO made at path, and its microphone's at mic, each
+ * its session's own (uid, gid, 0600), any old one there removed first:
+ * mix_add_stream on their ends.  0, or -1 with errno, nothing left made.
  */
-int	mix_add_fifo(int slot, const char *path, uid_t uid, gid_t gid);
+int	mix_add_fifo(int slot, const char *path, const char *mic, uid_t uid,
+	    gid_t gid);
 /* Slot's source closed and gone. */
 void	mix_end(int slot);
 /* Slot's source on (1) or yanked (0). */
 void	mix_set(int slot, int on);
 /* Slot's source: 1 on, 0 yanked, -1 none. */
 int	mix_get(int slot);
+/*
+ * The microphone on for slot's source, or off for -1; never saved.  0,
+ * or -1 (no source at slot): the microphone as it was.
+ */
+int	mix_mic(int slot);
+/* The slot the microphone is on for, or -1. */
+int	mix_mic_get(void);
 /* The card the mix plays on, N, or -1 for none (the output off). */
 void	mix_card(int card);
 

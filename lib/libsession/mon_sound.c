@@ -35,6 +35,7 @@
 #include <unistd.h>
 
 #include <sound/asound.h>
+#include <sound/tlv.h>
 
 /* The controls read at a time; an HD Audio card has a hundred or so. */
 #define SOUND_CTLS		128
@@ -44,6 +45,10 @@
 
 #define SOUND_MASTER_VOLUME	"Master Playback Volume"
 #define SOUND_MASTER_SWITCH	"Master Playback Switch"
+#define SOUND_CAPTURE_SWITCH	"Capture Switch"
+#define SOUND_CAPTURE_VOLUME	"Capture Volume"
+
+static int	sound_switch(int, const struct snd_ctl_elem_id *, int);
 
 /* The mixer control named name, index 0, into *id: 0, or -1 (ENOENT). */
 static int
@@ -110,8 +115,19 @@ sound_master(int fd, int pct, int mute)
 			v.value.integer.value[i] = lo;
 		return (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &v));
 	}
+	return (sound_switch(fd, &id, !mute));
+}
+
+/* The boolean control id on every channel, or off: 0, or -1. */
+static int
+sound_switch(int fd, const struct snd_ctl_elem_id *id, int on)
+{
+	struct snd_ctl_elem_info	info;
+	struct snd_ctl_elem_value	v;
+	unsigned int			i;
+
 	memset(&info, 0, sizeof(info));
-	info.id = id;
+	info.id = *id;
 	if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_INFO, &info) != 0)
 		return (-1);
 	if (info.type != SNDRV_CTL_ELEM_TYPE_BOOLEAN || info.count == 0 ||
@@ -121,10 +137,94 @@ sound_master(int fd, int pct, int mute)
 		return (-1);
 	}
 	memset(&v, 0, sizeof(v));
-	v.id = id;
+	v.id = *id;
 	for (i = 0; i < info.count; i++)
-		v.value.integer.value[i] = !mute;
+		v.value.integer.value[i] = on != 0;
 	return (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &v));
+}
+
+/*
+ * The value of the volume control id (lo to hi) at 0 dB, by its dB
+ * table: a scale's or a min and max's.  hi when it has none, or 0 dB is
+ * past its top: a codec's amp with no table is 0 dB at its top.
+ */
+static long
+sound_unity(int fd, const struct snd_ctl_elem_id *id, long lo, long hi)
+{
+	struct {
+		struct snd_ctl_tlv	h;
+		unsigned int		w[8];
+	}			t;
+	long			min, step, max, v = hi;
+
+	memset(&t, 0, sizeof(t));
+	t.h.numid = id->numid;
+	t.h.length = sizeof(t.w);
+	if (ioctl(fd, SNDRV_CTL_IOCTL_TLV_READ, &t) != 0 || t.w[1] < 8)
+		return (hi);
+	min = (int)t.w[2];		/* 0.01 dB */
+	switch (t.w[0]) {
+	case SNDRV_CTL_TLVT_DB_SCALE:
+		step = t.w[3] & SNDRV_CTL_TLVD_DB_SCALE_MASK;
+		if (step > 0 && min < 0)
+			v = lo + (-min + step / 2) / step;
+		break;
+	case SNDRV_CTL_TLVT_DB_MINMAX:
+	case SNDRV_CTL_TLVT_DB_MINMAX_MUTE:
+		max = (int)t.w[3];
+		if (max > min && min < 0 && max > 0)
+			v = lo + (hi - lo) * -min / (max - min);
+		break;
+	}
+	return (v < lo ? lo : v > hi ? hi : v);
+}
+
+/* The volume control id at 0 dB on every channel: 0, or -1. */
+static int
+sound_volume_unity(int fd, const struct snd_ctl_elem_id *id)
+{
+	struct snd_ctl_elem_info	info;
+	struct snd_ctl_elem_value	v;
+	long				u;
+	unsigned int			i;
+
+	memset(&info, 0, sizeof(info));
+	info.id = *id;
+	if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_INFO, &info) != 0)
+		return (-1);
+	if (info.type != SNDRV_CTL_ELEM_TYPE_INTEGER || info.count == 0 ||
+	    info.count > sizeof(v.value.integer.value) /
+	    sizeof(v.value.integer.value[0])) {
+		errno = EINVAL;
+		return (-1);
+	}
+	u = sound_unity(fd, &info.id, info.value.integer.min,
+	    info.value.integer.max);
+	memset(&v, 0, sizeof(v));
+	v.id = info.id;
+	for (i = 0; i < info.count; i++)
+		v.value.integer.value[i] = u;
+	return (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &v));
+}
+
+int
+sound_capture(const char *devdir, int card, int on)
+{
+	struct snd_ctl_elem_id	id;
+	char			p[PATH_MAX];
+	int			fd, rv;
+
+	if (snprintf(p, sizeof(p), "%s/snd/controlC%d", devdir, card) >=
+	    (int)sizeof(p) || (fd = open(p, O_RDWR | O_CLOEXEC |
+	    O_NOFOLLOW)) < 0)
+		return (-1);
+	/* Its volume at 0 dB as it opens: a driver starts it at its floor. */
+	if (on && sound_ctl(fd, SOUND_CAPTURE_VOLUME, &id) == 0)
+		(void)sound_volume_unity(fd, &id);
+	rv = sound_ctl(fd, SOUND_CAPTURE_SWITCH, &id) == 0 ?
+	    sound_switch(fd, &id, on) : -1;
+	(void)close(fd);
+	return (rv);
 }
 
 /* The card number of the PCI function addr under sysroot: N, or -1. */
