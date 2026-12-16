@@ -37,7 +37,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export LC_ALL=C
 . "$ROOT/regress/tally.sh"
 BUILDDIR=${1:-$ROOT/build}
-PLAN=47
+PLAN=49
 
 # The patches, by name: what each keeps dom0's frame from.
 PURGE=0001-i915-no-purge-of-a-shared-object.patch
@@ -80,9 +80,13 @@ NFNL_INIT=0018-netfilter-nfnetlink-s-commands-from-the-init-user-namespace-alone
 # What it keeps dom0's kernel from: the partition table of a disk it
 # was not asked to read, a USB stick's as it arrives.
 PART_ASKED=0020-block-a-disk-s-partition-table-read-only-when-root-asks.patch
+# What it gives the installer: the files SOF and the HDA amps load named
+# by the drivers that claim the device, so firmware.c lays down a sound
+# DSP's firmware, topology and the amps' tuning.
+SOF_NAMES=0022-ASoC-SOF-and-the-sound-amps-name-the-firmware-they-load.patch
 NAMED="$PURGE $ASYNC $HVCLIST $PANIC $SHUTDOWN $BOOTWAIT $BLAME $NVHOOK
     $VFIO_S2IDLE $ZSTD_LEVEL $DEP_COLON $NUC_EC $RAPL_GPU $NFNL_INIT
-    $PART_ASKED"
+    $PART_ASKED $SOF_NAMES"
 
 # The BLAME patch's other three lines, each file and the line it adds:
 # the error state's lookup, the notice ahead of mark_guilty's returns,

@@ -1,0 +1,209 @@
+ASoC: SOF and the sound amps name the firmware they load
+
+SOF for Intel declares no firmware: the PCI driver of each platform loads
+its DSP firmware from a path in its descriptor (default_fw_path and
+default_fw_filename) and the machine's topology from the topology path,
+by a name the machine table or the SoundWire links give at run time.
+The cs35l41 and cs35l56 HDA side codecs declare theirs, as patterns, in
+the codec library, which claims no device: the I2C and SPI bus drivers
+claim the ACPI ids (CSC3551, CSC3554, CSC3556, CSC3557).
+
+So each SOF PCI driver from Tiger Lake to Panther Lake declares the
+default firmware of each descriptor it carries and, as patterns, the
+topologies of its platforms and the ones every platform shares (the HDA
+generic, HDMI and SDCA function topologies), the loadable libraries of
+each IPC4 platform and the split release's own
+(<firmware>-openmodules.ri and <firmware>-debug.ri,
+sof_ipc4_complete_split_release).  The cs35l41 and cs35l56 patterns move
+to the bus drivers, beside the ids they claim; cs35l56's take cs35l57's
+files too (CSC3557, the "cs35l%02x" its file names start with).  The
+tas2781 I2C and SPI drivers declare theirs: the tuning by subsystem id
+(TAS2XXX<id>.bin) and the RCA file of each ACPI id they claim.  On
+SoundWire, cs35l56's driver declares its parts' files (cs35l56, 57, 62
+and 63) and rt1320's its MCU patches and its DSP files.  The module's
+firmware list is then the files the driver of a present device
+can load.
+
+Check: sound/soc/sof/intel/pci-mtl.c MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-mtl-*.tplg");
+
+--- a/sound/hda/codecs/side-codecs/cs35l41_hda.c
++++ b/sound/hda/codecs/side-codecs/cs35l41_hda.c
+@@ -2122,5 +2122,3 @@
+ MODULE_AUTHOR("Lucas Tanure, Cirrus Logic Inc, <tanureal@opensource.cirrus.com>");
+ MODULE_LICENSE("GPL");
+ MODULE_IMPORT_NS("FW_CS_DSP");
+-MODULE_FIRMWARE("cirrus/cs35l41-*.wmfw");
+-MODULE_FIRMWARE("cirrus/cs35l41-*.bin");
+--- a/sound/hda/codecs/side-codecs/cs35l41_hda_i2c.c
++++ b/sound/hda/codecs/side-codecs/cs35l41_hda_i2c.c
+@@ -66,3 +66,5 @@
+ MODULE_IMPORT_NS("SND_HDA_SCODEC_CS35L41");
+ MODULE_AUTHOR("Lucas Tanure <tanureal@opensource.cirrus.com>");
+ MODULE_LICENSE("GPL");
++MODULE_FIRMWARE("cirrus/cs35l41-*.wmfw");
++MODULE_FIRMWARE("cirrus/cs35l41-*.bin");
+--- a/sound/hda/codecs/side-codecs/cs35l41_hda_spi.c
++++ b/sound/hda/codecs/side-codecs/cs35l41_hda_spi.c
+@@ -61,3 +61,5 @@
+ MODULE_IMPORT_NS("SND_HDA_SCODEC_CS35L41");
+ MODULE_AUTHOR("Lucas Tanure <tanureal@opensource.cirrus.com>");
+ MODULE_LICENSE("GPL");
++MODULE_FIRMWARE("cirrus/cs35l41-*.wmfw");
++MODULE_FIRMWARE("cirrus/cs35l41-*.bin");
+--- a/sound/hda/codecs/side-codecs/cs35l56_hda.c
++++ b/sound/hda/codecs/side-codecs/cs35l56_hda.c
+@@ -1249,7 +1249,3 @@
+ MODULE_AUTHOR("Richard Fitzgerald <rf@opensource.cirrus.com>");
+ MODULE_AUTHOR("Simon Trimmer <simont@opensource.cirrus.com>");
+ MODULE_LICENSE("GPL");
+-MODULE_FIRMWARE("cirrus/cs35l54-*.wmfw");
+-MODULE_FIRMWARE("cirrus/cs35l54-*.bin");
+-MODULE_FIRMWARE("cirrus/cs35l56-*.wmfw");
+-MODULE_FIRMWARE("cirrus/cs35l56-*.bin");
+--- a/sound/hda/codecs/side-codecs/cs35l56_hda_i2c.c
++++ b/sound/hda/codecs/side-codecs/cs35l56_hda_i2c.c
+@@ -83,3 +83,9 @@
+ MODULE_AUTHOR("Richard Fitzgerald <rf@opensource.cirrus.com>");
+ MODULE_AUTHOR("Simon Trimmer <simont@opensource.cirrus.com>");
+ MODULE_LICENSE("GPL");
++MODULE_FIRMWARE("cirrus/cs35l54-*.wmfw");
++MODULE_FIRMWARE("cirrus/cs35l54-*.bin");
++MODULE_FIRMWARE("cirrus/cs35l56-*.wmfw");
++MODULE_FIRMWARE("cirrus/cs35l56-*.bin");
++MODULE_FIRMWARE("cirrus/cs35l57-*.wmfw");
++MODULE_FIRMWARE("cirrus/cs35l57-*.bin");
+--- a/sound/hda/codecs/side-codecs/cs35l56_hda_spi.c
++++ b/sound/hda/codecs/side-codecs/cs35l56_hda_spi.c
+@@ -86,3 +86,9 @@
+ MODULE_AUTHOR("Richard Fitzgerald <rf@opensource.cirrus.com>");
+ MODULE_AUTHOR("Simon Trimmer <simont@opensource.cirrus.com>");
+ MODULE_LICENSE("GPL");
++MODULE_FIRMWARE("cirrus/cs35l54-*.wmfw");
++MODULE_FIRMWARE("cirrus/cs35l54-*.bin");
++MODULE_FIRMWARE("cirrus/cs35l56-*.wmfw");
++MODULE_FIRMWARE("cirrus/cs35l56-*.bin");
++MODULE_FIRMWARE("cirrus/cs35l57-*.wmfw");
++MODULE_FIRMWARE("cirrus/cs35l57-*.bin");
+--- a/sound/soc/sof/intel/pci-lnl.c
++++ b/sound/soc/sof/intel/pci-lnl.c
+@@ -79,6 +79,13 @@
+ module_pci_driver(snd_sof_pci_intel_lnl_driver);
+ 
+ MODULE_LICENSE("Dual BSD/GPL");
++MODULE_FIRMWARE("intel/sof-ipc4/lnl/sof-lnl.ri");
++MODULE_FIRMWARE("intel/sof-ipc4/lnl/sof-lnl-*.ri");
++MODULE_FIRMWARE("intel/sof-ipc4-lib/lnl/*.bin");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-lnl-*.tplg");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-hda-generic*.tplg");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-hdmi-pcm5-*.tplg");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-sdca-*.tplg");
+ MODULE_DESCRIPTION("SOF support for LunarLake platforms");
+ MODULE_IMPORT_NS("SND_SOC_SOF_INTEL_HDA_GENERIC");
+ MODULE_IMPORT_NS("SND_SOC_SOF_INTEL_HDA_COMMON");
+--- a/sound/soc/sof/intel/pci-mtl.c
++++ b/sound/soc/sof/intel/pci-mtl.c
+@@ -141,6 +141,20 @@
+ module_pci_driver(snd_sof_pci_intel_mtl_driver);
+ 
+ MODULE_LICENSE("Dual BSD/GPL");
++MODULE_FIRMWARE("intel/sof-ipc4/mtl/sof-mtl.ri");
++MODULE_FIRMWARE("intel/sof-ipc4/arl/sof-arl.ri");
++MODULE_FIRMWARE("intel/sof-ipc4/arl-s/sof-arl-s.ri");
++MODULE_FIRMWARE("intel/sof-ipc4/mtl/sof-mtl-*.ri");
++MODULE_FIRMWARE("intel/sof-ipc4/arl/sof-arl-*.ri");
++MODULE_FIRMWARE("intel/sof-ipc4/arl-s/sof-arl-s-*.ri");
++MODULE_FIRMWARE("intel/sof-ipc4-lib/mtl/*.bin");
++MODULE_FIRMWARE("intel/sof-ipc4-lib/arl/*.bin");
++MODULE_FIRMWARE("intel/sof-ipc4-lib/arl-s/*.bin");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-mtl-*.tplg");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-arl-*.tplg");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-hda-generic*.tplg");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-hdmi-pcm5-*.tplg");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-sdca-*.tplg");
+ MODULE_DESCRIPTION("SOF support for MeteorLake platforms");
+ MODULE_IMPORT_NS("SND_SOC_SOF_INTEL_HDA_GENERIC");
+ MODULE_IMPORT_NS("SND_SOC_SOF_INTEL_HDA_COMMON");
+--- a/sound/soc/sof/intel/pci-ptl.c
++++ b/sound/soc/sof/intel/pci-ptl.c
+@@ -109,6 +109,17 @@
+ module_pci_driver(snd_sof_pci_intel_ptl_driver);
+ 
+ MODULE_LICENSE("Dual BSD/GPL");
++MODULE_FIRMWARE("intel/sof-ipc4/ptl/sof-ptl.ri");
++MODULE_FIRMWARE("intel/sof-ipc4/wcl/sof-wcl.ri");
++MODULE_FIRMWARE("intel/sof-ipc4/ptl/sof-ptl-*.ri");
++MODULE_FIRMWARE("intel/sof-ipc4/wcl/sof-wcl-*.ri");
++MODULE_FIRMWARE("intel/sof-ipc4-lib/ptl/*.bin");
++MODULE_FIRMWARE("intel/sof-ipc4-lib/wcl/*.bin");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-ptl-*.tplg");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-wcl-*.tplg");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-hda-generic*.tplg");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-hdmi-pcm5-*.tplg");
++MODULE_FIRMWARE("intel/sof-ipc4-tplg/sof-sdca-*.tplg");
+ MODULE_DESCRIPTION("SOF support for PantherLake platforms");
+ MODULE_IMPORT_NS("SND_SOC_SOF_INTEL_HDA_GENERIC");
+ MODULE_IMPORT_NS("SND_SOC_SOF_INTEL_HDA_COMMON");
+--- a/sound/soc/sof/intel/pci-tgl.c
++++ b/sound/soc/sof/intel/pci-tgl.c
+@@ -317,6 +317,19 @@
+ module_pci_driver(snd_sof_pci_intel_tgl_driver);
+ 
+ MODULE_LICENSE("Dual BSD/GPL");
++MODULE_FIRMWARE("intel/sof/sof-tgl.ri");
++MODULE_FIRMWARE("intel/sof/sof-tgl-h.ri");
++MODULE_FIRMWARE("intel/sof/sof-ehl.ri");
++MODULE_FIRMWARE("intel/sof/sof-adl-s.ri");
++MODULE_FIRMWARE("intel/sof/sof-adl.ri");
++MODULE_FIRMWARE("intel/sof/sof-adl-n.ri");
++MODULE_FIRMWARE("intel/sof/sof-rpl-s.ri");
++MODULE_FIRMWARE("intel/sof/sof-rpl.ri");
++MODULE_FIRMWARE("intel/sof-tplg/sof-tgl-*.tplg");
++MODULE_FIRMWARE("intel/sof-tplg/sof-ehl-*.tplg");
++MODULE_FIRMWARE("intel/sof-tplg/sof-adl-*.tplg");
++MODULE_FIRMWARE("intel/sof-tplg/sof-rpl-*.tplg");
++MODULE_FIRMWARE("intel/sof-tplg/sof-hda-generic*.tplg");
+ MODULE_DESCRIPTION("SOF support for TigerLake platforms");
+ MODULE_IMPORT_NS("SND_SOC_SOF_INTEL_HDA_GENERIC");
+ MODULE_IMPORT_NS("SND_SOC_SOF_INTEL_HDA_COMMON");
+--- a/sound/hda/codecs/side-codecs/tas2781_hda_i2c.c
++++ b/sound/hda/codecs/side-codecs/tas2781_hda_i2c.c
+@@ -824,3 +824,7 @@
+ MODULE_LICENSE("GPL");
+ MODULE_IMPORT_NS("SND_SOC_TAS2781_FMWLIB");
+ MODULE_IMPORT_NS("SND_HDA_SCODEC_TAS2781");
++MODULE_FIRMWARE("TAS2XXX*.bin");
++MODULE_FIRMWARE("TIAS2781RCA*.bin");
++MODULE_FIRMWARE("TXNW*RCA*.bin");
++MODULE_FIRMWARE("INT8866RCA*.bin");
+--- a/sound/hda/codecs/side-codecs/tas2781_hda_spi.c
++++ b/sound/hda/codecs/side-codecs/tas2781_hda_spi.c
+@@ -957,3 +957,5 @@
+ MODULE_LICENSE("GPL");
+ MODULE_IMPORT_NS("SND_SOC_TAS2781_FMWLIB");
+ MODULE_IMPORT_NS("SND_HDA_SCODEC_TAS2781");
++MODULE_FIRMWARE("TAS2XXX*.bin");
++MODULE_FIRMWARE("TXNW*RCA*.bin");
+--- a/sound/soc/codecs/cs35l56-sdw.c
++++ b/sound/soc/codecs/cs35l56-sdw.c
+@@ -519,3 +519,11 @@
+ MODULE_AUTHOR("Richard Fitzgerald <rf@opensource.cirrus.com>");
+ MODULE_AUTHOR("Simon Trimmer <simont@opensource.cirrus.com>");
+ MODULE_LICENSE("GPL");
++MODULE_FIRMWARE("cirrus/cs35l56-*.wmfw");
++MODULE_FIRMWARE("cirrus/cs35l56-*.bin");
++MODULE_FIRMWARE("cirrus/cs35l57-*.wmfw");
++MODULE_FIRMWARE("cirrus/cs35l57-*.bin");
++MODULE_FIRMWARE("cirrus/cs35l62-*.wmfw");
++MODULE_FIRMWARE("cirrus/cs35l62-*.bin");
++MODULE_FIRMWARE("cirrus/cs35l63-*.wmfw");
++MODULE_FIRMWARE("cirrus/cs35l63-*.bin");
+--- a/sound/soc/codecs/rt1320-sdw.c
++++ b/sound/soc/codecs/rt1320-sdw.c
+@@ -3692,3 +3692,7 @@
+ MODULE_DESCRIPTION("ASoC RT1320 driver SDCA SDW");
+ MODULE_AUTHOR("Shuming Fan <shumingf@realtek.com>");
+ MODULE_LICENSE("GPL");
++MODULE_FIRMWARE(RT1320_VAB_MCU_PATCH);
++MODULE_FIRMWARE(RT1320_VC_MCU_PATCH);
++MODULE_FIRMWARE(RT1321_VA_MCU_PATCH);
++MODULE_FIRMWARE("realtek/rt1320/*.dat");

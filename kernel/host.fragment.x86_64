@@ -339,10 +339,82 @@ CONFIG_SND_HDA_CODEC_HDMI_ATI=y
 CONFIG_SND_HDA_CODEC_HDMI_NVIDIA=y
 # The codec powers down after a second with no stream (0: never).
 CONFIG_SND_HDA_POWER_SAVE_DEFAULT=1
+# The amps beside the codec on many laptops: an HDA side codec on I2C or
+# SPI, named in ACPI (CSC3551, CSC3554-7, TIAS2781 and the TXNW parts),
+# one ACPI device for two to four amps that serial-multi-instantiate
+# splits.  Each loads its DSP firmware and the model's tuning by the
+# codec's subsystem id; with none the speakers stay quiet.  The SPI ones
+# sit on the Intel LPSS SPI controller (MFD_INTEL_LPSS, the x86 block
+# above).  XXX: SPI is in the dom0 for the SPI amps alone; it is not
+# yet proven on an SPI amp.
+CONFIG_SPI=y
+CONFIG_SPI_MASTER=y
+CONFIG_SPI_PXA2XX=y
+CONFIG_SERIAL_MULTI_INSTANTIATE=y
+CONFIG_SND_HDA_SCODEC_CS35L41_I2C=y
+CONFIG_SND_HDA_SCODEC_CS35L41_SPI=y
+CONFIG_SND_HDA_SCODEC_CS35L56_I2C=y
+CONFIG_SND_HDA_SCODEC_CS35L56_SPI=y
+CONFIG_SND_HDA_SCODEC_TAS2781_I2C=y
+CONFIG_SND_HDA_SCODEC_TAS2781_SPI=y
+# Sound Open Firmware: the DSP in front of the HD Audio link of Tiger
+# Lake and later.  A laptop with digital microphones or SoundWire codecs
+# (every Lunar and Panther Lake, many Tiger to Meteor Lake) has no
+# speakers or no microphone without it.  snd_intel_dspcfg picks SOF or
+# plain HDA per box from the PCI id and what ACPI and NHLT show, so a box
+# with neither (a desktop board) keeps snd_hda_intel.  SOF loads its
+# platform firmware and the machine's topology by name; the installer
+# lays them down with the rest of the box's firmware.  The HDA link
+# carries the HDA codecs and the iGPU's HDMI audio under SOF; SoundWire
+# and the PCH DMIC are SOF's own.  Generic machine drivers only: the
+# SoundWire one and the HDA one.  The SoundWire one brings the codecs
+# and amps its machine table names, on SoundWire, I2C and SPI (about 25,
+# Realtek's, Cirrus', Maxim's and TI's), all built in; not the mockup
+# codec, a test part no box has.
+CONFIG_SND_SOC=y
+CONFIG_SND_SOC_SOF_TOPLEVEL=y
+CONFIG_SND_SOC_SOF_PCI=y
+CONFIG_SND_SOC_SOF_INTEL_TOPLEVEL=y
+CONFIG_SND_SOC_SOF_TIGERLAKE=y
+CONFIG_SND_SOC_SOF_ALDERLAKE=y
+CONFIG_SND_SOC_SOF_METEORLAKE=y
+CONFIG_SND_SOC_SOF_LUNARLAKE=y
+CONFIG_SND_SOC_SOF_PANTHERLAKE=y
+CONFIG_SND_SOC_SOF_HDA_LINK=y
+CONFIG_SND_SOC_SOF_HDA_AUDIO_CODEC=y
+CONFIG_SOUNDWIRE=y
+CONFIG_SND_SOC_SOF_INTEL_SOUNDWIRE=y
+CONFIG_SND_SOC_INTEL_MACH=y
+CONFIG_SND_SOC_INTEL_USER_FRIENDLY_LONG_NAMES=y
+CONFIG_SND_SOC_INTEL_SKL_HDA_DSP_GENERIC_MACH=y
+CONFIG_SND_SOC_INTEL_SOUNDWIRE_SOF_MACH=y
+CONFIG_SND_SOC_DMIC=y
+# CONFIG_SND_SOC_SDW_MOCKUP is not set
+# Not the parts before Tiger Lake or after Panther Lake, nor the Atom DSPs
+# (ACPI, Merrifield), nor Intel's other DSP stacks (AVS; catpt and the
+# Atom SST under SST_TOPLEVEL): one DSP stack.  XXX: SOF's probes client
+# (HDA_PROBES, DEBUG_PROBES), a debug tap on the DSP, stays: HDA_COMMON
+# selects it.
+# CONFIG_SND_SOC_SOF_ACPI is not set
+# CONFIG_SND_SOC_SOF_MERRIFIELD is not set
+# CONFIG_SND_SOC_SOF_SKYLAKE is not set
+# CONFIG_SND_SOC_SOF_KABYLAKE is not set
+# CONFIG_SND_SOC_SOF_APOLLOLAKE is not set
+# CONFIG_SND_SOC_SOF_GEMINILAKE is not set
+# CONFIG_SND_SOC_SOF_CANNONLAKE is not set
+# CONFIG_SND_SOC_SOF_COFFEELAKE is not set
+# CONFIG_SND_SOC_SOF_COMETLAKE is not set
+# CONFIG_SND_SOC_SOF_ICELAKE is not set
+# CONFIG_SND_SOC_SOF_JASPERLAKE is not set
+# CONFIG_SND_SOC_SOF_ELKHARTLAKE is not set
+# CONFIG_SND_SOC_SOF_NOVALAKE is not set
+# CONFIG_SND_SOC_SOF_NOCODEC_SUPPORT is not set
+# CONFIG_SND_SOC_SOF_DEVELOPER_SUPPORT is not set
+# CONFIG_SND_SOC_INTEL_AVS is not set
+# CONFIG_SND_SOC_INTEL_SST_TOPLEVEL is not set
 # Nothing else of the base's sound: no device a guest or a cable can
 # drive a parser in, no raw codec access, no beep.  USB audio and PCIe
-# cards go to a VM whole.  XXX: SOF and SoundWire (a DSP laptop's
-# speakers and microphones) and the amps beside the codec.
+# cards go to a VM whole.
 # CONFIG_SND_HDA_HWDEP is not set
 # CONFIG_SND_HDA_RECONFIG is not set
 # CONFIG_SND_HDA_PATCH_LOADER is not set
@@ -359,4 +431,3 @@ CONFIG_SND_HDA_POWER_SAVE_DEFAULT=1
 # CONFIG_SND_USB is not set
 # CONFIG_SND_PCMCIA is not set
 # CONFIG_SND_X86 is not set
-# CONFIG_SND_SOC is not set
