@@ -2681,6 +2681,8 @@ device_floor_scan(const char *sysroot)
 static int	monitor_tb_safe = -1;
 
 _Static_assert(HELPER_DEVICE_TB == USB_ID_LEN, "a DEVICE's tb is an identity");
+_Static_assert(HELPER_DEVICE_CLS == SYS_USB_SET,
+    "a DEVICE's cls is a class set");
 
 /* Whether a DEVICE mode accepts, removes, is a Thunderbolt device's. */
 static int
@@ -2702,6 +2704,26 @@ device_mode_tb(uint32_t mode)
 {
 	return (mode == HELPER_DEVICE_TB_ACCEPT ||
 	    mode == HELPER_DEVICE_TB_REMOVE);
+}
+
+int
+device_body_bad(struct helper_device *b)
+{
+	static const uint8_t	no_tb[HELPER_DEVICE_TB];
+	int			vm;
+
+	b->name[sizeof(b->name) - 1] = '\0';
+	b->vm.port[sizeof(b->vm.port) - 1] = '\0';
+	vm = b->vm.port[0] != '\0';
+	if (vm && (b->name[0] != '\0' ||
+	    bus_msg_validate_dev_usb(&b->vm) != 0 ||
+	    !sys_usb_port_ok(b->vm.port)))
+		return (1);
+	if (!device_mode_tb(b->mode) &&
+	    memcmp(b->tb, no_tb, sizeof(no_tb)) != 0)
+		return (1);
+	return ((vm || b->mode != HELPER_DEVICE_ACCEPT) &&
+	    memcmp(b->cls, device_no_cls, sizeof(device_no_cls)) != 0);
 }
 
 static int
@@ -2948,11 +2970,11 @@ device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode)
 
 /*
  * ACCEPT: the USB device at port, not let in or let in in part (an
- * interface held), still the id F7 drew (vendor << 16 | product), let in
- * with its classes (usb_floor_let), then recorded with them: its drivers
- * bind, and it is let in whenever it comes again with those classes
- * exactly.  One with no class read is refused.  XXX: the ACCEPT carries
- * the classes F7 drew, and one that differs is refused.  REMOVE: one
+ * interface held), still the id F7 drew (vendor << 16 | product) and
+ * the classes it drew (cls), read again here, let in with them
+ * (usb_floor_let), then recorded with them: its drivers bind, and it is
+ * let in whenever it comes again with those classes exactly.  One with
+ * no class read, or one whose classes are not cls, is refused.  REMOVE: one
  * authorized, or held with a record (its classes changed), its record
  * dropped first, then off the floor and its authorization off: its
  * drivers unbind, and neither a replug nor a reboot takes it back.  0;
@@ -2962,7 +2984,7 @@ device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode)
  */
 int
 device_accept(const char *sysroot, const char *port, uint32_t id,
-    uint32_t mode)
+    uint32_t mode, const uint8_t *want)
 {
 	struct bus_dev_usb	u;
 	struct usb_ident	r;
@@ -2972,6 +2994,7 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
 	int			on = mode == HELPER_DEVICE_ACCEPT, part;
 
 	if ((mode != HELPER_DEVICE_ACCEPT && mode != HELPER_DEVICE_REMOVE) ||
+	    (want == NULL) != (mode == HELPER_DEVICE_REMOVE) ||
 	    sys_usb_dev(sysroot, port, &u) != 0 ||
 	    bus_msg_validate_dev_usb(&u) != 0)
 		return (1);
@@ -2994,6 +3017,11 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
 	if (sys_usb_classes(sysroot, port, cls) != 0 ||
 	    memcmp(cls, device_no_cls, sizeof(cls)) == 0) {
 		warnx("monitor: usb %s: no class read: not let in", port);
+		return (1);
+	}
+	if (memcmp(cls, want, sizeof(cls)) != 0) {
+		warnx("monitor: usb %s: its classes are not the ones F7 showed:"
+		    " not let in", port);
 		return (1);
 	}
 	if (usb_floor_let(&monitor_floor, sysroot, port, cls) != 0)
@@ -3143,7 +3171,6 @@ handle_device(int ctl_fd)
 				    "thunderbolt accept",
 				    "thunderbolt remove" };
 	struct helper_device	body;
-	static const uint8_t	zero[HELPER_DEVICE_TB];
 	long long		now;
 	int			no = 1, plain, vm, bad, accept, pw;
 
@@ -3152,21 +3179,10 @@ handle_device(int ctl_fd)
 		warnx("monitor: failed to read DEVICE body");
 		return (-1);	/* stream dead */
 	}
-	body.name[sizeof(body.name) - 1] = '\0';
 	now = monitor_now_ms();
 	plain = body.id == 0;		/* every mode's but ACCEPT's, REMOVE's */
-	/*
-	 * dev.vm's device (vm, its port not ""): name "", its record valid
-	 * before a field is read; never a scan's start or end.
-	 */
-	body.vm.port[sizeof(body.vm.port) - 1] = '\0';
+	bad = device_body_bad(&body);
 	vm = body.vm.port[0] != '\0';
-	bad = vm && (body.name[0] != '\0' ||
-	    bus_msg_validate_dev_usb(&body.vm) != 0 ||
-	    !sys_usb_port_ok(body.vm.port));
-	/* tb a Thunderbolt mode's alone: zeros in every other. */
-	bad = bad || (!device_mode_tb(body.mode) &&
-	    memcmp(body.tb, zero, sizeof(zero)) != 0);
 	/* An ACCEPT is the box's init's, at any time: its password guards it. */
 	accept = device_mode_accept(body.mode) && monitor_time_init;
 	pw = device_pass(body.mode, body.pass, sizeof(body.pass),
@@ -3187,7 +3203,8 @@ handle_device(int ctl_fd)
 	else if ((accept || device_mode_remove(body.mode)) &&
 	    monitor_time_init)
 		no = vm ? device_vm_accept(&body.vm, body.id, body.mode) :
-		    device_accept("/sys", body.name, body.id, body.mode);
+		    device_accept("/sys", body.name, body.id, body.mode,
+		    body.mode == HELPER_DEVICE_ACCEPT ? body.cls : NULL);
 	else if (plain && body.mode == HELPER_DEVICE_KEPT &&
 	    (vm || sys_usb_port_ok(body.name)))
 		no = vm ? device_vm_kept(&body.vm) :

@@ -2526,15 +2526,27 @@ test_sleep(void)
 
 /* --- DEVICE ------------------------------------------------------- */
 
+static int	device_rc;	/* device_done's, -2 till it comes */
+
+static void
+device_done(int rc, const char *err, void *arg)
+{
+	(void)err;
+	(void)arg;
+	device_rc = rc;
+}
+
 static void
 test_device_wire(void)
 {
 	struct helper_device	 body;
 	struct helper_resp	 resp;
 	struct helper_cmd	 cmd;
+	struct pollfd		 pfd;
+	uint8_t			 cls[HELPER_DEVICE_CLS];
 	char			 big[HELPER_DEVICE_NAME + 8];
 	pid_t			 pid;
-	int			 sv[2], status, rv[3];
+	int			 sv[2], status, rv[3], i;
 
 	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
 		ASSERT(0, "socketpair");
@@ -2592,7 +2604,13 @@ test_device_wire(void)
 	ASSERT(rv[2] == -1, "a bad magic is no, though its status is 0");
 	ASSERT(privsep_device("event3", HELPER_DEVICE_CHECK, 0) == -1,
 	    "no monitor: no");
-	/* A USB accept: its name and id alone, no password after; done. */
+	/*
+	 * F7's USB accept: its name, id, password and the classes it drew,
+	 * nothing after; done.
+	 */
+	memset(cls, 0, sizeof(cls));
+	SYS_USB_ADD(cls, SYS_USB_HID);
+	SYS_USB_ADD(cls, 0xff);
 	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
 		ASSERT(0, "socketpair");
 	if ((pid = fork()) == 0) {
@@ -2604,6 +2622,8 @@ test_device_wire(void)
 		    fake_readn(sv[1], &body, sizeof(body)) != 0 ||
 		    body.mode != HELPER_DEVICE_ACCEPT ||
 		    body.id != 0x09511666 || strcmp(body.name, "1-1") != 0 ||
+		    strcmp(body.pass, "hunter2") != 0 ||
+		    memcmp(body.cls, cls, sizeof(cls)) != 0 ||
 		    recv(sv[1], &c, 1, MSG_DONTWAIT) != -1)
 			_exit(1);
 		memset(&resp, 0, sizeof(resp));
@@ -2615,14 +2635,70 @@ test_device_wire(void)
 	(void)close(sv[1]);
 	privsep_monitor_fd = sv[0];
 	privsep_async_test_revive();	/* the bad magic killed it */
-	rv[0] = privsep_device("1-1", HELPER_DEVICE_ACCEPT, 0x09511666);
+	device_rc = -2;
+	privsep_async_device("1-1", NULL, NULL, cls, HELPER_DEVICE_ACCEPT,
+	    0x09511666, "hunter2", device_done, NULL);
+	pfd.fd = sv[0];
+	pfd.events = POLLIN;
+	for (i = 0; device_rc == -2 && i < 50; i++) {
+		pfd.revents = 0;
+		if (poll(&pfd, 1, 100) == 1)
+			(void)privsep_async_take();
+	}
 	privsep_monitor_fd = -1;
 	(void)close(sv[0]);
 	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
 		;
-	ASSERT(WIFEXITED(status) && WEXITSTATUS(status) == 0 && rv[0] == 0,
-	    "a USB accept: no password asked, done");
+	ASSERT(WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+	    device_rc == 0, "a USB accept: its password and classes, done");
 	PASS("test_device_wire");
+}
+
+/*
+ * The monitor's judge of a DEVICE body (device_body_bad): classes ride a
+ * dom0 device's ACCEPT alone, an identity a Thunderbolt mode alone.
+ */
+static void
+test_device_body(void)
+{
+	struct helper_device	b;
+	size_t			n;
+	int			ok;
+
+	memset(&b, 0, sizeof(b));
+	b.mode = HELPER_DEVICE_ACCEPT;
+	(void)strlcpy(b.name, "1-1", sizeof(b.name));
+	SYS_USB_ADD(b.cls, SYS_USB_HID);
+	ok = device_body_bad(&b) == 0;
+	b.mode = HELPER_DEVICE_REMOVE;
+	ok = ok && device_body_bad(&b) == 1;
+	b.mode = HELPER_DEVICE_CHECK;
+	ok = ok && device_body_bad(&b) == 1;
+	b.mode = HELPER_DEVICE_TB_ACCEPT;
+	ok = ok && device_body_bad(&b) == 1;
+	memset(b.cls, 0, sizeof(b.cls));
+	b.tb[0] = 1;
+	ok = ok && device_body_bad(&b) == 0;
+	b.mode = HELPER_DEVICE_ACCEPT;
+	ok = ok && device_body_bad(&b) == 1;
+	b.tb[0] = 0;
+	ok = ok && device_body_bad(&b) == 0;
+	/* dev.vm's: no name; its ACCEPT carries no classes yet. */
+	(void)strlcpy(b.vm.port, "1-1", sizeof(b.vm.port));
+	(void)strlcpy(b.vm.attr[BUS_DEV_VENDOR], "046d",
+	    sizeof(b.vm.attr[0]));
+	(void)strlcpy(b.vm.attr[BUS_DEV_PRODUCT], "c077",
+	    sizeof(b.vm.attr[0]));
+	(void)strlcpy(b.vm.attr[BUS_DEV_BCD], "1201", sizeof(b.vm.attr[0]));
+	for (n = BUS_DEV_CLASS; n < BUS_DEV_ATTRS; n++)
+		(void)strlcpy(b.vm.attr[n], "00", sizeof(b.vm.attr[0]));
+	ok = ok && device_body_bad(&b) == 1;
+	b.name[0] = '\0';
+	ok = ok && device_body_bad(&b) == 0;
+	SYS_USB_ADD(b.cls, SYS_USB_HID);
+	ok = ok && device_body_bad(&b) == 1;
+	tally_check(ok, "DEVICE body: classes on a dom0 ACCEPT alone, an "
+	    "identity on a Thunderbolt mode alone, dev.vm's nameless");
 }
 
 /* --- SCREEN_SCENE (when the screen ends) ------------------ */
@@ -2758,6 +2834,19 @@ fake_desc(const char *root, const char *port, size_t len)
 		return (-1);
 	}
 	return (fclose(f));
+}
+
+/*
+ * port's classes under root as F7 draws them (sys_usb_classes), for an
+ * ACCEPT: zeros when none read.  The next call's overwrites them.
+ */
+static const uint8_t *
+drawn(const char *root, const char *port)
+{
+	static uint8_t	cls[SYS_USB_SET];
+
+	(void)sys_usb_classes(root, port, cls);
+	return (cls);
 }
 
 /*
@@ -3000,7 +3089,11 @@ record_cases(const char *r)
 	    fake_usb(r, "3-4", "c34b", "K4", 204, "0") == 0 &&
 	    fake_usb(r, "3-5", "c34b", "K4", 205, "0") == 0,
 	    "the fake devices");
-	ASSERT(device_accept(r, "3-1", 0x046dc31b, acc) == 0 &&
+	ASSERT(device_accept(r, "3-1", 0x046dc31b, acc, NULL) == 1 &&
+	    device_accept(r, "3-1", 0x046dc31b, rem, drawn(r, "3-1")) == 1 &&
+	    fake_auth(r, "3-1") == '0',
+	    "ACCEPT with no classes, REMOVE with some: refused");
+	ASSERT(device_accept(r, "3-1", 0x046dc31b, acc, drawn(r, "3-1")) == 0 &&
 	    fake_auth(r, "3-1") == '1' && recs_count(dfd) == 1,
 	    "ACCEPT: authorized, its record in the table");
 	ASSERT(fake_sys(r, "devices/pci0/usb1/3-1/authorized", "0") == 0 &&
@@ -3017,18 +3110,18 @@ record_cases(const char *r)
 	    (n = input_add(ev, sizeof(ev), 201)) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0,
 	    "a Bluetooth keyboard behind it is not let in");
-	ASSERT(device_accept(r, "3-1", 0x046dc31b, rem) == 0 &&
+	ASSERT(device_accept(r, "3-1", 0x046dc31b, rem, NULL) == 0 &&
 	    fake_auth(r, "3-1") == '0' && recs_count(dfd) == 0,
 	    "REMOVE: its authorization off, its record out of the table");
 	ASSERT((n = usb_add(ev, sizeof(ev), "3-1")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-1") == '0',
 	    "plugged again: it stays out");
-	ASSERT(device_accept(r, "3-2", 0x046dc32b, acc) == 0 &&
+	ASSERT(device_accept(r, "3-2", 0x046dc32b, acc, drawn(r, "3-2")) == 0 &&
 	    (n = usb_add(ev, sizeof(ev), "3-3")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-3") == '0',
 	    "no serial: its record is its port's, the same ids elsewhere "
 	    "stay out");
-	ASSERT(device_accept(r, "3-4", 0x046dc34b, acc) == 0 &&
+	ASSERT(device_accept(r, "3-4", 0x046dc34b, acc, drawn(r, "3-4")) == 0 &&
 	    (n = usb_add(ev, sizeof(ev), "3-5")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-5") == '1',
 	    "a serial: the device in another port is let in");
@@ -3037,7 +3130,13 @@ record_cases(const char *r)
 	    (n = usb_add(ev, sizeof(ev), "3-5")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-5") == '0',
 	    "its classes not its record's (a disk, not a keyboard): held");
-	ASSERT(device_accept(r, "3-5", 0x046dc34b, acc) == 0 &&
+	memset(cls, 0, sizeof(cls));
+	SYS_USB_ADD(cls, SYS_USB_HID);
+	ASSERT(device_accept(r, "3-5", 0x046dc34b, acc, cls) == 1 &&
+	    fake_auth(r, "3-5") == '0' && recs_count(dfd) == 2,
+	    "ACCEPT of classes not the device's (F7 drew a keyboard, it is a "
+	    "disk now): refused, its record as it was");
+	ASSERT(device_accept(r, "3-5", 0x046dc34b, acc, drawn(r, "3-5")) == 0 &&
 	    fake_auth(r, "3-5") == '1' && recs_count(dfd) == 2 &&
 	    fake_sys(r, "devices/pci0/usb1/3-4/authorized", "0") == 0 &&
 	    (n = usb_add(ev, sizeof(ev), "3-4")) > 0 &&
@@ -3052,10 +3151,11 @@ record_cases(const char *r)
 	ASSERT(fake_sys(r, "devices/pci0/usb1/3-4/authorized", "0") == 0 &&
 	    (n = usb_add(ev, sizeof(ev), "3-4")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-4") == '0' &&
-	    device_accept(r, "3-4", 0x046dc34b, rem) == 0 &&
+	    device_accept(r, "3-4", 0x046dc34b, rem, NULL) == 0 &&
 	    recs_count(dfd) == 1,
-	    "a keyboard kept: held whole; REMOVE drops its record, held");	ASSERT(fake_desc(r, "3-4", 18) == 0 &&
-	    device_accept(r, "3-4", 0x046dc34b, acc) == 1 &&
+	    "a keyboard kept: held whole; REMOVE drops its record, held");
+	ASSERT(fake_desc(r, "3-4", 18) == 0 &&
+	    device_accept(r, "3-4", 0x046dc34b, acc, drawn(r, "3-4")) == 1 &&
 	    fake_auth(r, "3-4") == '0',
 	    "ACCEPT of a device with no class read: refused");
 	ASSERT(fake_desc(r, "3-4", 4096) == 0 &&
@@ -3092,7 +3192,7 @@ record_cases(const char *r)
 	    "the older table: none, written over as this one's, empty");
 	ASSERT(device_recs_open(-1) == 0 &&
 	    fake_usb(r, "3-6", "c36b", "K6", 206, "0") == 0 &&
-	    device_accept(r, "3-6", 0x046dc36b, acc) ==
+	    device_accept(r, "3-6", 0x046dc36b, acc, drawn(r, "3-6")) ==
 	    HELPER_DEVICE_UNRECORDED && fake_auth(r, "3-6") == '1',
 	    "no table: ACCEPT lets it in for this boot only");
 	monitor_keys_clear();
@@ -3230,8 +3330,8 @@ floor_cases(const char *r)
 	    device_uevent(r, ev, n, 0) == 1 && fake_types(r, "1-6", 16) == 0,
 	    "the floor's keyboard gone, none kept: the first that comes let "
 	    "in, onto the floor");
-	ASSERT(device_accept(r, "1-2", 0x046dc52b, HELPER_DEVICE_REMOVE) ==
-	    0 && fake_is(r, "devices/pci0/usb1/1-2/authorized", "0") &&
+	ASSERT(device_accept(r, "1-2", 0x046dc52b, HELPER_DEVICE_REMOVE,
+	    NULL) == 0 && fake_is(r, "devices/pci0/usb1/1-2/authorized", "0") &&
 	    (n = usb_add(ev, sizeof(ev), "1-2")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 &&
 	    fake_is(r, "devices/pci0/usb1/1-2/authorized", "0"),
@@ -3252,14 +3352,15 @@ floor_cases(const char *r)
 	    "held");
 	privsep_allow_hotplug = 0;
 	ASSERT(fake_usb(r, "1-10", "c536", "KB3", 20, "1") == 0 &&
-	    device_accept(r, "1-10", 0x046dc536, HELPER_DEVICE_ACCEPT) ==
-	    HELPER_DEVICE_UNRECORDED &&
+	    device_accept(r, "1-10", 0x046dc536, HELPER_DEVICE_ACCEPT,
+	    drawn(r, "1-10")) == HELPER_DEVICE_UNRECORDED &&
 	    fake_is(r, "devices/pci0/usb1/1-10/1-10:1.0/authorized", "1"),
 	    "ACCEPT: one let in in part let in whole, for this boot");
 	ASSERT(fake_usb(r, "1-11", "c537", "KB4", 21, "0") == 0 &&
 	    unlink("devices/pci0/usb1/1-11/1-11:1.0/authorized") == 0 &&
 	    mkdir("devices/pci0/usb1/1-11/1-11:1.0/authorized", 0755) == 0 &&
-	    device_accept(r, "1-11", 0x046dc537, HELPER_DEVICE_ACCEPT) == 1 &&
+	    device_accept(r, "1-11", 0x046dc537, HELPER_DEVICE_ACCEPT,
+	    drawn(r, "1-11")) == 1 &&
 	    fake_is(r, "devices/pci0/usb1/1-11/authorized", "0"),
 	    "ACCEPT: an interface that does not take puts it out again");
 	PASS("floor_cases");
@@ -3580,7 +3681,7 @@ test_device_vm(void)
 int
 main(void)
 {
-	tally_plan(104);
+	tally_plan(105);
 	printf("=== helper_wire round-trip tests ===\n");
 
 	test_bus_mode_minimal();
@@ -3625,6 +3726,7 @@ main(void)
 	test_crash_mark();
 	test_sleep();
 	test_device_wire();
+	test_device_body();
 	test_screen_scene_wire();
 	test_device_vm();	/* before test_device fills the stamps */
 	test_device();
@@ -4857,8 +4959,8 @@ async_session_cases(void)
 	t0 = sense_now();
 	privsep_async_create(&cfg, &c, async_done,
 	    (void *)(uintptr_t)HELPER_OP_CREATE);
-	privsep_async_device("1-1", NULL, NULL, HELPER_DEVICE_CHECK, 0, NULL,
-	    async_done, (void *)(uintptr_t)HELPER_OP_DEVICE);
+	privsep_async_device("1-1", NULL, NULL, NULL, HELPER_DEVICE_CHECK, 0,
+	    NULL, async_done, (void *)(uintptr_t)HELPER_OP_DEVICE);
 	privsep_async_end(async_done, (void *)(uintptr_t)HELPER_OP_END);
 	took = sense_now() - t0;
 	printf("  a monitor 1 s slow: a session's start and a device's check "

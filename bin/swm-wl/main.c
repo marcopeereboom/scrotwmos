@@ -7311,8 +7311,8 @@ new_input_handler(struct wl_listener *listener, void *data)
 		h->device = device;
 		h->destroy.notify = input_held_gone;
 		wl_signal_add(&device->events.destroy, &h->destroy);
-		privsep_async_device(sys, NULL, NULL, HELPER_DEVICE_CHECK, 0,
-		    NULL, input_held_done, h);
+		privsep_async_device(sys, NULL, NULL, NULL,
+		    HELPER_DEVICE_CHECK, 0, NULL, input_held_done, h);
 		return;
 	}
 	input_rec_add(device, sys, swm_is_pid1 && !allow_hotplug);

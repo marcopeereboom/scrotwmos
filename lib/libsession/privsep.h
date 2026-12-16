@@ -405,12 +405,13 @@ void	privsep_sleep_line(char *msg, size_t len, const char *err);
 /*
  * DEVICE of name, or with vm not NULL of that dev.vm device (name ""); tb
  * a Thunderbolt device's identity as read (tb_ident's id), NULL for
- * none; an ACCEPT's pass the world's password, NULL for every other
- * mode.
+ * none; cls a dom0 USB device's ACCEPT's classes, as F7 drew them
+ * (HELPER_DEVICE_CLS bytes), NULL for none; an ACCEPT's pass the world's
+ * password, NULL for every other mode.
  */
 void	privsep_async_device(const char *name, const struct bus_dev_usb *vm,
-	    const uint8_t *tb, uint32_t mode, uint32_t id, const char *pass,
-	    privsep_done_fn, void *);
+	    const uint8_t *tb, const uint8_t *cls, uint32_t mode, uint32_t id,
+	    const char *pass, privsep_done_fn, void *);
 void	privsep_async_screen_scene(const char *const *names, size_t n,
 	    privsep_done_fn, void *);
 void	privsep_async_gpu_approve(const char *addr, uint16_t vendor,
@@ -520,11 +521,12 @@ int	privsep_wifi(struct helper_wifi *b, char *err, size_t errlen);
 int	privsep_sleep(char *msg, size_t len);
 /*
  * DEVICE, mode a HELPER_DEVICE_*: CHECK asks whether the device name
- * names (an input node's sysname, or a USB port) is kept; ACCEPT lets in
- * the USB device at port name if it is id (vendor << 16 | product; 0 for
- * the other modes), REMOVE puts it out; KEPT asks whether a USB port's
- * device is kept, taking nothing.  0 for done; -1 for no, no monitor, or
- * a wire error.
+ * names (an input node's sysname, or a USB port) is kept; REMOVE puts
+ * the USB device at port name out if it is id (vendor << 16 | product; 0
+ * for the other modes); KEPT asks whether a USB port's device is kept,
+ * taking nothing.  No ACCEPT: it carries a password and classes
+ * (privsep_async_device).  0 for done; -1 for no, no monitor, or a wire
+ * error.
  */
 int	privsep_device(const char *name, uint32_t mode, uint32_t id);
 
@@ -628,8 +630,21 @@ void	device_gpu_gate(const char *sysroot);
  * (dev_vm=0), none, each xHCI's place off.
  */
 void	device_devvm_hold(const char *sysroot, int on);
+/*
+ * A DEVICE body judged before any of it is used, its strings NUL'd: 1
+ * bad, 0 not.  dev.vm's device (vm.port not "") has name "" and a valid
+ * record; tb is a Thunderbolt mode's alone, cls a dom0 device's ACCEPT's
+ * alone, zeros in every other.
+ */
+struct helper_device;
+int	device_body_bad(struct helper_device *);
+/*
+ * A dom0 USB device's ACCEPT, with the classes F7 drew (cls), or its
+ * REMOVE (cls NULL), as helper.h's: 0, 1 for no, or
+ * HELPER_DEVICE_UNRECORDED.
+ */
 int	device_accept(const char *sysroot, const char *port, uint32_t id,
-	    uint32_t mode);
+	    uint32_t mode, const uint8_t *cls);
 /*
  * A Thunderbolt device's TB_ACCEPT or TB_REMOVE (helper.h), name its
  * ("0-1"), of that id and identity (tb_ident's id): 0, 1 for no, or

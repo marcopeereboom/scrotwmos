@@ -719,8 +719,8 @@ usb_add(struct f9_usbs *u, const char *port, const char *what,
 	(void)snprintf(u->u[u->n].port, sizeof(u->u[u->n].port), "%s", port);
 	(void)snprintf(u->u[u->n].what, sizeof(u->u[u->n].what), "%s", what);
 	memset(u->u[u->n].seen, 0, sizeof(u->u[u->n].seen));
-	F7_SET(u->u[u->n].seen, c0);
-	F7_SET(u->u[u->n].seen, c1);
+	SYS_USB_ADD(u->u[u->n].seen, c0);
+	SYS_USB_ADD(u->u[u->n].seen, c1);
 	u->u[u->n].in = in;
 	u->n++;
 }
@@ -747,6 +747,9 @@ usb_tree(void)
 	    "mkdir -p $d/usb1/1-2 bus/pci/devices bus/usb/devices && "
 	    "echo 1 > $d/usb1/1-2/authorized && "
 	    "echo 03 > $d/usb1/1-2/bDeviceClass && "
+	    /* Its device descriptor alone: class 03 at byte 4. */
+	    "printf '\\022\\001\\000\\002\\003\\000\\000\\100\\000\\000\\000"
+	    "\\000\\000\\000\\000\\000\\000\\001' > $d/usb1/1-2/descriptors && "
 	    "ln -s ../../../$d bus/pci/devices/0000:00:14.0 && "
 	    "ln -s ../../../$d/usb1 bus/usb/devices/usb1 && "
 	    "ln -s ../../../$d/usb1/1-2 bus/usb/devices/1-2", root);
@@ -893,7 +896,7 @@ usb_tests(void)
 	f9_usb_read(&u, root, "0000:00:14.0", &gs);
 	ok = ok && u.n == 1 && !u.unread && u.more == 0 &&
 	    strcmp(u.u[0].port, "1-2") == 0 && u.u[0].in &&
-	    F7_HAS(u.u[0].seen, 0x03);
+	    SYS_USB_HAS(u.u[0].seen, SYS_USB_HID);
 	h->usb = HELPER_USB_DEVVM;
 	f9_detail_fill(&d, &t, &gs, &roms, &u, NULL, NULL, NULL);
 	for (i = 0; i < d.n; i++)

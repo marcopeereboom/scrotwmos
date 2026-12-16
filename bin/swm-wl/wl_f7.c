@@ -692,45 +692,21 @@ const struct panel_keys	f7_keys_open = { NULL, 0, NULL, 0,
 
 void
 f7_classes(const char *sysroot, const char *port, char *buf, size_t len,
-    unsigned char seen[F7_SEEN])
+    uint8_t set[SYS_USB_SET])
 {
-	unsigned char	db[F7_DESC];
-	char		dev[PATH_MAX], path[PATH_MAX], v[8];
-	unsigned int	cls;
-	size_t		dn = 0, o;
-	FILE		*f;
+	unsigned int	c;
 
-	(void)strlcpy(buf, "unknown", len);
-	memset(seen, 0, F7_SEEN);
-	if (!sys_usb_port_ok(port) || snprintf(dev, sizeof(dev),
-	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dev))
-		return;
 	buf[0] = '\0';
-	f7_dread(dev, "bDeviceClass", v, sizeof(v));
-	cls = (unsigned int)strtoul(v, NULL, 16);
-	if (v[0] != '\0' && cls != 0x00 && cls != 0xef && cls < 256) {
-		f7_cat(buf, len, f7_class(cls));
-		F7_SET(seen, cls);
-		return;
-	}
-	if (snprintf(path, sizeof(path), "%s/descriptors", dev) <
-	    (int)sizeof(path) && (f = fopen(path, "re")) != NULL) {
-		dn = fread(db, 1, sizeof(db), f);
-		(void)fclose(f);
-	}
-	for (o = 18; o + 2 <= dn && db[o] >= 2; o += db[o]) {
-		if (db[o + 1] != 0x04 || db[o] < 9 || o + 9 > dn ||
-		    F7_HAS(seen, db[o + 5]))
-			continue;
-		F7_SET(seen, db[o + 5]);
-		f7_cat(buf, len, f7_class(db[o + 5]));
-	}
+	if (sys_usb_classes(sysroot, port, set) == 0)
+		for (c = 0; c < 8 * SYS_USB_SET; c++)
+			if (SYS_USB_HAS(set, c))
+				f7_cat(buf, len, f7_class(c));
 	if (buf[0] == '\0')
 		(void)strlcpy(buf, "unknown", len);
 }
 
 static void	f7_ask_words(struct f7_ask *, bool, const char *, const char *,
-		    const unsigned char [F7_SEEN], const char *, const char *,
+		    const uint8_t [SYS_USB_SET], const char *, const char *,
 		    const char *);
 
 int
@@ -740,7 +716,6 @@ f7_ask_fill(struct f7_ask *a, const char *sysroot, const char *port,
 	struct f7_detail	 tmp;
 	char			 dev[PATH_MAX], cls[F7_CLASSES], hold[F7_HOLD];
 	char			 maker[F7_DSTR + 8], product[F7_DSTR + 8];
-	unsigned char		 seen[F7_SEEN];
 
 	memset(a, 0, sizeof(*a));
 	if (!sys_usb_port_ok(port) || snprintf(dev, sizeof(dev),
@@ -750,7 +725,7 @@ f7_ask_fill(struct f7_ask *a, const char *sysroot, const char *port,
 	(void)strlcpy(a->port, port, sizeof(a->port));
 	a->id = id;
 	a->accept = accept;
-	f7_classes(sysroot, port, cls, sizeof(cls), seen);
+	f7_classes(sysroot, port, cls, sizeof(cls), a->cls);
 	/* Its own words, a BadUSB's choice: only with no probe holding it. */
 	maker[0] = product[0] = '\0';
 	if (f7_detail_safe(sysroot, port)) {
@@ -767,7 +742,7 @@ f7_ask_fill(struct f7_ask *a, const char *sysroot, const char *port,
 		(void)strlcpy(tmp.port, port, sizeof(tmp.port));
 		(void)f7_ifaces(&tmp, dev, take, ntake, hold, sizeof(hold));
 	}
-	f7_ask_words(a, false, "", cls, seen, maker, product, hold);
+	f7_ask_words(a, false, "", cls, a->cls, maker, product, hold);
 	return (0);
 }
 
@@ -780,7 +755,7 @@ f7_ask_fill(struct f7_ask *a, const char *sysroot, const char *port,
  */
 static void
 f7_ask_words(struct f7_ask *a, bool tb, const char *where, const char *cls,
-    const unsigned char seen[F7_SEEN], const char *maker,
+    const uint8_t seen[SYS_USB_SET], const char *maker,
     const char *product, const char *hold)
 {
 	int	n = 0;
@@ -802,8 +777,8 @@ f7_ask_words(struct f7_ask *a, bool tb, const char *where, const char *cls,
 		a->p.body[n] = "Type your password to accept it.";
 		ans_pass_line(&a->pw, a->field, sizeof(a->field));
 		a->p.field = a->field;
-		a->p.caution = tb ? F7_CAUTION_TB : F7_HAS(seen, 0x03) ?
-		    "a false keyboard can type commands" : NULL;
+		a->p.caution = tb ? F7_CAUTION_TB : SYS_USB_HAS(seen,
+		    SYS_USB_HID) ? "a false keyboard can type commands" : NULL;
 		a->p.key = "Enter";
 		a->p.label = "accept";
 		return;
@@ -812,7 +787,8 @@ f7_ask_words(struct f7_ask *a, bool tb, const char *where, const char *cls,
 		(void)snprintf(a->cost, sizeof(a->cost), "Stops: %s", hold);
 		a->p.body[n] = a->cost;
 	}
-	a->p.caution = F7_HAS(seen, 0x08) ? "unmount its disk first" : NULL;
+	a->p.caution = SYS_USB_HAS(seen, SYS_USB_DISK) ?
+	    "unmount its disk first" : NULL;
 	a->p.label = "remove";
 }
 
@@ -820,7 +796,7 @@ void
 f7_ask_fill_tb(struct f7_ask *a, const char *name, uint32_t id,
     const char *vendor, const char *device, bool accept)
 {
-	unsigned char	seen[F7_SEEN];
+	uint8_t		seen[SYS_USB_SET];
 
 	memset(a, 0, sizeof(*a));
 	memset(seen, 0, sizeof(seen));
@@ -836,7 +812,7 @@ f7_ask_fill_vm(struct f7_ask *a, const struct bus_dev_usb *u, uint32_t id,
     bool accept)
 {
 	char		maker[F7_DSTR + 8], product[F7_DSTR + 8];
-	unsigned char	seen[F7_SEEN];
+	uint8_t		seen[SYS_USB_SET];
 	unsigned int	cls = (unsigned int)strtoul(u->attr[BUS_DEV_CLASS],
 			    NULL, 16);
 
@@ -845,10 +821,10 @@ f7_ask_fill_vm(struct f7_ask *a, const struct bus_dev_usb *u, uint32_t id,
 	(void)strlcpy(a->port, u->port, sizeof(a->port));
 	a->id = id;
 	a->accept = accept;
-	F7_SET(seen, cls);
+	SYS_USB_ADD(seen, cls);
 	/* By interface: none read before it binds; it can be a keyboard. */
 	if (cls == 0x00)
-		F7_SET(seen, 0x03);
+		SYS_USB_ADD(seen, SYS_USB_HID);
 	(void)strlcpy(maker, u->str[BUS_DEV_MAKER], sizeof(maker));
 	(void)strlcpy(product, u->str[BUS_DEV_NAME], sizeof(product));
 	if (strlen(maker) > F7_DSTR)

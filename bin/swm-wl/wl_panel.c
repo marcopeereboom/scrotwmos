@@ -1600,7 +1600,7 @@ f7_sample(void)
 	char				 path[PATH_MAX], v[16], w[4];
 	int				 i, j, n;
 	size_t				 k;
-	unsigned char			 seen[F7_SEEN];
+	uint8_t				 seen[SYS_USB_SET];
 	bool				 part;
 
 	/* The record, newest first: a device refused now is never "more". */
@@ -1662,7 +1662,8 @@ f7_sample(void)
 			r->pid = (unsigned int)strtoul(v, NULL, 16);
 			f7_classes("/sys", de->d_name, r->what,
 			    sizeof(r->what), seen);
-			r->floor = F7_HAS(seen, 0x03) || F7_HAS(seen, 0x08);
+			r->floor = SYS_USB_HAS(seen, SYS_USB_HID) ||
+			    SYS_USB_HAS(seen, SYS_USB_DISK);
 		}
 		(void)closedir(d);
 	}
@@ -1847,6 +1848,10 @@ f7_line(char *raw, size_t len, int idx)
 		f7_wait_head(raw, len);
 	else if (a.wait > 0 && idx > a.wait && idx - a.wait - 1 < f7u_wait) {
 		u = &f7u[idx - a.wait - 1];
+		/*
+		 * XXX: one held with a record says "its classes changed",
+		 * each class added (+) and gone (-), and offers d.
+		 */
 		f7_wait_row(raw, len, u->port, u->vid, u->pid, u->what,
 		    u->removed ? "removed in F7" : u->part ?
 		    "let in in part" : u->tb ? (thunderbolt ?
@@ -6950,8 +6955,8 @@ f7_detail_sample(void)
 		return;
 	f7_key_of(&f7_kept, &f7d_u);
 	(void)privsep_async_device(f7d_u.vm ? "" : f7d.port, f7d_u.vm ?
-	    &f7d_u.rec : NULL, NULL, HELPER_DEVICE_KEPT, 0, NULL, f7_kept_done,
-	    NULL);
+	    &f7d_u.rec : NULL, NULL, NULL, HELPER_DEVICE_KEPT, 0, NULL,
+	    f7_kept_done, NULL);
 }
 
 /*
@@ -7041,11 +7046,13 @@ f7_act_done(int rc, const char *err, void *arg)
 
 
 /*
- * A DEVICE act asked of u (NULL: none), an ACCEPT's with pass, never
- * waited on; one out, refused.
+ * A DEVICE act asked of u (NULL: none), an ACCEPT's with pass, and a
+ * dom0 USB device's with the classes the popup drew (cls), never waited
+ * on; one out, refused.
  */
 static void
-f7_act(uint32_t mode, const struct f7_usb *u, uint32_t id, const char *pass)
+f7_act(uint32_t mode, const struct f7_usb *u, uint32_t id,
+    const uint8_t *cls, const char *pass)
 {
 	if (privsep_async_pending(f7_act_done)) {
 		warnx("panel 7: busy: the last act not answered yet");
@@ -7060,7 +7067,7 @@ f7_act(uint32_t mode, const struct f7_usb *u, uint32_t id, const char *pass)
 		f7_act_ctx.u = *u;
 	privsep_async_device(f7_act_ctx.u.vm ? "" : f7_act_ctx.u.port,
 	    f7_act_ctx.u.vm ? &f7_act_ctx.u.rec : NULL,
-	    f7_act_ctx.u.tb ? f7_act_ctx.u.tbid : NULL, mode, id, pass,
+	    f7_act_ctx.u.tb ? f7_act_ctx.u.tbid : NULL, cls, mode, id, pass,
 	    f7_act_done, NULL);
 }
 
@@ -7092,7 +7099,9 @@ f7_answer(enum panel_answer a, const char *utf8, size_t len,
 		f7_act(f7_pop_u.tb ? (f7_pop.accept ? HELPER_DEVICE_TB_ACCEPT :
 		    HELPER_DEVICE_TB_REMOVE) : f7_pop.accept ?
 		    HELPER_DEVICE_ACCEPT : HELPER_DEVICE_REMOVE, &f7_pop_u,
-		    f7_pop.id, f7_pop.accept ? f7_pop.pw.pass : NULL);
+		    f7_pop.id, f7_pop.accept && !f7_pop_u.tb &&
+		    !f7_pop_u.vm ? f7_pop.cls : NULL, f7_pop.accept ?
+		    f7_pop.pw.pass : NULL);
 		break;
 	case F7_ASK_END:
 		warnx("panel 7: %s %s kept as it was", f7_bus(&f7_pop_u),

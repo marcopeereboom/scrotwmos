@@ -1002,20 +1002,21 @@ f9_usb_read(struct f9_usbs *u, const char *sysroot, const char *addr,
  * known to say.
  */
 static const char *
-f9_usb_rule(const unsigned char seen[F7_SEEN], bool in)
+f9_usb_rule(const uint8_t seen[SYS_USB_SET], bool in)
 {
 	static const uint8_t	none[] = { 0x01, 0x06, 0x07, 0x0b, 0x0d,
 				    0x0e, 0x0f, 0x10, 0x13 };
 	size_t			i;
 
-	if (F7_HAS(seen, 0xe0) || F7_HAS(seen, 0x02) || F7_HAS(seen, 0x0a))
+	if (SYS_USB_HAS(seen, 0xe0) || SYS_USB_HAS(seen, 0x02) ||
+	    SYS_USB_HAS(seen, 0x0a))
 		return ("needs a second USB controller");
 	for (i = 0; i < sizeof(none); i++)
-		if (F7_HAS(seen, none[i]))
+		if (SYS_USB_HAS(seen, none[i]))
 			return ("no driver in dom0");
-	if (F7_HAS(seen, 0x03))
+	if (SYS_USB_HAS(seen, SYS_USB_HID))
 		return (in ? "must be in dom0" : "waits for F7");
-	if (F7_HAS(seen, 0x08) || F7_HAS(seen, 0x09))
+	if (SYS_USB_HAS(seen, SYS_USB_DISK) || SYS_USB_HAS(seen, SYS_USB_HUB))
 		return (in ? NULL : "waits for F7");
 	return (NULL);
 }

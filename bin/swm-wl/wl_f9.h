@@ -29,7 +29,7 @@
 #define SWM_WL_F9_H
 
 #include "bin/swm-wl/wl_answer.h"	/* ans_pass */
-#include "bin/swm-wl/wl_f7.h"		/* F7_SEEN */
+#include "bin/swm-wl/wl_f7.h"		/* F7_CLASSES */
 #include "bin/swm-wl/wl_fscreen.h"	/* struct panel_keys */
 #include "lib/libsession/gpu.h"		/* struct gpu_fn */
 #include "lib/libsession/helper.h"	/* struct helper_gpu_status */
@@ -221,7 +221,7 @@ struct f9_usbs {
 	struct {
 		char		port[SYS_USB_PORT];
 		char		what[F7_CLASSES];
-		unsigned char	seen[F7_SEEN];
+		uint8_t		seen[SYS_USB_SET];
 		bool		in;
 	}		u[F9_USBS];
 	int		n, more;

@@ -53,7 +53,8 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		76	/* v76: DEVICE's TB_ACCEPT, TB_REMOVE;
+#define HELPER_VERSION		77	/* v77: DEVICE's cls, ACCEPT's;
+					 * v76: DEVICE's TB_ACCEPT, TB_REMOVE;
 					 * v75: DEVICE's SCAN and END gone;
 					 * v74: DEVICE's TAKE and SHUT gone;
 					 * v73: DEVICE's pass, ACCEPT's;
@@ -772,9 +773,11 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
  * sysname ("event" and digits) or a USB device's port ("1-2.3"), the monitor
  * refusing any other.  CHECK asks whether the device is kept: on no USB,
  * on a port inside the machine, recorded, or on the boot's floor; at any
- * time.  ACCEPT, a port and the id F7 drew there, vendor << 16 |
- * product: that unauthorized USB device, if it still is that id, let in
- * whole and recorded in the world's table in swmdata, at any time.
+ * time.  ACCEPT, a port, the id F7 drew there, vendor << 16 |
+ * product, and the classes it drew, cls (sys_usb_classes'): that USB
+ * device not let in, or let in in part, if it still is that id with
+ * those classes exactly, let in with them and recorded with them in the
+ * world's table in swmdata, at any time.
  * REMOVE, the same: that authorized one, its record dropped and its
  * authorization off.  KEPT, a port: whether it is kept, at any time,
  * nothing taken (F7's detail).  id is 0 for every other mode.  With vm
@@ -795,7 +798,8 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
  * only with thunderbolt = 1, the PCI bus held and the firmware holding
  * its domain: authorized, its record written in the same table; a
  * REMOVE's record dropped, and its link down where the domain can.  tb
- * is zeros in every other mode.  Modes 1, 3, 4 and 6 are none.
+ * is zeros in every other mode.  cls is zeros in every mode but a dom0
+ * device's ACCEPT.  Modes 1, 3, 4 and 6 are none.
  */
 #define HELPER_DEVICE_UNRECORDED	2
 #define HELPER_DEVICE_PASS_WRONG	3
@@ -808,6 +812,7 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
 #define HELPER_DEVICE_TB_REMOVE	10
 #define HELPER_DEVICE_NAME	32
 #define HELPER_DEVICE_TB	32	/* USB_ID_LEN */
+#define HELPER_DEVICE_CLS	32	/* SYS_USB_SET */
 
 /*
  * SCREEN_SCENE: the sessions whose sources the screen's last SCENEs held,
@@ -1132,11 +1137,12 @@ struct helper_device {
 	char			name[HELPER_DEVICE_NAME];	/* NUL-terminated */
 	struct bus_dev_usb	vm;	/* dev.vm's device; port "": none */
 	uint8_t			tb[HELPER_DEVICE_TB];	/* TB_ modes' */
+	uint8_t			cls[HELPER_DEVICE_CLS];	/* ACCEPT's */
 	char			pass[HELPER_PASS];	/* ACCEPT's */
 };
 _Static_assert(sizeof(struct helper_device) ==
     8 + HELPER_DEVICE_NAME + sizeof(struct bus_dev_usb) + HELPER_DEVICE_TB +
-    HELPER_PASS,
+    HELPER_DEVICE_CLS + HELPER_PASS,
     "helper_device is packed");
 
 /*

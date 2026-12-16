@@ -315,6 +315,7 @@ main(void)
 	struct f7_detail	d;
 	struct f7_ask		a;
 	struct bus_dev_usb	u;
+	uint8_t			set[SYS_USB_SET];
 	const char		*tmp = getenv("TMPDIR");
 	char			raw[RAW], rm[sizeof(root) + 16];
 	bool			ok;
@@ -443,8 +444,12 @@ main(void)
 	    strcmp(a.p.key, "y") == 0 && strcmp(a.p.label, "remove") == 0;
 	ok = f7_ask_fill(&a, root, "1-4", 0x12345678, takes, 3, true) == 0 &&
 	    a.accept && strcmp(a.p.ask, "Accept USB device 1-4?") == 0 &&
-	    strcmp(a.p.body[0], "1234:5678  mass storage, human interface, "
+	    strcmp(a.p.body[0], "1234:5678  human interface, mass storage, "
 	    "vendor's own") == 0 && strcmp(a.p.body[1], "says: Disk") == 0 &&
+	    sys_usb_classes(root, "1-4", set) == 0 &&
+	    memcmp(a.cls, set, sizeof(set)) == 0 &&
+	    SYS_USB_HAS(set, 0xff) && SYS_USB_HAS(set, SYS_USB_HID) &&
+	    SYS_USB_HAS(set, SYS_USB_DISK) &&
 	    a.p.caution != NULL &&
 	    strcmp(a.p.caution, "a false keyboard can type commands") == 0 &&
 	    strcmp(a.p.body[2], "Type your password to accept it.") == 0 &&

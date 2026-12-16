@@ -29,6 +29,7 @@
 #include "bin/swm-wl/wl_answer.h"	/* struct ans_pass */
 #include "bin/swm-wl/wl_fscreen.h"
 #include "lib/libbus/bus_msg.h"		/* struct bus_dev_usb */
+#include "lib/libsession/sysfs.h"	/* SYS_USB_SET */
 
 #include <limits.h>			/* NAME_MAX */
 #include <stdbool.h>
@@ -118,17 +119,13 @@ void	f7_out_row(char *, size_t, const char *, const char *, int, int,
 void	f7_input_port(const char *, const char *, char *, size_t);
 
 /*
- * port's classes as words onto buf, from sysroot: its own, else, class 00
- * or ef, each interface descriptor's, every configuration's, each once,
- * as the kernel cached them at enumeration (no lock); "unknown" none.
- * Each one a bit of seen, by its code (F7_HAS).
+ * port's classes, as the monitor reads them (sys_usb_classes, no lock),
+ * into set, and as words onto buf, by their codes; "unknown" none read,
+ * set all zeros.
  */
 #define F7_CLASSES	96	/* the words' bytes */
-#define F7_SEEN		32	/* 256 classes, a bit each */
-#define F7_HAS(seen, c)	(((seen)[(c) / 8] >> ((c) % 8)) & 1)
-#define F7_SET(seen, c)	((seen)[(c) / 8] |= (unsigned char)(1 << (c) % 8))
 void	f7_classes(const char *, const char *, char *, size_t,
-	    unsigned char [F7_SEEN]);
+	    uint8_t [SYS_USB_SET]);
 
 /*
  * F7's own keys (wl_fscreen.h), on the list and on a device opened.  The
@@ -145,6 +142,7 @@ extern const struct panel_keys	f7_keys_list, f7_keys_open;
 struct f7_ask {
 	char			port[NAME_MAX + 1];
 	uint32_t		id;		/* vendor << 16 | product */
+	uint8_t			cls[SYS_USB_SET];	/* a dom0 USB one's */
 	bool			accept;
 	char			ask[64];
 	char			what[128];	/* id and classes: the facts */
@@ -170,7 +168,8 @@ void		f7_ask_end(struct f7_ask *);
 /*
  * a's words for removing (accept false) or accepting port, as sysroot has
  * it, the id id drawn: what it is, what it says, what it stops in use,
- * and a CAUTION, a disk's or a keyboard's.  Its answer the caller's.
+ * and a CAUTION, a disk's or a keyboard's; the classes drawn into cls,
+ * an ACCEPT's.  Its answer the caller's.
  * 0, or -1 for no such port.
  */
 int	f7_ask_fill(struct f7_ask *, const char *, const char *, uint32_t,
