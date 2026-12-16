@@ -20,9 +20,10 @@
  * the entropy device's, and the monitor's mixer on the other end of a
  * socketpair.  A fake KVM records the irqfds.
  *
- * The function: 1af4:1059, four queues, the device configuration (one
- * stream, no jacks, no channel maps).  The control queue: PCM_INFO says
- * S16, 48 kHz, stereo, output; JACK_INFO and CHMAP_INFO are BAD_MSG; an
+ * The function: 1af4:1059, four queues, the device configuration (two
+ * streams, no jacks, no channel maps).  The control queue: PCM_INFO says
+ * S16, 48 kHz, stereo, output then input; a third stream, or a response
+ * with no room, BAD_MSG; JACK_INFO and CHMAP_INFO are BAD_MSG; an
  * unknown code NOT_SUPP; SET_PARAMS of another rate NOT_SUPP, of a
  * buffer not whole periods BAD_MSG; START before PREPARE BAD_MSG.  The
  * play: the frames come out on the socket as periods, in order, one a
@@ -30,8 +31,12 @@
  * once its last frame is out; a short tail padded with silence.  STOP
  * completes what is held.  No socket: the device plays to nothing on the
  * host's clock and the messages still complete.  A reset drops what is
- * held.  Hostile: a message with no status, one for stream 1, and one of
- * a part frame halt the guest.
+ * held.  The record: with no microphone, the capture's messages fill
+ * with silence on the host's clock, each used for its frames and its
+ * status; the monitor's SND_REC periods fill them in order.  Hostile: a
+ * tx message with no status, one for stream 1, one of a part frame; an
+ * rx message for stream 0, and one with frames the device would read,
+ * halt the guest.
  */
 
 #define _GNU_SOURCE
@@ -78,6 +83,9 @@
 
 #define CTL		0
 #define TX		2
+#define RX		3
+#define RXPCM		0x50000ULL	/* rx frames, a message's 0x1000 apart */
+#define RXSTAT		0x24000ULL	/* rx statuses, 16 bytes apart */
 
 #define STATUS_LIVE	(VIRTIO_S_ACKNOWLEDGE | VIRTIO_S_DRIVER | \
 			    VIRTIO_S_FEATURES_OK | VIRTIO_S_DRIVER_OK)
@@ -92,6 +100,7 @@ int	vsnd_give(int fd);
 void	vsnd_stop(void);
 
 static struct vm	vm;
+static uint32_t		resp_len = 4 + 64;	/* ctl's response */
 static uint16_t		avail_idx[NQ];
 static uint16_t		next_desc[NQ];
 static uint64_t		bar0, bar2;
@@ -240,19 +249,33 @@ used_idx(int q)
 	return (ld16(Q_USED(q) + VRING_USED_IDX));
 }
 
-/* The tx queue's used index at n, in WAIT_MS: 1, or 0. */
+/* Queue q's used index at n, in WAIT_MS: 1, or 0. */
 static int
-used_at(uint16_t n)
+used_q(int q, uint16_t n)
 {
 	int64_t		end = now_ms() + WAIT_MS;
 	struct timespec	ts = { 0, 1000000 };
 
-	while ((int16_t)(used_idx(TX) - n) < 0) {
+	while ((int16_t)(used_idx(q) - n) < 0) {
 		if (now_ms() > end)
 			return (0);
 		(void)nanosleep(&ts, NULL);
 	}
 	return (1);
+}
+
+/* The tx queue's used index at n, in WAIT_MS: 1, or 0. */
+static int
+used_at(uint16_t n)
+{
+	return (used_q(TX, n));
+}
+
+/* The length of the rx queue's used entry n. */
+static uint32_t
+rx_used_len(uint16_t n)
+{
+	return (ld32(Q_USED(RX) + VRING_USED_ELEM(n % QNUM) + 4));
 }
 
 /* --- bring-up, as Linux's driver does it --- */
@@ -330,9 +353,9 @@ ctl(const void *req, uint32_t len)
 	uint16_t	u = used_idx(CTL), d = next_desc[CTL];
 
 	memcpy(gpa(REQ), req, len);
-	memset(gpa(RESP), 0xee, 64);
+	memset(gpa(RESP), 0xee, 4 + 64);
 	desc_set(CTL, d, REQ, len, DESC_F_NEXT, (uint16_t)(d + 1));
-	desc_set(CTL, (uint16_t)(d + 1), RESP, 4 + 32, DESC_F_WRITE, 0);
+	desc_set(CTL, (uint16_t)(d + 1), RESP, resp_len, DESC_F_WRITE, 0);
 	next_desc[CTL] = (uint16_t)((d + 2) % QNUM);
 	push(CTL, d);
 	if (used_idx(CTL) != (uint16_t)(u + 1))
@@ -341,28 +364,42 @@ ctl(const void *req, uint32_t len)
 }
 
 static uint32_t
-pcm(uint32_t code)
+pcm_s(uint32_t code, uint32_t sid)
 {
 	struct virtio_snd_pcm_hdr	h;
 
 	memset(&h, 0, sizeof(h));
 	h.hdr.code = code;
+	h.stream_id = sid;
 	return (ctl(&h, sizeof(h)));
 }
 
 static uint32_t
-set_params(uint32_t buffer, uint32_t period, uint8_t rate)
+pcm(uint32_t code)
+{
+	return (pcm_s(code, 0));
+}
+
+static uint32_t
+set_params_s(uint32_t buffer, uint32_t period, uint8_t rate, uint32_t sid)
 {
 	struct virtio_snd_pcm_set_params	p;
 
 	memset(&p, 0, sizeof(p));
 	p.hdr.hdr.code = VIRTIO_SND_R_PCM_SET_PARAMS;
+	p.hdr.stream_id = sid;
 	p.buffer_bytes = buffer;
 	p.period_bytes = period;
 	p.channels = 2;
 	p.format = VIRTIO_SND_PCM_FMT_S16;
 	p.rate = rate;
 	return (ctl(&p, sizeof(p)));
+}
+
+static uint32_t
+set_params(uint32_t buffer, uint32_t period, uint8_t rate)
+{
+	return (set_params_s(buffer, period, rate, 0));
 }
 
 /*
@@ -388,6 +425,31 @@ tx(int k, uint32_t len, uint32_t sid, int nostat)
 		    (uint64_t)k * 16, 8, DESC_F_WRITE, 0);
 	next_desc[TX] = (uint16_t)((d + 3) % QNUM);
 	push(TX, d);
+}
+
+/*
+ * Rx message k of len frame bytes for stream sid, its frames 0xee; with
+ * its frames readable when rd, as no driver sends them.
+ */
+static void
+rx(int k, uint32_t len, uint32_t sid, int rd)
+{
+	struct virtio_snd_pcm_xfer	x;
+	uint16_t			d = next_desc[RX];
+
+	x.stream_id = sid;
+	memcpy(gpa(XFER + 0x800 + (uint64_t)k * 16), &x, sizeof(x));
+	memset(gpa(RXPCM + (uint64_t)k * 0x1000), 0xee, len);
+	memset(gpa(RXSTAT + (uint64_t)k * 16), 0xee, 8);
+	desc_set(RX, d, XFER + 0x800 + (uint64_t)k * 16, sizeof(x),
+	    DESC_F_NEXT, (uint16_t)((d + 1) % QNUM));
+	desc_set(RX, (uint16_t)((d + 1) % QNUM), RXPCM + (uint64_t)k * 0x1000,
+	    len, DESC_F_NEXT | (rd ? 0 : DESC_F_WRITE),
+	    (uint16_t)((d + 2) % QNUM));
+	desc_set(RX, (uint16_t)((d + 2) % QNUM), RXSTAT + (uint64_t)k * 16, 8,
+	    DESC_F_WRITE, 0);
+	next_desc[RX] = (uint16_t)((d + 3) % QNUM);
+	push(RX, d);
 }
 
 /* The status message k got: VIRTIO_SND_S_OK when played. */
@@ -480,11 +542,11 @@ test_function(void)
 	cfg_wr(PCI_COMMAND, 2, PCI_COMMAND_MEMORY);
 	tally_check(com_rd(VIRTIO_PCI_COMMON_NUMQ, 2) == NQ, "four queues");
 	tally_check(mm_rd(bar0 + VPCI_DEVICE, 4) == 0 &&
-	    mm_rd(bar0 + VPCI_DEVICE + 4, 4) == 1 &&
+	    mm_rd(bar0 + VPCI_DEVICE + 4, 4) == 2 &&
 	    mm_rd(bar0 + VPCI_DEVICE + 8, 4) == 0 &&
 	    mm_rd(bar0 + VPCI_DEVICE + 12, 4) == 0 &&
 	    mm_rd(bar0 + VPCI_DEVICE + 16, 4) == 0,
-	    "config: no jack, one stream, no channel map, nothing past it");
+	    "config: no jack, two streams, no channel map, nothing past it");
 	com_wr(VIRTIO_PCI_COMMON_Q_SELECT, 2, 3);
 	tally_check(com_rd(VIRTIO_PCI_COMMON_Q_NOFF, 2) == 3 &&
 	    com_rd(VIRTIO_PCI_COMMON_Q_SIZE, 2) == QNUM,
@@ -516,8 +578,20 @@ test_control(void)
 	    info.features == 0,
 	    "PCM_INFO: S16, 48 kHz, stereo, output, no feature");
 	qi.count = 2;
+	tally_check(ctl(&qi, sizeof(qi)) == VIRTIO_SND_S_OK &&
+	    memcpy(&info, gpa(RESP + 4 + sizeof(info)), sizeof(info)) &&
+	    info.direction == VIRTIO_SND_D_INPUT &&
+	    info.rates == 1ULL << VIRTIO_SND_PCM_RATE_48000 &&
+	    info.channels_min == 2 && info.channels_max == 2,
+	    "PCM_INFO of two streams: the second 48 kHz stereo input");
+	qi.count = 3;
 	tally_check(ctl(&qi, sizeof(qi)) == VIRTIO_SND_S_BAD_MSG,
-	    "PCM_INFO of two streams: BAD_MSG");
+	    "PCM_INFO of three streams: BAD_MSG");
+	qi.count = 2;
+	resp_len = 4 + 32;
+	tally_check(ctl(&qi, sizeof(qi)) == VIRTIO_SND_S_BAD_MSG,
+	    "PCM_INFO with no room for two: BAD_MSG");
+	resp_len = 4 + 64;
 	qi.hdr.code = VIRTIO_SND_R_JACK_INFO;
 	qi.count = 1;
 	tally_check(ctl(&qi, sizeof(qi)) == VIRTIO_SND_S_BAD_MSG,
@@ -586,6 +660,54 @@ test_play(void)
 }
 
 static void
+test_record(void)
+{
+	struct snd_play	p;
+	int		sv[2], k, ok;
+
+	printf("the record\n");
+	tally_check(set_params_s(4 * SND_PERIOD_BYTES, SND_PERIOD_BYTES,
+	    VIRTIO_SND_PCM_RATE_48000, 1) == VIRTIO_SND_S_OK &&
+	    pcm_s(VIRTIO_SND_R_PCM_PREPARE, 1) == VIRTIO_SND_S_OK &&
+	    pcm_s(VIRTIO_SND_R_PCM_START, 1) == VIRTIO_SND_S_OK,
+	    "capture: SET_PARAMS, PREPARE, START");
+	for (k = 0; k < 2; k++)
+		rx(k, SND_PERIOD_BYTES, 1, 0);
+	tally_check(used_q(RX, 2) && all(gpa(RXPCM), SND_PERIOD_BYTES, 0) &&
+	    all(gpa(RXPCM + 0x1000), SND_PERIOD_BYTES, 0) &&
+	    ld32(RXSTAT) == VIRTIO_SND_S_OK && rx_used_len(1) ==
+	    SND_PERIOD_BYTES + 8,
+	    "no microphone: silence on the clock, used frames and status");
+	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0)
+		err(1, "socketpair");
+	(void)vsnd_give(sv[1]);
+	/* Six messages held; two periods sent: in order, among them. */
+	for (k = 2; k < 8; k++)
+		rx(k, SND_PERIOD_BYTES, 1, 0);
+	p.op = SND_REC;
+	p.frames = SND_PERIOD_FRAMES;
+	for (k = 0; k < 2; k++) {
+		memset(p.pcm, 0x41 + k, sizeof(p.pcm));
+		if (write(sv[0], &p, sizeof(p)) != (ssize_t)sizeof(p))
+			err(1, "rec");
+	}
+	ok = 0;
+	if (used_q(RX, 8))
+		for (k = 2; k < 7 && !ok; k++)
+			ok = all(gpa(RXPCM + (uint64_t)k * 0x1000),
+			    SND_PERIOD_BYTES, 0x41) && all(gpa(RXPCM +
+			    (uint64_t)(k + 1) * 0x1000), SND_PERIOD_BYTES,
+			    0x42);
+	tally_check(ok, "the monitor's periods recorded, in order");
+	rx(8, SND_PERIOD_BYTES, 1, 0);
+	tally_check(pcm_s(VIRTIO_SND_R_PCM_STOP, 1) == VIRTIO_SND_S_OK &&
+	    used_q(RX, 9) && ld32(RXSTAT + 8 * 16) == VIRTIO_SND_S_OK,
+	    "capture STOP: what was held complete");
+	(void)close(sv[0]);
+	tally_check(halts == 0, "no halt");
+}
+
+static void
 test_reset(void)
 {
 	printf("reset\n");
@@ -629,6 +751,16 @@ test_hostile(void)
 	hostile(0, SND_PERIOD_BYTES, 0, 1, "no status: hostile");
 	hostile(0, SND_PERIOD_BYTES, 1, 0, "stream 1: hostile");
 	hostile(0, 3, 0, 0, "a part frame: hostile");
+	bring_up();
+	halts = 0;
+	rx(0, SND_PERIOD_BYTES, 0, 0);
+	tally_check(halts == 1 && halt_why == VMM_HALT_HOSTILE,
+	    "rx for stream 0: hostile");
+	bring_up();
+	halts = 0;
+	rx(0, SND_PERIOD_BYTES, 1, 1);
+	tally_check(halts == 1 && halt_why == VMM_HALT_HOSTILE,
+	    "rx with frames to read: hostile");
 }
 
 static void
@@ -644,7 +776,7 @@ main(void)
 	long	 pg = sysconf(_SC_PAGESIZE);
 	uint8_t	*map;
 
-	tally_plan(35);
+	tally_plan(44);
 	(void)signal(SIGSEGV, fatal_handler);
 	(void)signal(SIGBUS, fatal_handler);
 	(void)signal(SIGALRM, fatal_handler);
@@ -671,6 +803,7 @@ main(void)
 	test_function();
 	test_control();
 	test_play();
+	test_record();
 	test_reset();
 	test_hostile();
 	vsnd_stop();
