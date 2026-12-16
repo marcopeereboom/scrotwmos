@@ -25,21 +25,25 @@
 
 /*
  * virtio_pci.c — virtio on a function of the PCI bus: the modern
- * transport alone, one queue, its interrupts MSI-X and nothing else.  BAR
- * 0 holds the registers: the common configuration, the ISR and the notify
- * range; BAR 2 the MSI-X table and PBA, two vectors, which the bus
- * serves.  No device configuration: the one device on it, the entropy
- * device, has none.
+ * transport alone, 1 to VPCI_NQ_MAX queues, its interrupts MSI-X and
+ * nothing else.  BAR 0 holds the registers: the common configuration,
+ * the ISR, the device configuration when the device has one, and the
+ * notify range, a queue's at VPCI_NOTIFY_MULT times its index; BAR 2
+ * the MSI-X table and PBA, one vector for the configuration and one a
+ * queue, which the bus serves.
  */
 #define VPCI_BAR		0
 #define VPCI_BAR_SIZE		0x4000ULL
 #define VPCI_COMMON		0x0000ULL
 #define VPCI_COMMON_LEN		0x38ULL	/* struct virtio_pci_common_cfg */
 #define VPCI_ISR		0x1000ULL
+#define VPCI_DEVICE		0x2000ULL
+#define VPCI_DEVICE_LEN		0x1000ULL
 #define VPCI_NOTIFY		0x3000ULL
 #define VPCI_NOTIFY_MULT	4
 #define VPCI_MSIX_BAR		2
-#define VPCI_NVEC		2
+#define VPCI_NQ_MAX		4
+#define VPCI_NVEC		(1 + VPCI_NQ_MAX)
 #define VPCI_FEAT_WORDS		2	/* 64 feature bits, two selectors */
 #define VPCI_VENDOR		0x1af4	/* virtio's, as Linux matches it */
 #define VPCI_DEVICE_BASE	0x1040	/* a modern device's id less its own */
@@ -47,22 +51,40 @@
 struct vpci;
 
 /*
- * The queue's work, under the device's lock, with Bus Master Enable set
+ * Queue qi's work, under the device's lock, with Bus Master Enable set
  * and the driver's notify since: the device takes what is on the ring.
  */
-typedef void	(*vpci_serve)(struct vm *vm, struct vpci *t);
+typedef void	(*vpci_serve)(struct vm *vm, struct vpci *t, uint32_t qi);
 
 /*
- * A device on the transport.  The device fills in the first five before
- * vpci_add; the rest is the transport's, under mtx, the device's lock,
- * which the bus takes too around what the device must see whole.
+ * The device configuration, off from its start and inside cfg_len, len
+ * bytes of data, under the device's lock: a read fills data, a write
+ * the device takes or drops.
+ */
+typedef void	(*vpci_config)(struct vpci *t, uint64_t off, uint32_t len,
+		    uint8_t *data, int is_write);
+
+/* The device's own state at a reset, under the device's lock. */
+typedef void	(*vpci_reset_fn)(struct vpci *t);
+
+/*
+ * A device on the transport.  The device fills in the first ten before
+ * vpci_add (nq 0 is one queue; cfg_len 0, no device configuration;
+ * reset NULL, no state of its own); the
+ * rest is the transport's, under mtx, the device's lock, which the bus
+ * takes too around what the device must see whole.
  */
 struct vpci {
 	const char	*name;		/* for the log */
 	uint8_t		 slot;		/* on bus 0 */
 	uint16_t	 id;		/* the virtio device id */
 	uint32_t	 queue_max;
+	uint32_t	 nq;
 	vpci_serve	 serve;
+	uint32_t	 cfg_len;
+	vpci_config	 config;
+	vpci_reset_fn	 reset;
+	void		*dev;		/* the device's own, for serve */
 
 	pthread_mutex_t	 mtx;
 	struct pci_fn	*fn;
@@ -71,16 +93,16 @@ struct vpci {
 	uint32_t	 drv_feat_sel;
 	uint32_t	 drv_feat[VPCI_FEAT_WORDS];
 	uint16_t	 msix_config;	/* the driver's vector numbers */
-	uint16_t	 queue_vec;
+	uint16_t	 queue_vec[VPCI_NQ_MAX];
 	uint16_t	 queue_sel;
-	int		 pending;	/* a notify while not bus master */
-	struct vq	 q;
+	uint32_t	 pending;	/* a queue's bit: notified, not master */
+	struct vq	 q[VPCI_NQ_MAX];
 };
 
 /* The function at 00:slot.0, reset; 0, or -1 with the reason said. */
 int	vpci_add(struct vm *vm, struct vpci *t);
-/* The queue answered: its vector, the driver's choice, raised. */
-void	vpci_fire(struct vpci *t);
+/* Queue qi answered: its vector, the driver's choice, raised. */
+void	vpci_fire(struct vpci *t, uint32_t qi);
 /* The ring lied: vq_wedge's verdict, in the device's name. */
 void	vpci_wedge(struct vm *vm, struct vpci *t, const char *what);
 

@@ -26,15 +26,16 @@
  * the bus says (pci.c).  Which vector serves the configuration and
  * which the queue is the driver's choice: it writes the numbers, reads
  * them back, and takes VIRTIO_MSI_NO_VECTOR as a refusal, which is what
- * a number past the table reads back.  Only the queue's vector fires:
- * msix_config is stored and read back and never fired, since the one
- * device on the transport has no configuration to change.
+ * a number past the table reads back.  Only the queues' vectors fire:
+ * msix_config is stored and read back and never fired, since no device
+ * on the transport changes its configuration.
  *
- * The queue is set up as the virtio-mmio devices set theirs: the common
+ * Each queue is set up as the virtio-mmio devices set theirs: the common
  * configuration's queue fields are the same fields at other offsets, so
  * each write goes to vq_queue_write under its virtio-mmio name, which
  * checks the layout when the driver enables the queue and wedges a bad
- * one, and keeps what it checked.
+ * one, and keeps what it checked.  The selected queue is the one the
+ * fields reach; one past the device's reads 0 and drops writes.
  *
  * Bus Master Enable: while it is clear the device touches no guest
  * memory and fires nothing.  A notify then is held, and served when the
@@ -58,6 +59,7 @@
 
 #include <linux/virtio_pci.h>
 
+#include <err.h>
 #include <string.h>
 
 /*
@@ -130,16 +132,22 @@ queue_reg(uint64_t off)
 static void
 vpci_reset(struct vpci *t)
 {
-	memset(&t->q, 0, sizeof(t->q));
-	t->q.num = t->queue_max;
+	uint32_t	i;
+
+	memset(t->q, 0, sizeof(t->q));
+	for (i = 0; i < VPCI_NQ_MAX; i++) {
+		t->q[i].num = t->queue_max;
+		t->queue_vec[i] = VIRTIO_MSI_NO_VECTOR;
+	}
 	memset(t->drv_feat, 0, sizeof(t->drv_feat));
 	t->status = 0;
 	t->dev_feat_sel = 0;
 	t->drv_feat_sel = 0;
 	t->msix_config = VIRTIO_MSI_NO_VECTOR;
-	t->queue_vec = VIRTIO_MSI_NO_VECTOR;
 	t->queue_sel = 0;
 	t->pending = 0;
+	if (t->reset != NULL)
+		t->reset(t);
 }
 
 /*
@@ -163,15 +171,24 @@ status_write(struct vpci *t, uint32_t v)
 
 /* A vector number the driver chose: one of the table's, or the refusal. */
 static uint16_t
-vector(uint32_t v)
+vector(const struct vpci *t, uint32_t v)
 {
-	return (v < VPCI_NVEC ? (uint16_t)v : VIRTIO_MSI_NO_VECTOR);
+	return (v < 1 + t->nq ? (uint16_t)v : VIRTIO_MSI_NO_VECTOR);
+}
+
+/* The selected queue, or NULL past the device's. */
+static struct vq *
+selected(struct vpci *t)
+{
+	return (t->queue_sel < t->nq ? &t->q[t->queue_sel] : NULL);
 }
 
 static uint32_t
 common_read(struct vpci *t, uint64_t off)
 {
-	int	q = t->queue_sel == 0;		/* the one queue selected */
+	struct vq	*q = selected(t);
+	uint16_t	 qv = q != NULL ? t->queue_vec[t->queue_sel] :
+			    VIRTIO_MSI_NO_VECTOR;
 
 	switch (off) {
 	case VIRTIO_PCI_COMMON_DFSELECT:
@@ -186,31 +203,33 @@ common_read(struct vpci *t, uint64_t off)
 	case VIRTIO_PCI_COMMON_MSIX:
 		return (t->msix_config);
 	case VIRTIO_PCI_COMMON_NUMQ:
-		return (1);
+		return (t->nq);
 	case VIRTIO_PCI_COMMON_STATUS:
 		return (t->status);
 	case VIRTIO_PCI_COMMON_Q_SELECT:
 		return (t->queue_sel);
 	case VIRTIO_PCI_COMMON_Q_SIZE:
-		return (q ? t->q.num : 0);
+		return (q ? q->num : 0);
 	case VIRTIO_PCI_COMMON_Q_MSIX:
-		return (q ? t->queue_vec : VIRTIO_MSI_NO_VECTOR);
+		return (qv);
 	case VIRTIO_PCI_COMMON_Q_ENABLE:
-		return (q ? t->q.ready : 0);
+		return (q ? q->ready : 0);
+	case VIRTIO_PCI_COMMON_Q_NOFF:
+		return (q ? t->queue_sel : 0);
 	case VIRTIO_PCI_COMMON_Q_DESCLO:
-		return (q ? (uint32_t)t->q.desc : 0);
+		return (q ? (uint32_t)q->desc : 0);
 	case VIRTIO_PCI_COMMON_Q_DESCHI:
-		return (q ? (uint32_t)(t->q.desc >> 32) : 0);
+		return (q ? (uint32_t)(q->desc >> 32) : 0);
 	case VIRTIO_PCI_COMMON_Q_AVAILLO:
-		return (q ? (uint32_t)t->q.avail : 0);
+		return (q ? (uint32_t)q->avail : 0);
 	case VIRTIO_PCI_COMMON_Q_AVAILHI:
-		return (q ? (uint32_t)(t->q.avail >> 32) : 0);
+		return (q ? (uint32_t)(q->avail >> 32) : 0);
 	case VIRTIO_PCI_COMMON_Q_USEDLO:
-		return (q ? (uint32_t)t->q.used : 0);
+		return (q ? (uint32_t)q->used : 0);
 	case VIRTIO_PCI_COMMON_Q_USEDHI:
-		return (q ? (uint32_t)(t->q.used >> 32) : 0);
+		return (q ? (uint32_t)(q->used >> 32) : 0);
 	default:
-		return (0);	/* the generation, the notify offset: 0 */
+		return (0);	/* the generation: 0 */
 	}
 }
 
@@ -229,7 +248,7 @@ common_write(struct vm *vm, struct vpci *t, uint64_t off, uint32_t v)
 			t->drv_feat[t->drv_feat_sel] = v;
 		break;
 	case VIRTIO_PCI_COMMON_MSIX:
-		t->msix_config = vector(v);
+		t->msix_config = vector(t, v);
 		break;
 	case VIRTIO_PCI_COMMON_STATUS:
 		status_write(t, v);
@@ -238,40 +257,42 @@ common_write(struct vm *vm, struct vpci *t, uint64_t off, uint32_t v)
 		t->queue_sel = (uint16_t)v;
 		break;
 	case VIRTIO_PCI_COMMON_Q_MSIX:
-		if (t->queue_sel == 0)
-			t->queue_vec = vector(v);
+		if (selected(t) != NULL)
+			t->queue_vec[t->queue_sel] = vector(t, v);
 		break;
 	default:
-		if (t->queue_sel == 0 && queue_reg(off) != 0)
-			vq_queue_write(vm, &t->q, queue_reg(off), v,
+		if (selected(t) != NULL && queue_reg(off) != 0)
+			vq_queue_write(vm, selected(t), queue_reg(off), v,
 			    t->queue_max, &t->status, t->name);
 		break;
 	}
 }
 
-/* The queue's work, now or, while not bus master, once it is again. */
+/* Queue qi's work, now or, while not bus master, once it is again. */
 static void
-notify(struct vm *vm, struct vpci *t)
+notify(struct vm *vm, struct vpci *t, uint32_t qi)
 {
-	if (!vq_live(&t->q, t->status))
+	if (!vq_live(&t->q[qi], t->status))
 		return;
 	if (!pci_master(t->fn)) {
-		t->pending = 1;
+		t->pending |= 1U << qi;
 		return;
 	}
-	t->serve(vm, t);
+	t->serve(vm, t, qi);
 }
 
 /*
  * BAR 0, as the bus hands it: the offset and the length bounded to the
- * BAR.  The notify range takes the queue's index, 2 or 4 bytes; the
- * rest of the BAR reads 0 and drops writes.
+ * BAR.  A queue's notify address takes its own index, 2 or 4 bytes; the
+ * device configuration is the device's, inside cfg_len; the rest of the
+ * BAR reads 0 and drops writes.
  */
 static void
 vpci_io(struct vm *vm, void *arg, int bar, uint64_t off, uint32_t len,
     uint8_t *data, int is_write)
 {
 	struct vpci	*t = arg;
+	uint64_t	 qi;
 	uint32_t	 v = 0;
 
 	if (!is_write)
@@ -289,9 +310,14 @@ vpci_io(struct vm *vm, void *arg, int bar, uint64_t off, uint32_t len,
 			v = common_read(t, off - VPCI_COMMON);
 			memcpy(data, &v, len);
 		}
-	} else if (off == VPCI_NOTIFY && (len == 2 || len == 4) &&
-	    is_write && v == 0) {
-		notify(vm, t);
+	} else if (off >= VPCI_DEVICE && off - VPCI_DEVICE < t->cfg_len &&
+	    len <= t->cfg_len - (off - VPCI_DEVICE)) {
+		t->config(t, off - VPCI_DEVICE, len, data, is_write);
+	} else if (off >= VPCI_NOTIFY && (off - VPCI_NOTIFY) %
+	    VPCI_NOTIFY_MULT == 0 && (qi = (off - VPCI_NOTIFY) /
+	    VPCI_NOTIFY_MULT) < t->nq && (len == 2 || len == 4) &&
+	    is_write && v == qi) {
+		notify(vm, t, (uint32_t)qi);
 	}
 	(void)pthread_mutex_unlock(&t->mtx);
 }
@@ -301,18 +327,21 @@ static void
 vpci_master(struct vm *vm, void *arg, int on)
 {
 	struct vpci	*t = arg;
+	uint32_t	 qi, p = t->pending;
 
-	if (on && t->pending) {
-		t->pending = 0;
-		notify(vm, t);
-	}
+	if (!on)
+		return;
+	t->pending = 0;
+	for (qi = 0; qi < t->nq; qi++)
+		if ((p & 1U << qi) != 0)
+			notify(vm, t, qi);
 }
 
 void
-vpci_fire(struct vpci *t)
+vpci_fire(struct vpci *t, uint32_t qi)
 {
-	if (t->queue_vec != VIRTIO_MSI_NO_VECTOR)
-		pci_msix_fire(t->fn, t->queue_vec);
+	if (qi < t->nq && t->queue_vec[qi] != VIRTIO_MSI_NO_VECTOR)
+		pci_msix_fire(t->fn, t->queue_vec[qi]);
 }
 
 void
@@ -338,17 +367,25 @@ vcap(struct virtio_pci_cap *c, uint8_t len, uint8_t type, uint32_t off,
 int
 vpci_add(struct vm *vm, struct vpci *t)
 {
-	struct virtio_pci_cap		common, isr;
+	struct virtio_pci_cap		common, isr, dev;
 	struct virtio_pci_notify_cap	ntf;
-	struct pci_cap			cap[3];
+	struct pci_cap			cap[4];
 	struct pci_func			f;
 
+	if (t->nq == 0)
+		t->nq = 1;
+	if (t->nq > VPCI_NQ_MAX || t->cfg_len > VPCI_DEVICE_LEN ||
+	    (t->cfg_len > 0 && t->config == NULL)) {
+		warnx("%s: %u queues, %u bytes of configuration", t->name,
+		    t->nq, t->cfg_len);
+		return (-1);
+	}
 	(void)pthread_mutex_init(&t->mtx, NULL);
 	vpci_reset(t);
 	vcap(&common, sizeof(common), VIRTIO_PCI_CAP_COMMON_CFG, VPCI_COMMON,
 	    VPCI_COMMON_LEN);
 	vcap(&ntf.cap, sizeof(ntf), VIRTIO_PCI_CAP_NOTIFY_CFG, VPCI_NOTIFY,
-	    VPCI_NOTIFY_MULT);
+	    VPCI_NOTIFY_MULT * t->nq);
 	ntf.notify_off_multiplier = VPCI_NOTIFY_MULT;
 	vcap(&isr, sizeof(isr), VIRTIO_PCI_CAP_ISR_CFG, VPCI_ISR, 1);
 	memset(cap, 0, sizeof(cap));
@@ -358,6 +395,10 @@ vpci_add(struct vm *vm, struct vpci *t)
 	cap[1].len = sizeof(ntf);
 	cap[2].data = &isr;
 	cap[2].len = sizeof(isr);
+	vcap(&dev, sizeof(dev), VIRTIO_PCI_CAP_DEVICE_CFG, VPCI_DEVICE,
+	    t->cfg_len);
+	cap[3].data = &dev;
+	cap[3].len = sizeof(dev);
 
 	memset(&f, 0, sizeof(f));
 	f.dev = t->slot;
@@ -372,11 +413,11 @@ vpci_add(struct vm *vm, struct vpci *t)
 	f.io = vpci_io;
 	f.master = vpci_master;
 	f.arg = t;
-	f.nvec = VPCI_NVEC;
+	f.nvec = (int)(1 + t->nq);
 	f.msix_bar = VPCI_MSIX_BAR;
 	f.lock = &t->mtx;
 	f.cap = cap;
-	f.ncap = 3;
+	f.ncap = t->cfg_len > 0 ? 4 : 3;
 	if ((t->fn = pci_add(vm, &f)) == NULL)
 		return (-1);
 	return (0);

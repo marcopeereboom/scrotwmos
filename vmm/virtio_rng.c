@@ -81,9 +81,9 @@ fill(uint8_t *p, uint32_t len)
  * between chains; a chain not yet taken is left for the next notify.
  */
 static void
-serve(struct vm *vm, struct vpci *t)
+serve(struct vm *vm, struct vpci *t, uint32_t qi)
 {
-	struct vq	*q = &t->q;
+	struct vq	*q = &t->q[qi];
 	uint32_t	 k, n, i, len, part;
 	uint16_t	 head;
 	int		 rv, irq = 0;
@@ -125,7 +125,7 @@ serve(struct vm *vm, struct vpci *t)
 	}
 out:
 	if (irq)
-		vpci_fire(t);
+		vpci_fire(t, qi);
 }
 
 int

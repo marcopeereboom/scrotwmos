@@ -790,9 +790,9 @@ static int		nowed;
  * and only inside guest RAM.
  */
 static void
-vserve(struct vm *v, struct vpci *t)
+vserve(struct vm *v, struct vpci *t, uint32_t qi)
 {
-	struct vq	*q = &t->q;
+	struct vq	*q = &t->q[qi];
 	uint32_t	 k, n, i, len;
 	uint16_t	 head;
 	int		 rv, irq = 0;
@@ -831,11 +831,11 @@ vserve(struct vm *v, struct vpci *t)
 	}
 	if (!irq)
 		return;
-	vpci_fire(t);
-	if (t->queue_vec != NOVEC) {
+	vpci_fire(t, qi);
+	if (t->queue_vec[qi] != NOVEC) {
 		if (nowed == NOWED)
 			BUG("V fired past what a record can");
-		owed[nowed++] = t->queue_vec;
+		owed[nowed++] = t->queue_vec[qi];
 	}
 }
 
@@ -1591,8 +1591,8 @@ check_v(void)
 	if (pci_master(vt.fn) !=
 	    !!(mfn[VFN].cfg[PCI_COMMAND] & PCI_COMMAND_MASTER))
 		BUG("V's Bus Master Enable not the model's");
-	if ((vt.queue_vec >= VPCI_NVEC && vt.queue_vec != NOVEC) ||
-	    (vt.msix_config >= VPCI_NVEC && vt.msix_config != NOVEC))
+	if ((vt.queue_vec[0] >= 1 + vt.nq && vt.queue_vec[0] != NOVEC) ||
+	    (vt.msix_config >= 1 + vt.nq && vt.msix_config != NOVEC))
 		BUG("a vector number past the table kept");
 }
 

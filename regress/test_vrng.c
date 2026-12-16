@@ -466,14 +466,14 @@ test_function(void)
 	    "0x1000, all in BAR 0");
 	tally_check(at != 0 && at == msix_cap() &&
 	    cfg_rd(at + PCI_CAP_LIST_NEXT, 1) == 0 &&
-	    cfg_rd(at + PCI_MSIX_FLAGS, 2) == VPCI_NVEC - 1 &&
+	    cfg_rd(at + PCI_MSIX_FLAGS, 2) == 1 &&
 	    cfg_rd(at + PCI_MSIX_TABLE, 4) == VPCI_MSIX_BAR &&
 	    cfg_rd(at + PCI_MSIX_PBA, 4) == (PCI_MSIX_PBA_OFF | VPCI_MSIX_BAR),
 	    "caps: then MSI-X, last, two vectors, the table and PBA in BAR 2");
 	cfg_wr(0x40 + VIRTIO_PCI_CAP_OFFSET, 4, 0x2000);
 	tally_check(cfg_rd(0x40 + VIRTIO_PCI_CAP_OFFSET, 4) == 0,
 	    "caps: read-only");
-	tally_check(kvm.nirqfd == VPCI_NVEC && kvm.commits == 0,
+	tally_check(kvm.nirqfd == 2 && kvm.commits == 0,
 	    "vectors: an irqfd each, nothing routed yet");
 }
 
