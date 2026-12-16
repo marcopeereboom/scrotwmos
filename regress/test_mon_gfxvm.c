@@ -535,12 +535,16 @@ test_book(void)
 	    "book: a take: slot 1 out, its vmm-gfx killed, the others on");
 	mon_gfxvm_take(&v, 0);
 	mon_gfxvm_take(&v, GFXVM_SLOTS + 1);
-	/* A slot's vmm-gfx that ends on its own: that slot out too. */
+	/*
+	 * A slot's vmm-gfx that ends on its own: that slot out too.  A pid
+	 * no slot's: this test's own, never a child's (a number picked can
+	 * be a slot's under a busy run's pid wrap).
+	 */
 	pid = v.s[3].gfx.pid;
 	(void)kill(pid, SIGTERM);
 	(void)reap(pid);
 	tally_check(mon_gfxvm_slot_reaped(&v, pid, t) == 4 && v.s[3].out &&
-	    mon_gfxvm_slot_reaped(&v, 12345, t) == 0,
+	    mon_gfxvm_slot_reaped(&v, getpid(), t) == 0,
 	    "book: a slot's vmm-gfx that ended: its slot out");
 	/* Its clients gone and a slot out: the end. */
 	for (i = 0; i < GFXVM_SLOTS; i++)
