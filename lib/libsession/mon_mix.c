@@ -365,6 +365,9 @@ drop(uint64_t t)
 		mx.tick = t;
 		return;
 	}
+	/* Late by more than a period (the first, a stall): from now. */
+	if (mx.tick + SND_PERIOD_NS < t)
+		mx.tick = t;
 	while (mx.tick <= t) {
 		for (i = 0; i < MIX_SRC_MAX; i++) {
 			s = &mx.src[i];

@@ -96,7 +96,7 @@ E2E_TESTS = $(B)/test_e2e
 # pixel-window hand-off, and the guest's cmdline, count and
 # module-list parsers, and the brk heap under the VMM's own
 # filter.  They run on every arch, including the ones with no VMM.
-VMM_TESTS = $(B)/test_virtqueue $(B)/test_vgpu $(B)/test_vgfx $(B)/test_vgfx_i915 $(B)/test_vgfx_vkr $(B)/test_vgfx_vkr_gfxvm $(B)/test_vcon $(B)/test_vmm_serial $(B)/test_vblk $(B)/test_vballoon $(B)/test_vnet $(B)/test_vgfx_trunk $(B)/test_gfxvm_agent $(B)/test_gfxvm_map $(B)/test_vfs_fuse $(B)/test_virtio_fs $(B)/test_acpi $(B)/test_pci $(B)/test_vrng $(B)/test_vsnd $(B)/test_sha256 $(B)/test_seccomp $(B)/test_vmm_fb $(B)/test_fb_cmdline $(B)/test_resolv $(B)/test_count $(B)/test_modules $(B)/test_osrelease $(B)/test_vmm_brk
+VMM_TESTS = $(B)/test_virtqueue $(B)/test_vgpu $(B)/test_vgfx $(B)/test_vgfx_i915 $(B)/test_vgfx_vkr $(B)/test_vgfx_vkr_gfxvm $(B)/test_vcon $(B)/test_vmm_serial $(B)/test_vblk $(B)/test_vballoon $(B)/test_vnet $(B)/test_vgfx_trunk $(B)/test_gfxvm_agent $(B)/test_gfxvm_map $(B)/test_vfs_fuse $(B)/test_virtio_fs $(B)/test_acpi $(B)/test_pci $(B)/test_vrng $(B)/test_vsnd $(B)/test_mon_mix $(B)/test_sha256 $(B)/test_seccomp $(B)/test_vmm_fb $(B)/test_fb_cmdline $(B)/test_resolv $(B)/test_count $(B)/test_modules $(B)/test_osrelease $(B)/test_vmm_brk
 
 # The halt reaching a guest that never exits: /dev/kvm and the x86_64
 # backend, so only check-kernel builds it, and only there.
@@ -796,6 +796,20 @@ $(NB)/mkrom: mkrom.c $(MKDEPS) | $(NB)
 	$(cmd_cc)
 nested-handoff: $(NB)/handoff_drive $(NB)/mkrom
 
+# check-sound's own: L1's /init, static; L2's, l2_snd, the top Makefile's
+# nest-l2snd makes into its initramfs; wavpeak reads qemu's wav on L0.
+$(NB)/l2_snd: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ l2_snd.c
+$(NB)/l2_snd: l2_snd.c $(MKDEPS) | $(NB)
+	$(cmd_cc)
+$(NB)/snd_drive: private cmd_cc = $(CC) $(CFLAGS) -DSWM_TEST_BUILD $(LDFLAGS) \
+	    -static -pthread -o $@ snd_drive.c $(NESTED_LIBS)
+$(NB)/snd_drive: snd_drive.c $(NESTED_LIBS) $(MKDEPS) | $(NB)
+	$(cmd_cc)
+$(NB)/wavpeak: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ wavpeak.c
+$(NB)/wavpeak: wavpeak.c $(MKDEPS) | $(NB)
+	$(cmd_cc)
+nested-sound: $(NB)/snd_drive $(NB)/wavpeak
+
 $(B)/handoff_scan: private cmd_cc = $(CC) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -o $@ handoff_scan.c $(LIBKEYS)
 $(B)/handoff_scan: handoff_scan.c $(LIBKEYS) $(MKDEPS) | $(B)
 	$(cmd_cc)
@@ -1323,6 +1337,12 @@ VRNG_SRCS = test_vrng.c ../vmm/virtio_rng.c ../vmm/virtio_pci.c ../vmm/pci.c tal
 $(B)/test_vrng: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -pthread -o $@ $(VRNG_SRCS) $(RO)/virtqueue.o
 $(B)/test_vrng: $(VRNG_SRCS) $(RO)/virtqueue.o ../vmm/virtio_pci.h \
     ../vmm/pci.h ../vmm/vmm.h ../vmm/virtqueue.h ../vmm/virtio_mmio.h $(MKDEPS) | $(B)
+	$(cmd_cc)
+
+# The monitor's mixer with no card, the test a VMM on a socketpair.
+$(B)/test_mon_mix: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -pthread -o $@ test_mon_mix.c ../lib/libsession/mon_mix.c tally.c
+$(B)/test_mon_mix: test_mon_mix.c ../lib/libsession/mon_mix.c \
+    ../lib/libsession/mon_mix.h ../vmm/snd_wire.h $(MKDEPS) | $(B)
 	$(cmd_cc)
 
 # The sound device on virtio-pci, on the bus, a fake KVM, the test
@@ -2469,6 +2489,7 @@ SUITES = test_tally \
 	test_vfio_l2 \
 	test_vrng \
 	test_vsnd \
+	test_mon_mix \
 	test_vmm_serial \
 	test_sha256 \
 	test_seccomp \
@@ -3567,6 +3588,12 @@ $(OK)/test_vrng: $(B)/test_vrng | $(OK)
 	@echo ""
 	@touch $@
 
+$(OK)/test_mon_mix: $(B)/test_mon_mix | $(OK)
+	@echo "=== Running test_mon_mix ==="
+	@$(B)/test_mon_mix
+	@echo ""
+	@touch $@
+
 $(OK)/test_vsnd: $(B)/test_vsnd | $(OK)
 	@echo "=== Running test_vsnd ==="
 	@$(B)/test_vsnd
@@ -4589,7 +4616,7 @@ clean:
 		$(B)/xdg-decoration-unstable-v1-client.h $(B)/xdg-decoration-unstable-v1-protocol.c
 	rm -rf $(COVER) $(B)/fuzz_check
 
-.PHONY: check-ta check-ta-root check-ta-pr check-ta-root-pr $(TA_CHECKS) $(TA_ROOT_CHECKS) netplace-vm check-months check-gfxvm-fuzz check-mon-flood check-tsan vmm-brk vmm-pcitest ada-probes measure-volume measure-files nested-handoff check-build check-clean suite-trees appliance-tools check-keys check-session check-installer swmtool-test swmtool-nokey swmtool-proof check-seat check-root check-musl-vmm all check check-x11 check-wl check-e2e check-compositor-e2e check-x11-e2e check-container check-ns check-vm check-vm-cold check-backup-vm check-vm-dmabuf check-vm-switch check-vm-switch-nics check-sleep-resume check-power-off check-template-end check-stub check-hostboot kvm-tests fuzz fuzz-check cover bench-vnet bench-trunk clean
+.PHONY: check-ta check-ta-root check-ta-pr check-ta-root-pr $(TA_CHECKS) $(TA_ROOT_CHECKS) netplace-vm check-months check-gfxvm-fuzz check-mon-flood check-tsan vmm-brk vmm-pcitest ada-probes measure-volume measure-files nested-handoff nested-sound check-build check-clean suite-trees appliance-tools check-keys check-session check-installer swmtool-test swmtool-nokey swmtool-proof check-seat check-root check-musl-vmm all check check-x11 check-wl check-e2e check-compositor-e2e check-x11-e2e check-container check-ns check-vm check-vm-cold check-backup-vm check-vm-dmabuf check-vm-switch check-vm-switch-nics check-sleep-resume check-power-off check-template-end check-stub check-hostboot kvm-tests fuzz fuzz-check cover bench-vnet bench-trunk clean
 
 # A recipe that fails leaves no target behind for the next make to trust.
 .DELETE_ON_ERROR:

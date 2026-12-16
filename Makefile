@@ -1173,6 +1173,34 @@ nest-l2: $(NEST)/l2/.config $(NEST)/l2.list
 	@echo "nested: L2's kernel, l2_idle as its /init"
 	@$(call nest_image,$(NEST)/l2)
 
+# The sound guest's kernel: guest-std's, l2_snd its /init, a tone it
+# plays on its virtio-snd card (check-sound).
+L2_SND = $(BUILDDIR)/regress/nested/l2_snd
+L2_SND_LIST = $(call klist,$(L2_SND))
+$(L2_SND): FORCE
+	cd regress && $(MAKE) BUILDDIR=$(BUILDDIR) $(L2_SND)
+$(NEST)/l2snd.list: $(L2_SND) $(call value_file,$(NEST)/.l2snd-list,L2_SND_LIST)
+	@mkdir -p $(@D)
+	@printf '$(L2_SND_LIST)' > $@
+$(NEST)/l2snd/.config: $(NEST_BASE) $(NEST_L2_FRAGS) mk/kconfig.mk \
+    $(KSRC)/Makefile
+	$(call nest_config,$(@D),,$(NEST)/l2snd.list,$(NEST_L2_FRAGS))
+nest-l2snd: $(NEST)/l2snd/.config $(NEST)/l2snd.list
+	@echo "nested: the sound guest's kernel, l2_snd as its /init"
+	@$(call nest_image,$(NEST)/l2snd)
+
+# A session VM's sound end to end in nested qemu: L1 the host's kernel
+# with qemu's ICH9 HD Audio and its sound to a wav file, its /init
+# regress/snd_drive.c (the card set, the monitor's mixer, the VM
+# launched with its slot and its sound given); the guest plays a tone.
+# The wav holds it, or, yanked or with no card, none of it.  Builds two
+# kernels and needs nested KVM: not in check-all.
+check-sound.goal = nested-sound
+check-sound.needs = $(NEST_L1) nest-l2snd vmm libsession libkeys libcompat
+check-sound:
+	$(REGRESS)
+	sh regress/test_sound_boot.sh $(NEST) $(KOUT)/sound-check $(BUILDDIR)
+
 # The GPU hand-off in nested qemu: the host config under an emulated IOMMU,
 # a bochs-display as the held card with a ROM the suite makes, the test
 # build's GPU rows, a test init that holds it and runs the monitor's cycle,
@@ -3515,6 +3543,8 @@ check-kernel.box = sudo kvm
 check-kernel.pkgs = $(GATE_BOOT_PKGS)
 check-handoff.box = sudo kvm
 check-handoff.pkgs = $(GATE_BOOT_PKGS)
+check-sound.box = sudo kvm
+check-sound.pkgs = $(GATE_BOOT_PKGS)
 check-boot.box = $(GATE_BOOT)
 check-boot.pkgs = $(GATE_BOOT_PKGS)
 check-hostboot.box = $(GATE_BOOT)
@@ -3530,8 +3560,8 @@ check-appliance-tools.build = $(proof_disk_kib)
 CHECK_ENV_GATED = check-root check-ns check-seat check-container check-ta \
 	check-vm check-vm-cold check-vm-dmabuf check-vm-switch \
 	check-backup-vm check-months check-gfx check-install check-kernel \
-	check-handoff check-boot check-hostboot check-stub install-proof \
-	check-appliance-tools
+	check-handoff check-sound check-boot check-hostboot check-stub \
+	install-proof check-appliance-tools
 # check-all's: the union of its gated suites' needs, the space summed.
 CHECK_ALL_GATED = $(filter $(CHECK_ENV_GATED),$(CHECK_ALL))
 check-env.box = $(sort $(foreach s,$(CHECK_ALL_GATED),$($(s).box)))
@@ -3665,14 +3695,15 @@ REGRESS_SUITES = test check-x11 check-wl check-e2e check-compositor-e2e \
     check-x11-e2e check-container check-ns check-seat check-root \
     check-build check-backup-vm check-months check-vm check-vm-cold \
     check-vm-dmabuf \
-    check-sleep-resume check-power-off check-handoff check-vm-switch \
+    check-sleep-resume check-power-off check-handoff check-sound \
+    check-vm-switch \
     check-vm-switch-nics check-fuzz check-tsan check-kernel check-install \
     check-boot \
     check-keys check-session check-installer check-ta check-stub \
     check-hostboot check-appliance install-proof \
     $(if $(KX86),check-gfx-fuzz)
-SUITES_OWN = check-handoff check-kernel check-gfx-fuzz check-appliance \
-    install-proof
+SUITES_OWN = check-handoff check-sound check-kernel check-gfx-fuzz \
+    check-appliance install-proof
 REGRESS_TOOL_NEEDS = all libswm libbus libsession libcompat libkeys swmtool \
     swm-ntp scrotwmd scrotwmctl swm-wl swm-wl-testkeys swm-x11 swm-web vmm \
     $(TEST_STUBS)
@@ -3733,4 +3764,4 @@ guestrd: $(if $(GUESTRD_AGENT),,$(BUILDDIR)/agent/scrotwmd)
 # A recipe that fails leaves no target behind to pass for made.
 .DELETE_ON_ERROR:
 
-.PHONY: check-env $(CHECK_ENV_GATED:%=check-env-%) check-appliance-tools $(CHECK_APPLIANCE_PARTS) $(CHECK_APPLIANCE_APART) rootfs volume guestrd regress-tools cflags agent-swap swmtool-static check-fuzz check-tsan check-gpu-hold check-vfio check-handoff nest-l2 check-gpu-ids check-gfx-fuzz libswmhack lint-man swm-ntp agent kernel kernel-host kernel-installer vmm stub musl-root root-prefix-gone musl-root-again glibc-root glibc-root-again musl-root-mirror glibc-root-mirror musl-dom0 musl-gfxvm pkg release media install-media check-appliance install-proof check-sleep-resume check-power-off check-keys check-session check-installer check-ta check-kernel check-hostboot check-vm check-vm-cold check-vm-dmabuf check-vm-switch check-vm-switch-nics check-install check-boot check-stub check-backup-vm check-months check-all check-seat check-root all libcompat libswm libbus libsession libtt libkeys swm-x11 swm-web swm-wl swm-wl-testkeys scrotwmd scrotwmctl swmtool ttd tt swm-exchange clean test check-x11 check-wl check-e2e check-compositor-e2e check-x11-e2e check-container check-ns regress check-build media-files release-files swm-tt
+.PHONY: check-env $(CHECK_ENV_GATED:%=check-env-%) check-appliance-tools $(CHECK_APPLIANCE_PARTS) $(CHECK_APPLIANCE_APART) rootfs volume guestrd regress-tools cflags agent-swap swmtool-static check-fuzz check-tsan check-gpu-hold check-vfio check-handoff nest-l2 check-sound nest-l2snd check-gpu-ids check-gfx-fuzz libswmhack lint-man swm-ntp agent kernel kernel-host kernel-installer vmm stub musl-root root-prefix-gone musl-root-again glibc-root glibc-root-again musl-root-mirror glibc-root-mirror musl-dom0 musl-gfxvm pkg release media install-media check-appliance install-proof check-sleep-resume check-power-off check-keys check-session check-installer check-ta check-kernel check-hostboot check-vm check-vm-cold check-vm-dmabuf check-vm-switch check-vm-switch-nics check-install check-boot check-stub check-backup-vm check-months check-all check-seat check-root all libcompat libswm libbus libsession libtt libkeys swm-x11 swm-web swm-wl swm-wl-testkeys scrotwmd scrotwmctl swmtool ttd tt swm-exchange clean test check-x11 check-wl check-e2e check-compositor-e2e check-x11-e2e check-container check-ns regress check-build media-files release-files swm-tt
