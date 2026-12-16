@@ -18,23 +18,77 @@
  * ct_tone -- check-sound's container (test_sound_boot.sh, the ct leg).
  * Never shipped.  It writes what PipeWire's pipe-tunnel sink writes:
  * raw S16_LE, 48 kHz, stereo, at the real-time pace, CT_S seconds of a
- * 1 kHz tone, to the FIFO the monitor binds in at /run/swm/sound.  It
- * says what it wrote and exits.  Static.
+ * 1 kHz tone, to the FIFO the monitor binds in at /run/swm/sound.  Then
+ * it reads CT_REC_S seconds from the microphone's FIFO, /run/swm/mic, as
+ * PipeWire's source does.  It says what it wrote, and what it heard as
+ * l2_snd says it, and exits.  Static.
  */
 
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 
 #define CT_FIFO		"/run/swm/sound"
+#define CT_MIC		"/run/swm/mic"
 #define CT_S		3
+#define CT_REC_S	2
+#define CT_LOUD		1000		/* wavpeak's WAV_LOUD */
 #define CT_RATE		48000
 #define CT_PERIOD	480		/* 10 ms */
 #define CT_AMP		8000
+
+/* CT_REC_S seconds of the microphone's FIFO, or what came: said. */
+static void
+hear(void)
+{
+	struct pollfd	pf;
+	int16_t		buf[CT_PERIOD * 2], prev = 0;
+	long		got = 0, loud = 0, rises = 0, f, n;
+	int		fd, peak = 0, a, l, r;
+	struct timespec	t0, t;
+
+	if ((fd = open(CT_MIC, O_RDONLY | O_NONBLOCK | O_CLOEXEC)) < 0) {
+		printf("cttone: FAIL %s: %s\n", CT_MIC, strerror(errno));
+		return;
+	}
+	(void)clock_gettime(CLOCK_MONOTONIC, &t0);
+	pf.fd = fd;
+	pf.events = POLLIN;
+	while (got < (long)CT_REC_S * CT_RATE) {
+		(void)clock_gettime(CLOCK_MONOTONIC, &t);
+		if (t.tv_sec - t0.tv_sec > 2 * CT_REC_S)
+			break;
+		if (poll(&pf, 1, 100) <= 0)
+			continue;
+		/* Whole frames: the monitor writes whole periods. */
+		if ((n = read(fd, buf, sizeof(buf))) <= 0)
+			continue;
+		for (f = 0; f < n / 4; f++) {
+			l = buf[2 * f];
+			r = buf[2 * f + 1];
+			a = abs(l) > abs(r) ? abs(l) : abs(r);
+			if (a > peak)
+				peak = a;
+			if (a > CT_LOUD) {
+				loud++;
+				if (prev < 0 && l >= 0)
+					rises++;
+			}
+			prev = (int16_t)l;
+		}
+		got += n / 4;
+	}
+	(void)close(fd);
+	printf("cttone: heard %ld frames peak %d loud_ms %ld hz %ld\n", got,
+	    peak, loud * 1000 / CT_RATE, loud > 0 ? rises * CT_RATE / loud :
+	    0);
+}
 
 int
 main(void)
@@ -66,5 +120,6 @@ main(void)
 		(void)clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL);
 	}
 	printf("cttone: wrote %ld frames\n", wrote);
+	hear();
 	return (0);
 }

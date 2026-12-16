@@ -17,20 +17,25 @@
 # test_sound_boot.sh -- a session VM's sound in nested QEMU (make
 # check-sound).  L1 is QEMU q35 with our host kernel's config and the
 # onboard sound a desktop has: an ICH9 HD Audio at 00:1b.0 with a duplex
-# codec, its sound to a wav file.  Its /init is regress/snd_drive.c: the
+# codec, its sound to a wav file and a 500 Hz tone into its capture,
+# both through ALSA's file plugin.  Its /init is regress/snd_drive.c: the
 # card's master set, the monitor's mixer on it, and a session VM
 # launched as the monitor launches one, its sound given on its slot.
 # The guest is guest-std's kernel with regress/l2_snd as its /init: it
-# plays three seconds of a 1 kHz tone on its virtio-snd card and powers
-# off.  The legs:
+# plays three seconds of a 1 kHz tone on its virtio-snd card, records
+# two, and powers off.  The legs:
 #
-#   play: the wav holds the tone, about three seconds of it;
+#   play: the wav holds the tone, about three seconds of it; the
+#      microphone off, the guest records silence;
 #   yank: the session yanked before it plays: the guest ends as before,
 #      and the wav holds none of it;
 #   off:  the mixer with no card: the same;
+#   mic:  the microphone on for the session: the guest records the
+#      capture's 500 Hz tone, and the wav still holds its own;
 #   ct:   a container, not a VM: its program writes the tone into the
 #      FIFO the monitor binds in, as PipeWire's sink does: the wav holds
-#      it.
+#      it.  The microphone on for it, it reads the 500 Hz tone from its
+#      microphone's FIFO, as PipeWire's source does.
 #
 # Needs QEMU, nested KVM, cpio, signify and swm-vmm.  make check-sound
 # builds first what it boots: L1's kernel and the sound guest's, two
@@ -41,7 +46,7 @@
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/regress/tally.sh"
-PLAN=25
+PLAN=37
 
 [ $# -eq 3 ] || { echo "usage: test_sound_boot.sh <nested dir>" \
     "<out dir> <build dir>" >&2; exit 1; }
@@ -75,7 +80,7 @@ die() {
 
 [ -f "$KERNEL" ] || die "no $KERNEL (make check-sound builds it)"
 [ -f "$L2KERNEL" ] || die "no $L2KERNEL"
-for _p in snd_drive wavpeak ct_tone; do
+for _p in snd_drive wavpeak ct_tone snd_tone; do
 	[ -x "$NB/$_p" ] || die "no $NB/$_p (make -C regress nested-sound)"
 done
 
@@ -101,8 +106,13 @@ cp "$VMM" "$OUT/rd/tree/bin/swm-vmm"
 ln -sf tree/bin/snd_drive "$OUT/rd/init"
 chmod -R go-w "$OUT/rd"
 
+# The card's microphone: a 500 Hz tone, longer than any leg.
+"$NB/snd_tone" 500 120 > "$OUT/mic.raw" || die "no microphone tone"
+
 # boot <leg>: L1 with /leg <leg>, its console in <leg>.log, its sound in
-# <leg>.wav, the guest's disk a fresh one.
+# <leg>.wav, the guest's disk a fresh one.  qemu's sound through ALSA's
+# file plugin, on a config of the suite's own: out to the wav, in from
+# the tone; no sound card of L0's is touched.
 boot() {
 	echo "$1" > "$OUT/rd/leg"
 	(cd "$OUT/rd" && find . -mindepth 1 | sed 's|^\./||' |
@@ -111,12 +121,28 @@ boot() {
 	dd if=/dev/zero of="$OUT/$1.img" bs=1M count=16 2> /dev/null ||
 	    die "no disk"
 	rm -f "$OUT/$1.wav"
-	timeout 600 qemu-system-x86_64 -machine q35 -accel kvm -cpu host \
+	cat > "$OUT/asound.conf" <<-EOF
+	pcm.swmout {
+		type file
+		slave.pcm { type null }
+		file "$OUT/$1.wav"
+		format "wav"
+	}
+	pcm.swmin {
+		type file
+		slave.pcm { type null }
+		file "/dev/null"
+		infile "$OUT/mic.raw"
+		format "raw"
+	}
+	EOF
+	ALSA_CONFIG_PATH=$OUT/asound.conf \
+	    timeout 600 qemu-system-x86_64 -machine q35 -accel kvm -cpu host \
 	    -m 2G -smp 2 -kernel "$KERNEL" -initrd "$OUT/$1.cpio" \
 	    -append "console=ttyS0" \
 	    -display none -serial stdio -monitor none -no-reboot -nic none \
 	    -drive "file=$OUT/$1.img,if=virtio,format=raw" \
-	    -audiodev "wav,id=snd0,path=$OUT/$1.wav,out.frequency=48000,out.channels=2,out.format=s16" \
+	    -audiodev "alsa,id=snd0,out.dev=swmout,in.dev=swmin,out.frequency=48000,out.channels=2,out.format=s16,in.frequency=48000,in.channels=2,in.format=s16" \
 	    -device ich9-intel-hda,addr=0x1b \
 	    -device hda-duplex,audiodev=snd0 \
 	    < /dev/null 2>&1 | tr -d '\r' > "$OUT/$1.log"
@@ -137,11 +163,11 @@ field() {
 	    head -1
 }
 
-for leg in play yank off ct; do
+for leg in play yank off mic ct; do
 	boot $leg
 done
 
-for leg in play yank off; do
+for leg in play yank off mic; do
 	has "$OUT/$leg.log" "sndinit: sound given" "$leg: the VM's sound given"
 	has "$OUT/$leg.log" "virtio-snd: the monitor's socket taken" \
 	    "$leg: the VMM took its sound socket"
@@ -174,6 +200,40 @@ else
 	fail "play: at 1 kHz" "$_hz Hz"
 fi
 
+# heard <log> <who>: the hz and loud_ms of what <who> said it heard.
+heard() {
+	sed -n "s/^.*$2: heard .*\(peak [0-9]* loud_ms [0-9]* hz [0-9]*\)\$/\1/p" \
+	    "$1" | head -1
+}
+
+H=$(heard "$OUT/play.log" l2snd)
+echo "    play heard: $H"
+if [ -n "$H" ] && [ "$(field "$H" loud_ms)" -eq 0 ]; then
+	pass "play: the microphone off: the guest records silence"
+else
+	fail "play: the microphone off: the guest records silence" "${H:-none}"
+fi
+
+has "$OUT/mic.log" "sndinit: mic 0" "mic: the microphone on for the session"
+has "$OUT/mic.log" "monitor: sound: card 0 recording" \
+    "mic: the mixer opened the capture"
+H=$(heard "$OUT/mic.log" l2snd)
+echo "    mic heard: $H"
+_hz=$(field "$H" hz)
+if [ -n "$H" ] && [ "$(field "$H" loud_ms)" -ge 1500 ] &&
+    [ "$_hz" -ge 450 ] && [ "$_hz" -le 550 ]; then
+	pass "mic: the guest records the card's 500 Hz"
+else
+	fail "mic: the guest records the card's 500 Hz" "${H:-none}"
+fi
+P=$(peak mic)
+echo "    mic: $P"
+if [ "$(field "$P" loud_ms)" -ge 2500 ]; then
+	pass "mic: the wav still holds the guest's tone"
+else
+	fail "mic: the wav still holds the guest's tone" "$P"
+fi
+
 has "$OUT/yank.log" "sndinit: yanked 0" "yank: the session yanked"
 for leg in yank off; do
 	P=$(peak $leg)
@@ -196,6 +256,17 @@ if [ "$(field "$P" peak)" -gt 4000 ] &&
 	pass "ct: the wav holds the container's tone"
 else
 	fail "ct: the wav holds the container's tone" "$P"
+fi
+has "$OUT/ct.log" "sndinit: mic 0" "ct: the microphone on for the container"
+H=$(heard "$OUT/ct.log" cttone)
+echo "    ct heard: $H"
+_hz=$(field "$H" hz)
+if [ -n "$H" ] && [ "$(field "$H" loud_ms)" -ge 1000 ] &&
+    [ "$_hz" -ge 450 ] && [ "$_hz" -le 550 ]; then
+	pass "ct: the container reads the card's 500 Hz from its FIFO"
+else
+	fail "ct: the container reads the card's 500 Hz from its FIFO" \
+	    "${H:-none}"
 fi
 
 tally_done

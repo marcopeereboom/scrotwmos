@@ -28,9 +28,12 @@
  *   yank: the session yanked before it plays: the guest's tone still
  *      completes, on the host's clock, and the wav holds none of it;
  *   off:  the mixer with no card: the same;
+ *   mic:  the play leg with the microphone on for the session: the
+ *      guest records the tone qemu plays into the card's capture;
  *   ct:   a container, not a VM: its program (ct_tone) writes the tone
  *      into the FIFO bound in for its sound, as PipeWire's sink does: the
- *      wav holds it.
+ *      wav holds it.  The microphone on for it, it reads the card's
+ *      capture from its microphone FIFO.
  *
  * It says each step on the console, "sndinit: done" last, and powers
  * off.  Static.
@@ -130,9 +133,10 @@ ct_dirs(void)
 
 /*
  * The ct leg: a container whose one program, ct_tone, writes a tone into
- * its sound FIFO as PipeWire's sink would.  Its root a tmpfs at
- * SD_CT_ROOT, the program copied in; its FIFO made and bound in as
- * monitor_sound_fifo does (mix_add_fifo, a mount at SESSION_SOUND_PATH).
+ * its sound FIFO as PipeWire's sink would, then reads its microphone's.
+ * Its root a tmpfs at SD_CT_ROOT, the program copied in; its FIFOs made
+ * and bound in as monitor_sound_fifo does (mix_add_fifo, mounts at
+ * SESSION_SOUND_PATH and SESSION_MIC_PATH), the microphone on for it.
  * 0 when it ran, or -1.
  */
 static int
@@ -176,8 +180,13 @@ ct_run(void)
 	cfg.mounts[0].src = SD_SOUND_DIR "/ct";
 	cfg.mounts[0].dst = SESSION_SOUND_PATH;
 	cfg.mounts[0].flags = SESSION_MOUNT_RW;
-	cfg.nmounts = 1;
+	cfg.mounts[1].src = SD_SOUND_DIR "/mic/ct";
+	cfg.mounts[1].dst = SESSION_MIC_PATH;
+	cfg.mounts[1].flags = SESSION_MOUNT_RW;
+	cfg.nmounts = 2;
 	printf("sndinit: sound given\n");
+	printf("sndinit: mic %d\n", mix_mic(SD_SLOT) == 0 ? mix_mic_get() :
+	    -1);
 	if ((pid = session_launch(&cfg)) < 0) {
 		printf("sndinit: FAIL launch\n");
 		return (-1);
@@ -197,6 +206,7 @@ ct_run(void)
 	(void)session_cleanup("ct");
 	mix_end(SD_SLOT);
 	(void)unlink(SD_SOUND_DIR "/ct");
+	(void)unlink(SD_SOUND_DIR "/mic/ct");
 	return (0);
 }
 
@@ -312,6 +322,9 @@ main(void)
 		mix_set(SD_SLOT, 0);
 		printf("sndinit: yanked %d\n", mix_get(SD_SLOT));
 	}
+	if (strcmp(leg, "mic") == 0)
+		printf("sndinit: mic %d\n", mix_mic(SD_SLOT) == 0 ?
+		    mix_mic_get() : -1);
 	printf("sndinit: sound given\n");
 
 	t0 = time(NULL);
