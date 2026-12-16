@@ -40,7 +40,7 @@
 
 /* Protocol version.  Bump major on breaking changes. */
 #define BUS_VERSION_MAJOR	3
-#define BUS_VERSION_MINOR	24	/* 1: NET_PORT_ADD, _DEL; 2:
+#define BUS_VERSION_MINOR	25	/* 1: NET_PORT_ADD, _DEL; 2:
 					 * NET_PORT_DROPPED, every DEL
 					 * answered; 3: NET_TIME; 4:
 					 * CLIP_SYNC; 5: BUF_*; 6: frames
@@ -66,7 +66,8 @@
 					 * NET_DEVVM_LINK; 23:
 					 * NET_UPLINK_MODE's devvm; 24:
 					 * SPAWN_OWN's FILE_LIST, FILE_OUT
-					 * of a file named */
+					 * of a file named; 25: DEV_USB's
+					 * and DEV_AUTH's cls */
 /* The minor the net VM's Wi-Fi types need, both ways (see below). */
 #define BUS_MINOR_NET_WIFI	10
 /* The minor NET_UPLINK needs from the compositor (see below). */
@@ -81,7 +82,10 @@
  * for each of its ports, dev.vm's too, from the net VM (see below).
  */
 #define BUS_MINOR_NET_STATS	21
-/* The minor DEV_LINK needs of the compositor, NET_DEVVM_LINK of the net VM. */
+/*
+ * The minor NET_DEVVM_LINK needs of the net VM.  DEV_LINK came with it;
+ * dev.vm and the compositor need BUS_MINOR_DEV now, past it.
+ */
 #define BUS_MINOR_DEV_LINK	22
 /*
  * The minor of a session's menus: it says when one opens and closes
@@ -122,8 +126,12 @@
  * the screen, never to a session.
  */
 #define BUS_MINOR_SCENE		9
-/* The minor dev.vm's USB types need, both ways (see below). */
-#define BUS_MINOR_DEV		15
+/*
+ * The minor dev.vm's USB types need, both ways (see below), at their
+ * size with a device's classes (25): dev.vm and the compositor take no
+ * peer below it.  They are one release.
+ */
+#define BUS_MINOR_DEV		25
 /*
  * The minor of a spawn's job (scrotwmctl(1)): SPAWN_JOB and the
  * messages of its job, both ways.  The keyboard's SPAWN goes to any
@@ -1286,9 +1294,11 @@ _Static_assert(sizeof(struct bus_net_count) == 48 &&
  * port ("1-2", a hub's "1-2.3"), the attributes of the dom0's stamp in
  * its order, as sysfs prints them -- idVendor, idProduct and bcdDevice,
  * four hex digits each, the class triple two each -- then its serial,
- * manufacturer and product strings, "" when it has none, and whether it
- * is authorized.  Each NUL-terminated, every byte after it 0.  Whether
- * the port is a port's name is the receiver's check (sys_usb_port_ok).
+ * manufacturer and product strings, "" when it has none, its classes
+ * (cls, a bit a class, as sys_usb_classes reads them: zeros for none
+ * read), and whether it is authorized.  Each string NUL-terminated,
+ * every byte after it 0.  Whether the port is a port's name is the
+ * receiver's check (sys_usb_port_ok).
  */
 #define BUS_DEV_PORT		32	/* a port's name: SYS_USB_PORT */
 #define BUS_DEV_ATTR		8
@@ -1302,10 +1312,12 @@ _Static_assert(sizeof(struct bus_net_count) == 48 &&
 #define BUS_DEV_SERIAL		0	/* str's */
 #define BUS_DEV_MAKER		1
 #define BUS_DEV_NAME		2
+#define BUS_DEV_CLS		32	/* SYS_USB_SET */
 struct bus_dev_usb {
 	char		port[BUS_DEV_PORT];
 	char		attr[BUS_DEV_ATTRS][BUS_DEV_ATTR];
 	char		str[BUS_DEV_STRS][BUS_DEV_STR];
+	uint8_t		cls[BUS_DEV_CLS];
 	uint64_t	authorized;	/* 0 or 1 */
 };
 
@@ -1316,10 +1328,14 @@ struct bus_dev_gone {
 
 /*
  * BUS_MSG_DEV_AUTH -- the device at port, while it is id (idVendor << 16
- * | idProduct, not 0), authorized (on 1) or not (on 0).
+ * | idProduct, not 0), authorized (on 1) or not (on 0).  On, cls: its
+ * record's classes, not zeros; dev.vm lets in those interfaces alone,
+ * and nothing when the device's classes are not those exactly.  Off,
+ * cls is zeros.
  */
 struct bus_dev_auth {
 	char		port[BUS_DEV_PORT];
+	uint8_t		cls[BUS_DEV_CLS];
 	uint64_t	id;
 	uint64_t	on;
 };
@@ -1354,9 +1370,9 @@ _Static_assert(sizeof(struct bus_dev_event) == 8 &&
     sizeof(struct bus_dev_input) == 8 + 8 * BUS_DEV_EVENTS,
     "the input message is packed");
 _Static_assert(sizeof(struct bus_dev_usb) == BUS_DEV_PORT + BUS_DEV_ATTRS *
-    BUS_DEV_ATTR + BUS_DEV_STRS * BUS_DEV_STR + 8 &&
+    BUS_DEV_ATTR + BUS_DEV_STRS * BUS_DEV_STR + BUS_DEV_CLS + 8 &&
     sizeof(struct bus_dev_gone) == BUS_DEV_PORT &&
-    sizeof(struct bus_dev_auth) == BUS_DEV_PORT + 16,
+    sizeof(struct bus_dev_auth) == BUS_DEV_PORT + BUS_DEV_CLS + 16,
     "the device messages are packed");
 
 /*
@@ -1870,7 +1886,8 @@ int		bus_msg_vm_only(uint64_t type);
  * The device messages: each string NUL-terminated and 0 after it; USB's
  * attributes 1 to 4 hex digits, lower case, its vendor and product not
  * both 0 (an id an AUTH can name), authorized 0 or 1; AUTH's id
- * not 0 and inside 32 bits, on 0 or 1.  0 if valid, -1 otherwise.
+ * not 0 and inside 32 bits, on 0 or 1, its classes some on 1 and none
+ * on 0.  0 if valid, -1 otherwise.
  */
 int		bus_msg_validate_dev_usb(const struct bus_dev_usb *u);
 int		bus_msg_validate_dev_gone(const struct bus_dev_gone *g);

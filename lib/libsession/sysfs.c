@@ -614,9 +614,12 @@ sys_whole_disk(const char *sysroot, const char *name)
 /*
  * A device's descriptors as the kernel keeps them: its device descriptor,
  * then each configuration's, each descriptor its length and its type
- * first (USB 2.0, 9.6).  The most read: a bound of ours.
+ * first (USB 2.0, 9.6), so read a page at a time, each descriptor whole
+ * (at most 255 bytes), to the end: no bound of ours.
  */
-#define SYS_USB_DESC		4096
+#define SYS_USB_READ		4096	/* sysfs's page a read */
+#define USB_DESC_MAX		255	/* a descriptor's bLength */
+#define USB_DT_DEVICE		0x01
 #define USB_DEV_DESC_LEN	18	/* the device descriptor */
 #define USB_DEV_CLASS		4	/* its bDeviceClass */
 #define USB_DT_INTERFACE	0x04
@@ -627,32 +630,52 @@ int
 sys_usb_classes(const char *sysroot, const char *port,
     uint8_t set[SYS_USB_SET])
 {
-	unsigned char	db[SYS_USB_DESC + 1];
+	unsigned char	db[SYS_USB_READ + USB_DESC_MAX];
 	char		path[PATH_MAX];
-	ssize_t		n, r = 0;
-	size_t		o;
-	int		fd;
+	ssize_t		r;
+	size_t		have = 0, o;
+	int		fd, first = 1, end = 0;
 
 	memset(set, 0, SYS_USB_SET);
 	if (!sys_usb_port_ok(port) || snprintf(path, sizeof(path),
 	    "%s/bus/usb/devices/%s/descriptors", sysroot, port) >=
 	    (int)sizeof(path) || (fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
 		return (-1);
-	/* To its end: sysfs gives a page a read.  Past the room: refused. */
-	for (n = 0; (size_t)n < sizeof(db); n += r)
-		if ((r = read(fd, db + n, sizeof(db) - (size_t)n)) <= 0)
+	/* Each pass: what is left of one cut short, then the next page. */
+	do {
+		if ((r = read(fd, db + have, SYS_USB_READ)) < 0)
 			break;
+		have += (size_t)r;
+		for (o = 0; o + 2 <= have && o + db[o] <= have; o += db[o]) {
+			if (db[o] < 2) {	/* no length: the end */
+				end = 1;
+				break;
+			}
+			if (first) {
+				if (db[o] < USB_DEV_DESC_LEN ||
+				    db[o + 1] != USB_DT_DEVICE) {
+					r = -1;
+					break;
+				}
+				/* 00 and ef say: see each interface. */
+				if (db[o + USB_DEV_CLASS] != 0x00 &&
+				    db[o + USB_DEV_CLASS] != 0xef)
+					SYS_USB_ADD(set, db[o + USB_DEV_CLASS]);
+				first = 0;
+			} else if (db[o + 1] == USB_DT_INTERFACE &&
+			    db[o] >= USB_IF_DESC_LEN)
+				SYS_USB_ADD(set, db[o + USB_IF_CLASS]);
+		}
+		if (r < 0)
+			break;
+		memmove(db, db + o, have - o);
+		have -= o;
+	} while (r > 0 && !end);
 	(void)close(fd);
-	if (r < 0 || n < USB_DEV_DESC_LEN || n > SYS_USB_DESC)
+	if (r < 0 || first) {
+		memset(set, 0, SYS_USB_SET);
 		return (-1);
-	/* 00 and ef (miscellaneous) say: see each interface. */
-	if (db[USB_DEV_CLASS] != 0x00 && db[USB_DEV_CLASS] != 0xef)
-		SYS_USB_ADD(set, db[USB_DEV_CLASS]);
-	for (o = USB_DEV_DESC_LEN; o + 2 <= (size_t)n && db[o] >= 2;
-	    o += db[o])
-		if (db[o + 1] == USB_DT_INTERFACE && db[o] >= USB_IF_DESC_LEN &&
-		    o + USB_IF_DESC_LEN <= (size_t)n)
-			SYS_USB_ADD(set, db[o + USB_IF_CLASS]);
+	}
 	return (0);
 }
 
@@ -748,6 +771,8 @@ static const char *const	usb_attr[BUS_DEV_ATTRS] = { "idVendor",
 static const char *const	usb_str[BUS_DEV_STRS] = { "serial",
 	"manufacturer", "product" };
 
+_Static_assert(BUS_DEV_CLS == SYS_USB_SET, "a record's classes, a set");
+
 int
 sys_usb_dev(const char *sysroot, const char *port, struct bus_dev_usb *u)
 {
@@ -765,6 +790,7 @@ sys_usb_dev(const char *sysroot, const char *port, struct bus_dev_usb *u)
 			return (-1);
 	for (i = 0; i < BUS_DEV_STRS; i++)
 		(void)sys_line(dir, usb_str[i], u->str[i], sizeof(u->str[i]));
+	(void)sys_usb_classes(sysroot, port, u->cls);	/* zeros: none */
 	if (sys_line(dir, "authorized", v, sizeof(v)) != 0 ||
 	    (strcmp(v, "0") != 0 && strcmp(v, "1") != 0))
 		return (-1);

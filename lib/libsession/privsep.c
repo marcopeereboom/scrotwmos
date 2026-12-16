@@ -2491,10 +2491,10 @@ device_write(const char *sysroot, const char *rel, const char *val)
  * (device_recs_open), then as each ACCEPT and REMOVE wrote it whole.  A
  * device with a record is let in whenever it comes -- after a reboot,
  * an update, a replug -- with the classes it was let in with, exactly.
- * None without swmdata or a master.  A Thunderbolt device's record, and
- * dev.vm's, hold no classes (device_no_cls).  XXX: dev.vm's take its
- * device's classes from DEV_USB, and dev_agent lets it in on them
- * alone; Thunderbolt's move to a table of their own.
+ * None without swmdata or a master.  dev.vm's hold the classes its
+ * DEV_USB said, and dev_agent lets it in on them alone.  A Thunderbolt
+ * device's record holds no classes (device_no_cls).  XXX: Thunderbolt's
+ * move to a table of their own.
  */
 static int			monitor_usb_dir = -1;
 static struct usb_rec		device_recs[MONITOR_USB_RECS];
@@ -2915,16 +2915,27 @@ out:
 	return (rv);
 }
 
-/* Whether dev.vm's device u has a record: 0, or 1 for no. */
+/*
+ * Whether dev.vm's device u has a record with its classes exactly (as
+ * dev.vm read them, its DEV_USB's): 0, or 1 for no.
+ */
 static int
 device_vm_kept(const struct bus_dev_usb *u)
 {
 	struct usb_ident	r;
+	int			i;
 
 	if (bus_msg_validate_dev_usb(u) != 0 || !sys_usb_port_ok(u->port))
 		return (1);
 	device_rec_id(u, "devvm", &r);
-	return (device_rec_find(&r) >= 0 ? 0 : 1);
+	if ((i = device_rec_find(&r)) < 0)
+		return (1);
+	if (memcmp(device_recs[i].cls, u->cls, sizeof(u->cls)) != 0) {
+		warnx("monitor: usb dev.vm %s: its classes are not its "
+		    "record's: held", u->port);
+		return (1);
+	}
+	return (0);
 }
 
 /* Its strings read only when no probe holds it: F7's asks never wait. */
@@ -2966,8 +2977,10 @@ monitor_uplink_id(const struct bus_dev_usb *u, uint8_t id[SHA256_LEN])
 /*
  * ACCEPT, REMOVE of dev.vm's device u, as device_accept of the dom0's:
  * one not authorized (ACCEPT) or authorized (REMOVE), still the id F7
- * drew, recorded, or its record dropped; dev.vm is told by the compositor
- * on a yes.  0, 1 for no, or HELPER_DEVICE_UNRECORDED.
+ * drew, recorded with the classes dev.vm read (u's; none read, refused),
+ * or its record dropped; dev.vm is told by the compositor on a yes, and
+ * lets in those classes alone.  0, 1 for no, or
+ * HELPER_DEVICE_UNRECORDED.
  */
 int
 device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode)
@@ -2984,7 +2997,12 @@ device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode)
 		return (1);
 	if (!on)
 		return (device_rec_put(u, "devvm", device_no_cls, 0) != 0);
-	return (device_rec_put(u, "devvm", device_no_cls, 1) != 0 ?
+	if (memcmp(u->cls, device_no_cls, sizeof(device_no_cls)) == 0) {
+		warnx("monitor: usb dev.vm %s: no class read: not let in",
+		    u->port);
+		return (1);
+	}
+	return (device_rec_put(u, "devvm", u->cls, 1) != 0 ?
 	    HELPER_DEVICE_UNRECORDED : 0);
 }
 
@@ -3008,7 +3026,6 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
 {
 	struct bus_dev_usb	u;
 	struct usb_ident	r;
-	uint8_t			cls[SYS_USB_SET];
 	char			path[PATH_MAX];
 	unsigned long		vid, pid;
 	int			on = mode == HELPER_DEVICE_ACCEPT, part;
@@ -3034,19 +3051,19 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
 		    "%s/bus/usb/devices/%s/authorized", sysroot, port) >=
 		    (int)sizeof(path) || sys_put(path, "0") != 0 ? 1 : 0);
 	}
-	if (sys_usb_classes(sysroot, port, cls) != 0 ||
-	    memcmp(cls, device_no_cls, sizeof(cls)) == 0) {
+	/* Its classes, sys_usb_dev's read (zeros: none). */
+	if (memcmp(u.cls, device_no_cls, sizeof(u.cls)) == 0) {
 		warnx("monitor: usb %s: no class read: not let in", port);
 		return (1);
 	}
-	if (memcmp(cls, want, sizeof(cls)) != 0) {
+	if (memcmp(u.cls, want, sizeof(u.cls)) != 0) {
 		warnx("monitor: usb %s: its classes are not the ones F7 showed:"
 		    " not let in", port);
 		return (1);
 	}
-	if (usb_floor_let(&monitor_floor, sysroot, port, cls) != 0)
+	if (usb_floor_let(&monitor_floor, sysroot, port, u.cls) != 0)
 		return (1);
-	return (device_rec_put(&u, "usb", cls, 1) != 0 ?
+	return (device_rec_put(&u, "usb", u.cls, 1) != 0 ?
 	    HELPER_DEVICE_UNRECORDED : 0);
 }
 

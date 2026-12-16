@@ -547,25 +547,31 @@ main(void)
 	(void)strlcpy(u.str[BUS_DEV_MAKER], "QEMU", sizeof(u.str[0]));
 	(void)strlcpy(u.str[BUS_DEV_NAME], "QEMU USB Keyboard",
 	    sizeof(u.str[0]));
+	SYS_USB_ADD(u.cls, SYS_USB_HID);
 	(void)f7_detail_open(&d, "1-1");
 	f7_detail_fill_vm(&d, &u, false, F7_KEPT_NONE);
 	ok = has(&d, "port", "1-1  in dev.vm") && has(&d, "id", "0627:0001") &&
 	    has(&d, "firmware", "1.11") && has(&d, "maker", "QEMU") &&
 	    has(&d, "product", "QEMU USB Keyboard") && has(&d, "serial", "-") &&
-	    has(&d, "class", "by interface") && has(&d, "state", "waiting") &&
+	    has(&d, "class", "by interface") &&
+	    has(&d, "classes", "human interface") &&
+	    has(&d, "state", "waiting") &&
 	    has(&d, "remembered", "no") && lacks(&d, "speed") &&
 	    lacks(&d, "used by") && lacks(&d, "plugged in");
 	f7_detail_fill_vm(&d, NULL, false, F7_KEPT);
 	ok = ok && d.n == 1 && has(&d, "port", "1-1  gone");
 	f7_ask_fill_vm(&a, &u, 0x06270001, true);
 	ok = ok && strcmp(a.p.ask, "Accept USB device 1-1?") == 0 &&
-	    strcmp(a.p.body[0], "0627:0001  by interface  in dev.vm") == 0 &&
+	    strcmp(a.p.body[0], "0627:0001  human interface  in dev.vm") ==
+	    0 &&
 	    strcmp(a.p.body[1], "says: QEMU QEMU USB Keyboard") == 0 &&
 	    strcmp(a.p.body[2], "Type your password to accept it.") == 0 &&
 	    a.p.body[3] == NULL && a.p.caution != NULL &&
 	    strcmp(a.p.caution, "a false keyboard can type commands") == 0;
 	u.authorized = 1;
 	(void)strlcpy(u.attr[BUS_DEV_CLASS], "08", sizeof(u.attr[0]));
+	memset(u.cls, 0, sizeof(u.cls));
+	SYS_USB_ADD(u.cls, SYS_USB_DISK);
 	f7_ask_fill_vm(&a, &u, 0x06270001, false);
 	ok = ok && strcmp(a.p.ask, "Remove USB device 1-1?") == 0 &&
 	    strcmp(a.p.body[0], "0627:0001  mass storage  in dev.vm") == 0 &&

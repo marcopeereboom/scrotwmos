@@ -824,7 +824,19 @@ test_dev_records(void)
 	(void)strlcpy(a.port, "1-2", sizeof(a.port));
 	a.id = 0x06270001;
 	a.on = 1;
+	tally_check(BUS_VERSION_MINOR >= BUS_MINOR_DEV &&
+	    sizeof(a) == BUS_DEV_PORT + BUS_DEV_CLS + 16,
+	    "dev auth: its minor, at its size with classes");
+	tally_check(bus_msg_validate_dev_auth(&a) == -1,
+	    "dev auth: on with no classes");
+	a.cls[0] = 0x08;		/* class 03 */
 	tally_check(bus_msg_validate_dev_auth(&a) == 0, "dev auth: valid");
+	a.on = 0;
+	tally_check(bus_msg_validate_dev_auth(&a) == -1,
+	    "dev auth: off with classes");
+	a.cls[0] = 0;
+	tally_check(bus_msg_validate_dev_auth(&a) == 0,
+	    "dev auth: off with none: valid");
 	a.on = 2;
 	tally_check(bus_msg_validate_dev_auth(&a) == -1, "dev auth: on 2");
 	a.on = 0;
@@ -3037,7 +3049,7 @@ test_ctl_records(void)
 int
 main(void)
 {
-	tally_plan(573);
+	tally_plan(577);
 	fprintf(stderr, "--- test_bus_msg ---\n");
 
 	test_payload_len_known();

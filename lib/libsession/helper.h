@@ -53,7 +53,8 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		79	/* v79: DEVICE's RECORD;
+#define HELPER_VERSION		80	/* v80: a dev.vm device's cls;
+					 * v79: DEVICE's RECORD;
 					 * v78: SOUND, F12's sessions;
 					 * v77: DEVICE's cls, ACCEPT's;
 					 * v76: DEVICE's TB_ACCEPT, TB_REMOVE;

@@ -159,9 +159,10 @@ int	sys_usb_under(const char *sysroot, const char *addr,
 /*
  * The USB device at port under sysroot as a record: its port, its
  * attributes (idVendor, idProduct, bcdDevice, the class triple), its
- * strings (serial, manufacturer, product; "" each one absent) and
- * whether it is authorized.  0, or -1 (a bad port, an attribute that
- * does not read); the caller judges what it says.
+ * strings (serial, manufacturer, product; "" each one absent), its
+ * classes (sys_usb_classes; zeros none read) and whether it is
+ * authorized.  0, or -1 (a bad port, an attribute that does not read);
+ * the caller judges what it says.
  */
 struct bus_dev_usb;
 int	sys_usb_dev(const char *sysroot, const char *port,
@@ -171,8 +172,9 @@ int	sys_usb_dev(const char *sysroot, const char *port,
  * A USB device's classes, a bit a class: its own (none for 00 and ef,
  * which say "see each interface") and each interface's,
  * of every configuration, from the descriptors the kernel read at its
- * coming, so a device not authorized has them too.  0, or -1 (none
- * read, or more than 4096 bytes of them: a class past that unseen).
+ * coming, so a device not authorized has them too, read to their end.
+ * 0, or -1 (none read, no device descriptor first, or a read that
+ * failed), set all zeros then.
  */
 #define SYS_USB_HID		0x03
 #define SYS_USB_DISK		0x08

@@ -1454,7 +1454,7 @@ struct f7_in {
  */
 struct f7_usb {
 	char			port[NAME_MAX + 1];
-	unsigned int		vid, pid, cls;
+	unsigned int		vid, pid;
 	char			what[F7_CLASSES];	/* its classes' words */
 	bool			waiting;	/* unauthorized: no driver yet */
 	bool			removed;	/* waiting, F7 put it out */
@@ -1641,6 +1641,7 @@ f7_sample(void)
 	struct dirent			*de;
 	DIR				*d;
 	char				 path[PATH_MAX], v[16], w[4];
+	char				 what[F7_CLASSES];
 	int				 i, j, n;
 	size_t				 k;
 	bool				 part;
@@ -1693,7 +1694,6 @@ f7_sample(void)
 			    part)) == NULL)
 				continue;
 			r->part = part;
-			r->cls = (unsigned int)strtoul(v, NULL, 16);
 			(void)snprintf(path, sizeof(path),
 			    "/sys/bus/usb/devices/%s/idVendor", de->d_name);
 			f7_read(path, v, sizeof(v));
@@ -1725,12 +1725,15 @@ f7_sample(void)
 		    16);
 		r->pid = (unsigned int)strtoul(r->rec.attr[BUS_DEV_PRODUCT],
 		    NULL, 16);
-		r->cls = (unsigned int)strtoul(r->rec.attr[BUS_DEV_CLASS], NULL,
-		    16);
-		/* Its interfaces are dev.vm's: its own class, or none. */
-		(void)snprintf(r->what, sizeof(r->what), "%s%s", r->cls == 0 ?
-		    "" : f7_class(r->cls), r->cls == 0 ? "in dev.vm" :
-		    ", in dev.vm");
+		/*
+		 * dev.vm's first, so a cut takes classes, not it; its
+		 * classes as dev.vm read them, what its record keeps.
+		 * XXX: one whose record has other classes says so, each +
+		 * and -, as the dom0's (DEVICE RECORD of dev.vm's).
+		 */
+		(void)strlcpy(r->what, "in dev.vm: ", sizeof(r->what));
+		f7_class_words(r->rec.cls, NULL, what, sizeof(what));
+		(void)strlcat(r->what, what, sizeof(r->what));
 	}
 	tb_each("/sys", f7_tb_row, NULL);
 	for (i = 0; i < f7u_n; i++)
@@ -7247,6 +7250,7 @@ f7_answer(enum panel_answer a, const char *utf8, size_t len,
 static void
 f7_ask(bool accept, uint32_t id)
 {
+	static const uint8_t	none[SYS_USB_SET];
 	struct f7_take	take[INPUT_RECS];
 	int		n = f7_takes(take);
 
@@ -7260,6 +7264,14 @@ f7_ask(bool accept, uint32_t id)
 	    accept) != 0) {
 		(void)snprintf(f7_err, sizeof(f7_err), "%s gone",
 		    f7u[f7_sel].port);
+		return;
+	}
+	/* No class read: the monitor accepts none; no password asked. */
+	if (accept && !f7_pop_u.tb && memcmp(f7_pop.cls, none,
+	    sizeof(none)) == 0) {
+		(void)snprintf(f7_err, sizeof(f7_err), "%.16s: no class read, "
+		    "cannot accept", f7_pop.port);
+		f7_ask_end(&f7_pop);
 		return;
 	}
 	warnx("panel 7: asking to %s %s %s", accept ? "accept" : "remove",

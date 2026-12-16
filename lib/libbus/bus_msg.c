@@ -17,6 +17,7 @@
 #include "lib/libbus/bus_msg.h"
 
 #include <limits.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 #include <unistd.h>
@@ -968,8 +969,16 @@ bus_msg_validate_dev_gone(const struct bus_dev_gone *g)
 int
 bus_msg_validate_dev_auth(const struct bus_dev_auth *a)
 {
-	return (a != NULL && dev_str_ok(a->port, sizeof(a->port)) &&
-	    a->id != 0 && a->id <= UINT32_MAX && a->on <= 1 ? 0 : -1);
+	size_t	i;
+	bool	any = false;
+
+	if (a == NULL)
+		return (-1);
+	for (i = 0; i < sizeof(a->cls); i++)
+		any = any || a->cls[i] != 0;
+	/* On: a record's classes; off: none. */
+	return (dev_str_ok(a->port, sizeof(a->port)) && a->id != 0 &&
+	    a->id <= UINT32_MAX && a->on <= 1 && any == (a->on == 1) ? 0 : -1);
 }
 
 int

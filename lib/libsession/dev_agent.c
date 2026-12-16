@@ -72,13 +72,11 @@ dev_agent_msg(const char *sysroot, const struct bus_msg *in,
     struct bus_msg *out, void (*say)(const char *))
 {
 	const struct bus_dev_auth	*a = &in->u.dev_auth;
-	uint8_t				 all[SYS_USB_SET];
 	char				 dir[PATH_MAX], path[PATH_MAX];
 	char				 line[128];
 	unsigned long			 vid, pid;
 	int				 net = 0, rv = 0;
 
-	memset(all, 0xff, sizeof(all));		/* every class: dev.vm's */
 	if (in->hdr.type != BUS_MSG_DEV_AUTH ||
 	    bus_msg_validate_dev_auth(a) != 0 || !sys_usb_port_ok(a->port))
 		return (-1);
@@ -96,12 +94,20 @@ dev_agent_msg(const char *sysroot, const struct bus_msg *in,
 		say(line);
 		return (0);
 	}
+	/* Its record's classes exactly, or it stays out. */
+	if (a->on && memcmp(out->u.dev_usb.cls, a->cls, sizeof(a->cls)) != 0) {
+		(void)snprintf(line, sizeof(line), "dev: %s %04lx:%04lx: its "
+		    "classes are not its record's: not authorized\n", a->port,
+		    vid, pid);
+		say(line);
+		return (0);
+	}
 	if (snprintf(dir, sizeof(dir), "%s/bus/usb/devices/%s", sysroot,
 	    a->port) >= (int)sizeof(dir) || snprintf(path, sizeof(path),
 	    "%s/authorized", dir) >= (int)sizeof(path) ||
 	    sys_put(path, a->on ? "1" : "0") != 0)
 		rv = -1;
-	else if (a->on && (rv = sys_usb_ifaces_let(sysroot, a->port, all,
+	else if (a->on && (rv = sys_usb_ifaces_let(sysroot, a->port, a->cls,
 	    &net)) != 0 && sys_put(path, "0") != 0)
 		return (-1);		/* in part, and not out again */
 	if (rv != 0 || dev_agent_usb(sysroot, a->port, out) != 0) {

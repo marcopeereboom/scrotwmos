@@ -524,7 +524,8 @@ $(B)/test_driver: $(LIBSESSION) $(LIBBUS) $(LIBCOMPAT) $(B)/ignore_term
 # Links libkeys too: privsep_screen_verify pulls in the monitor (privsep.o),
 # which holds the world master through libkeys; and libbus: a WIFI reply's
 # check (privsep_async_wifi) validates its join.
-$(B)/test_helper_wire: $(LIBMONITOR) $(LIBTT) $(LIBSESSION) $(LIBKEYS) $(LIBBUS) $(LIBCOMPAT)
+$(B)/test_helper_wire: usb_desc.c usb_desc.h $(LIBMONITOR) $(LIBTT) \
+    $(LIBSESSION) $(LIBKEYS) $(LIBBUS) $(LIBCOMPAT)
 $(B)/test_helper_wire: private CFLAGS += -DSWMTOOL_TEST='"$(abspath \
     $(B))/swmtool-test"' -DSWMTOOL_NOKEY='"$(abspath $(B))/swmtool-nokey"'
 
@@ -1296,8 +1297,9 @@ $(B)/test_f7_detail: ../bin/swm-wl/wl_f7.c ../bin/swm-wl/wl_fscreen.c \
     ../bin/swm-wl/wl_answer.h ../lib/libswm/safe_text.h
 
 # dev.vm's bus, both ends: its agent on a fake sysfs, the compositor's table.
-$(B)/test_dev_agent: ../bin/swm-wl/wl_devvm.c $(LIBSESSION) $(LIBBUS) \
-    $(LIBCOMPAT) ../lib/libsession/dev_agent.h ../bin/swm-wl/wl_devvm.h
+$(B)/test_dev_agent: ../bin/swm-wl/wl_devvm.c usb_desc.c $(LIBSESSION) \
+    $(LIBBUS) $(LIBCOMPAT) ../lib/libsession/dev_agent.h \
+    ../bin/swm-wl/wl_devvm.h usb_desc.h
 
 # dev.vm's redirect with real frames in a netns (root; a skip without).
 $(B)/test_nl_redirect: $(LIBSESSION) $(LIBCOMPAT) ../lib/libsession/net_nl.h

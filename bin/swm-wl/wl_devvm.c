@@ -27,7 +27,8 @@ devvm_stamp_same(const struct bus_dev_usb *a, const struct bus_dev_usb *b)
 {
 	return (strcmp(a->port, b->port) == 0 &&
 	    memcmp(a->attr, b->attr, sizeof(a->attr)) == 0 &&
-	    memcmp(a->str, b->str, sizeof(a->str)) == 0);
+	    memcmp(a->str, b->str, sizeof(a->str)) == 0 &&
+	    memcmp(a->cls, b->cls, sizeof(a->cls)) == 0);
 }
 
 static size_t
@@ -101,6 +102,8 @@ devvm_auth(const struct bus_dev_usb *u, int on, struct bus_msg *out)
 	out->u.dev_auth.id = strtoul(u->attr[BUS_DEV_VENDOR], NULL, 16) << 16 |
 	    strtoul(u->attr[BUS_DEV_PRODUCT], NULL, 16);
 	out->u.dev_auth.on = on != 0;
+	if (on)
+		memcpy(out->u.dev_auth.cls, u->cls, sizeof(u->cls));
 	out->hdr.type = BUS_MSG_DEV_AUTH;
 	out->hdr.len = sizeof(out->u.dev_auth);
 }

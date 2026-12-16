@@ -36,6 +36,7 @@
 #include "lib/libsession/session_uid.h"	/* SENSE_UID */
 #include "lib/libsession/sysfs.h"	/* sys_usb_under */
 #include "lib/libsession/tb.h"
+#include "regress/usb_desc.h"
 #include "tally.h"
 
 #include <sys/socket.h>
@@ -2730,7 +2731,7 @@ test_device_body(void)
 	ok = ok && device_body_bad(&b) == 1;
 	b.tb[0] = 0;
 	ok = ok && device_body_bad(&b) == 0;
-	/* dev.vm's: no name; its ACCEPT carries no classes yet. */
+	/* dev.vm's: no name; its classes in its record (vm), not cls. */
 	(void)strlcpy(b.vm.port, "1-1", sizeof(b.vm.port));
 	(void)strlcpy(b.vm.attr[BUS_DEV_VENDOR], "046d",
 	    sizeof(b.vm.attr[0]));
@@ -2857,30 +2858,19 @@ fake_get(const char *root, const char *rel, char *buf, size_t len)
 }
 
 /*
- * port's descriptors, len bytes: its device descriptor and no interface,
- * zero after it.
+ * port's descriptors (usb_desc_write): no interface but one of class cls
+ * after vendor descriptors of 255 bytes, or none with cls 0.
  */
 static int
-fake_desc(const char *root, const char *port, size_t len)
+fake_desc(const char *root, const char *port, unsigned int cls,
+    size_t vendor)
 {
-	unsigned char	d[4097];
-	char		path[PATH_MAX];
-	FILE		*f;
+	const unsigned char	ifc[] = { (unsigned char)cls };
+	char			path[PATH_MAX];
 
-	if (len < 18 || len > sizeof(d))
-		return (-1);
-	memset(d, 0, sizeof(d));
-	d[0] = 18;
-	d[1] = 0x01;
 	(void)snprintf(path, sizeof(path),
 	    "%s/devices/pci0/usb1/%s/descriptors", root, port);
-	if ((f = fopen(path, "w")) == NULL)
-		return (-1);
-	if (fwrite(d, 1, len, f) != len) {
-		(void)fclose(f);
-		return (-1);
-	}
-	return (fclose(f));
+	return (usb_desc_write(path, 0x00, ifc, cls != 0, vendor, 0));
 }
 
 /*
@@ -2903,29 +2893,13 @@ drawn(const char *root, const char *port)
 static int
 fake_class(const char *root, const char *port, unsigned int cls)
 {
-	unsigned char	d[18 + 9 + 9];
-	char		rel[PATH_MAX], path[PATH_MAX], v[8];
-	FILE		*f;
+	const unsigned char	ifc[] = { (unsigned char)cls };
+	char			rel[PATH_MAX], path[PATH_MAX], v[8];
 
-	memset(d, 0, sizeof(d));
-	d[0] = 18;
-	d[1] = 0x01;
-	d[4] = cls == 0x09 ? 0x09 : 0x00;	/* a hub's is its own */
-	d[18] = 9;
-	d[19] = 0x02;
-	d[22] = 1;
-	d[27] = 9;
-	d[28] = 0x04;
-	d[32] = (unsigned char)cls;
 	(void)snprintf(path, sizeof(path),
 	    "%s/devices/pci0/usb1/%s/descriptors", root, port);
-	if ((f = fopen(path, "w")) == NULL)
-		return (-1);
-	if (fwrite(d, 1, sizeof(d), f) != sizeof(d)) {
-		(void)fclose(f);
-		return (-1);
-	}
-	if (fclose(f) != 0)
+	/* A hub's class is its device's own too. */
+	if (usb_desc_write(path, cls == 0x09 ? 0x09 : 0x00, ifc, 1, 0, 0) != 0)
 		return (-1);
 	(void)snprintf(v, sizeof(v), "%02x", cls);
 	(void)snprintf(rel, sizeof(rel), "devices/pci0/usb1/%s/%s:1.0/"
@@ -3229,15 +3203,19 @@ record_cases(const char *r)
 	    recs_count(dfd) == 1 && fake_auth(r, "3-4") == '0' &&
 	    device_rec_has(r, "3-4", cls) == 1,
 	    "REMOVE of one held: its record dropped, held, no RECORD");
-	ASSERT(fake_desc(r, "3-4", 18) == 0 &&
+	ASSERT(fake_desc(r, "3-4", 0, 0) == 0 &&
 	    device_accept(r, "3-4", 0x046dc34b, acc, drawn(r, "3-4")) == 1 &&
 	    fake_auth(r, "3-4") == '0',
 	    "ACCEPT of a device with no class read: refused");
-	ASSERT(fake_desc(r, "3-4", 4096) == 0 &&
+	/* 40 of 255 bytes: 10200 bytes, a page's read cuts a descriptor. */
+	ASSERT(fake_desc(r, "3-4", SYS_USB_DISK, 40) == 0 &&
 	    sys_usb_classes(r, "3-4", cls) == 0 &&
-	    fake_desc(r, "3-4", 4097) == 0 &&
-	    sys_usb_classes(r, "3-4", cls) == -1,
-	    "descriptors past 4096 bytes: no classes read, none unseen");
+	    SYS_USB_HAS(cls, SYS_USB_DISK),
+	    "descriptors past a page: read to their end, a class there seen");
+	ASSERT(fake_sys(r, "devices/pci0/usb1/3-4/descriptors", "x") == 0 &&
+	    sys_usb_classes(r, "3-4", cls) == -1 &&
+	    !SYS_USB_HAS(cls, SYS_USB_DISK),
+	    "no device descriptor first: none read");
 	memset(&u, 0, sizeof(u));
 	(void)strlcpy(u.port, "1-1", sizeof(u.port));
 	(void)strlcpy(u.attr[BUS_DEV_VENDOR], "046d", sizeof(u.attr[0]));
@@ -3246,8 +3224,17 @@ record_cases(const char *r)
 	for (n = BUS_DEV_CLASS; n < BUS_DEV_ATTRS; n++)
 		(void)strlcpy(u.attr[n], "00", sizeof(u.attr[0]));
 	(void)strlcpy(u.str[BUS_DEV_SERIAL], "M1", sizeof(u.str[0]));
+	SYS_USB_ADD(u.cls, SYS_USB_HID);
 	ASSERT(device_vm_accept(&u, 0x046dc077, acc) == 0 &&
 	    recs_count(dfd) == 2, "dev.vm's ACCEPT: its record in the table");
+	memset(&b, 0, sizeof(b));
+	b.mode = HELPER_DEVICE_KEPT;
+	b.vm = u;
+	ASSERT(device_look(r, &b, cls) == 0,
+	    "dev.vm's KEPT: its record, its classes: kept");
+	SYS_USB_ADD(b.vm.cls, SYS_USB_DISK);
+	ASSERT(device_look(r, &b, cls) == 1,
+	    "dev.vm's KEPT of it come back a disk too: not kept");
 	u.authorized = 1;
 	ASSERT(device_vm_accept(&u, 0x046dc077, rem) == 0 &&
 	    recs_count(dfd) == 1, "dev.vm's REMOVE: its record out");
@@ -3745,6 +3732,9 @@ test_device_vm(void)
 	w.attr[0][0] = 'X';
 	ASSERT(device_vm_accept(&w, 0x06270001, HELPER_DEVICE_ACCEPT) == 1,
 	    "dev.vm: a record not valid refused");
+	ASSERT(device_vm_accept(&u, 0x06270001, HELPER_DEVICE_ACCEPT) == 1,
+	    "dev.vm: an accept of one with no class read refused");
+	SYS_USB_ADD(u.cls, SYS_USB_HID);
 	ASSERT(device_vm_accept(&u, 0x06270001, HELPER_DEVICE_ACCEPT) ==
 	    HELPER_DEVICE_UNRECORDED, "dev.vm: no table: for this boot");
 	u.authorized = 1;

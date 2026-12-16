@@ -61,14 +61,15 @@ int	devvm_take(struct devvm_usbs *t, const struct bus_msg *m, char *line,
 
 /*
  * The AUTH for u, a device devvm_take took, into *out: its port, its id,
- * on (1) or off (0).
+ * on (1, with its classes, which its record has: the monitor kept it on
+ * those exactly) or off (0).
  */
 void	devvm_auth(const struct bus_dev_usb *u, int on, struct bus_msg *out);
 
 /*
  * devvm_stamp_same: whether a and b are one device, every field of its
- * stamp the same: its port, attributes and strings (authorized may
- * differ).  devvm_same: the device in t at u's port while it is still u.
+ * stamp the same: its port, attributes, strings and classes (authorized
+ * may differ).  devvm_same: the device in t at u's port while it is still u.
  * A record the monitor judged is acted on only if its device is still
  * there.  NULL else.
  */

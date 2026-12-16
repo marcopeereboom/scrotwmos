@@ -424,6 +424,7 @@ f7_detail_fill_vm(struct f7_detail *d, const struct bus_dev_usb *u,
     bool removed, int kept)
 {
 	const char	*at[4], *s[3];
+	char		 cls[F7_CLASSES];
 	size_t		 k;
 
 	d->n = 0;
@@ -437,6 +438,9 @@ f7_detail_fill_vm(struct f7_detail *d, const struct bus_dev_usb *u,
 	s[1] = u->str[BUS_DEV_NAME];
 	s[2] = u->str[0];
 	f7_detail_id(d, "  in dev.vm", at, s);
+	/* Its interfaces' too, as dev.vm read them: what a record keeps. */
+	f7_class_words(u->cls, NULL, cls, sizeof(cls));
+	f7_dadd(d, "classes", "%s", cls);
 	f7_detail_state(d, !u->authorized, removed, kept);
 }
 
@@ -889,27 +893,23 @@ f7_ask_fill_vm(struct f7_ask *a, const struct bus_dev_usb *u, uint32_t id,
     bool accept)
 {
 	char		maker[F7_DSTR + 8], product[F7_DSTR + 8];
-	uint8_t		seen[SYS_USB_SET];
-	unsigned int	cls = (unsigned int)strtoul(u->attr[BUS_DEV_CLASS],
-			    NULL, 16);
+	char		cls[F7_CLASSES];
 
 	memset(a, 0, sizeof(*a));
-	memset(seen, 0, sizeof(seen));
 	(void)strlcpy(a->port, u->port, sizeof(a->port));
 	a->id = id;
 	a->accept = accept;
-	SYS_USB_ADD(seen, cls);
-	/* By interface: none read before it binds; it can be a keyboard. */
-	if (cls == 0x00)
-		SYS_USB_ADD(seen, SYS_USB_HID);
+	/* Its classes as dev.vm read them, what its record keeps. */
+	memcpy(a->cls, u->cls, sizeof(a->cls));
+	f7_class_words(u->cls, NULL, cls, sizeof(cls));
 	(void)strlcpy(maker, u->str[BUS_DEV_MAKER], sizeof(maker));
 	(void)strlcpy(product, u->str[BUS_DEV_NAME], sizeof(product));
 	if (strlen(maker) > F7_DSTR)
 		f7_cut(maker, F7_DSTR + 1);
 	if (strlen(product) > F7_DSTR)
 		f7_cut(product, F7_DSTR + 1);
-	f7_ask_words(a, false, "  in dev.vm", cls == 0x00 ? "by interface" :
-	    f7_class(cls), seen, maker, product, "");
+	f7_ask_words(a, false, "  in dev.vm", cls, u->cls, maker, product,
+	    "");
 }
 
 enum f7_ask_do

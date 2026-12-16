@@ -3912,8 +3912,7 @@ dev_link_say(struct bus_conn *bus)
 	struct nl_link			l;
 	int				have;
 
-	if (bus->peer_minor < BUS_MINOR_DEV_LINK)
-		return (0);
+	/* The peer is BUS_MINOR_DEV's, past DEV_LINK's: the handshake. */
 	have = dev_net.nic != 0 && nl_link_get(NULL, dev_net.nic, &l) == 0;
 	memset(&out, 0, sizeof(out));
 	dev_agent_link_rec("/sys", have ? l.name : NULL, have ? l.own : NULL,
