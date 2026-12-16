@@ -3400,7 +3400,7 @@ REPO_LINE := $(shell git rev-list --count HEAD 2>/dev/null) \
 	$(or $(SWM_PKG_REV),1) $(COMMIT_TIME)
 $(REL)/repo/$(WORLD_ARCH)-repodata: mk/world-repo.mk \
     $(BUILDDIR)/agent/scrotwmd $(SWMTOOL_STATIC) \
-    $(call value_file,$(REL)/.repo,REPO_LINE)
+    $(call value_file,$(REL)/.repo,REPO_LINE) share/pipewire/swm-sound.conf
 	@[ $(words $(REPO_LINE)) -eq 3 ] || { echo "release: no commit" \
 	    "count or time from git: no version for the worlds' repo" >&2; \
 	    exit 1; }

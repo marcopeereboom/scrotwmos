@@ -45,6 +45,9 @@
 # makes it alone, for regress/test_world_repo.sh.
 #
 
+# The tree's top, from this file's place: a make of it alone runs in
+# another directory.  Read as it is included, before any other.
+WORLD_REPO_TOP := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 # The worlds' architecture: the packages' and the repo index's.
 WORLD_ARCH = x86_64
 world_repo_no = { echo "world repo: $(1)" >&2; exit 1; }
@@ -74,7 +77,7 @@ define world_repo
     $(call world_repo_no,the time in $(4) is not a number) ;; esac
 rm -rf $(1) $(1).work
 mkdir -p $(1)
-install -D -m 0644 share/pipewire/swm-sound.conf \
+install -D -m 0644 $(WORLD_REPO_TOP)/share/pipewire/swm-sound.conf \
     $(1).work/scrotwmd/usr/share/pipewire/pipewire.conf.d/50-swm-sound.conf
 $(call world_repo_pkg,$(1),scrotwmd,scrotwmos session \
     agent (static),$(2),opt/scrotwmd/scrotwmd,$(4))
