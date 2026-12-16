@@ -58,22 +58,52 @@ extern const struct fwmap	firmware_map;
 /*
  * The names map's drivers want for the devices under sys (/sys): each
  * once, at most max, each a name keys_firmware_rec takes under
- * lib/firmware/ (others are said and left), net[i] 1 when a network card
- * wants it (its firmware laid again for the net VM, KEYS_FIRMWARE_NETVM).
- * names[i] are malloc'd; the count, or -1 on no memory.
+ * lib/firmware/ (others are said and left), or a pattern a driver
+ * declares (cirrus/cs35l41-*.bin: '*' and otherwise such a name), net[i]
+ * 1 when a network card wants it (its firmware laid again for the net VM,
+ * KEYS_FIRMWARE_NETVM).  names[i] are malloc'd; the count, or -1 on no
+ * memory.
  */
 int		 firmware_names(const struct fwmap *map, const char *sys,
 		    char **names, int *net, int max);
 
+/*
+ * The subsystem ids of the sound functions under sys (PCI class 04,
+ * audio or HD Audio: the onboard one, a GPU's HDMI audio), as the amps'
+ * per-model files name them: "%04x%04x", vendor then device.  Into ssid,
+ * at most max; the count.
+ */
+#define FIRMWARE_SSID_LEN	9
+#define FIRMWARE_SSIDS_MAX	8
+int		 firmware_ssids(const char *sys, char (*ssid)[FIRMWARE_SSID_LEN],
+		    int max);
+
 /* The Void package that ships name (a name under /usr/lib/firmware). */
 const char	*firmware_pkg(const char *name);
 /*
- * Whether file, a name under /usr/lib/firmware with or without .zst, is
- * of decl's family: decl an Intel Wi-Fi name as iwlwifi declares it
- * (iwlwifi-<mac>-<step>-<rf>-<step>-c<core>.ucode), file the same at any
- * MAC stepping and a core no higher, or the family's .pnvm.  1 or 0.
+ * xbps.d lines that keep the packages a firmware package depends on out
+ * of the fetch, each "ignorepkg=<pkg>\n": every package firmware_pkg
+ * names, and alsa-ucm-conf, that is not one of the np packages pkgs.
+ * linux-firmware pulls -amd and -network (and -network -broadcom),
+ * about 500 MB, for a box that wants its cirrus/ files alone.  Into buf;
+ * 0, or -1 when it does not fit.
  */
-int		 firmware_family(const char *decl, const char *file);
+int		 firmware_ignored(const char *const *pkgs, int np, char *buf,
+		    size_t len);
+/*
+ * Whether file, a name under /usr/lib/firmware with or without .zst, is
+ * of decl's family, 1 or 0:
+ * - decl an Intel Wi-Fi name as iwlwifi declares it
+ *   (iwlwifi-<mac>-<step>-<rf>-<step>-c<core>.ucode): file the same at any
+ *   MAC stepping and a core no higher, or the family's .pnvm.
+ * - decl a pattern a driver declares (SOF's intel/sof-ipc4-tplg/
+ *   sof-mtl-*.tplg, the amps' cirrus/cs35l41-*.bin): file matches it, '*'
+ *   never across a '/'.  A cirrus/ file is one model's: it holds one of
+ *   the nssid subsystem ids ssid (firmware_ssids) as a word of its own,
+ *   between '-' and '-' or '.'.
+ */
+int		 firmware_family(const char *decl, const char *file,
+		    const char (*ssid)[FIRMWARE_SSID_LEN], size_t nssid);
 
 /*
  * This CPU's early microcode, from cpuinfo (/proc/cpuinfo's text): the

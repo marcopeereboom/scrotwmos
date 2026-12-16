@@ -18,7 +18,9 @@
  * test_firmware -- the installer's pick of the machine's firmware
  * (installer/firmware.c): the names the device table's drivers want for
  * the devices under a sysfs, each once, and only the ones
- * keys_firmware_rec takes; the package each comes from; this
+ * keys_firmware_rec takes, or a pattern a driver declares; the sound
+ * functions' subsystem ids; the families of Intel Wi-Fi, SOF and the
+ * amps; the package each comes from; this
  * CPU's early microcode from /proc/cpuinfo's text.
  */
 
@@ -35,13 +37,17 @@
 /*
  * The table the tests pick by, firmware.c's firmware_map: r8169 claims one
  * NIC, i915 any Intel display controller, cfg80211 no device (every
- * machine's), tg3 a NIC this machine does not have.  A bad name (a path
- * out) is said and left.
+ * machine's), tg3 a NIC this machine does not have, SOF's Meteor Lake
+ * driver the PCH's audio function, the CS35L41 amps' bus driver their
+ * ACPI id.  A bad name (a path out, a pattern with more than '*') is
+ * said and left.
  */
 static const struct fwmap_ent	t_alias[] = {
 	{ "r8169", "pci:v000010ECd00008168sv*sd*bc*sc*i*" },
 	{ "i915", "pci:v00008086d*sv*sd*bc03sc*i*" },
 	{ "tg3", "pci:v000014E4d00001677sv*sd*bc*sc*i*" },
+	{ "snd_sof_pci_intel_mtl", "pci:v00008086d00007E28sv*sd*bc*sc*i*" },
+	{ "snd_hda_scodec_cs35l41_i2c", "acpi*:CSC3551:*" },
 	{ NULL, NULL }
 };
 static const struct fwmap_ent	t_fw[] = {
@@ -52,6 +58,11 @@ static const struct fwmap_ent	t_fw[] = {
 	{ "r8169", "rtl_nic/rtl8168h-2.fw" },
 	{ "r8169", "rtl_nic/rtl8168h-2.fw" },
 	{ "tg3", "tigon/tg3.bin" },
+	{ "snd_hda_scodec_cs35l41_i2c", "cirrus/cs35l41-*.wmfw" },
+	{ "snd_hda_scodec_cs35l41_i2c", "cirrus/cs35l41-*.bin" },
+	{ "snd_sof_pci_intel_mtl", "intel/sof-ipc4/mtl/sof-mtl.ri" },
+	{ "snd_sof_pci_intel_mtl", "intel/sof-ipc4-tplg/sof-mtl-*.tplg" },
+	{ "snd_sof_pci_intel_mtl", "intel/sof-ipc4-tplg/sof-mtl-?.tplg" },
 	{ NULL, NULL }
 };
 const struct fwmap	firmware_map = { "test", t_alias, t_fw };
@@ -189,9 +200,45 @@ test_pkg(void)
 	    strcmp(firmware_pkg("brcm/x"), "linux-firmware-broadcom") == 0 &&
 	    strcmp(firmware_pkg("rtl_nic/rtl8168h-2.fw"),
 	    "linux-firmware-network") == 0 &&
+	    strcmp(firmware_pkg("intel/sof-ipc4/mtl/sof-mtl.ri"),
+	    "sof-firmware") == 0 &&
+	    strcmp(firmware_pkg("intel/sof-ipc4-tplg/sof-mtl-*.tplg"),
+	    "sof-firmware") == 0 &&
+	    strcmp(firmware_pkg("intel/sof-tplg/sof-tgl-*.tplg"),
+	    "sof-firmware") == 0 &&
+	    strcmp(firmware_pkg("cirrus/cs35l41-*.bin"),
+	    "linux-firmware") == 0 &&
+	    strcmp(firmware_pkg("TAS2XXX*.bin"), "linux-firmware") == 0 &&
+	    strcmp(firmware_pkg("TXNW*RCA*.bin"), "linux-firmware") == 0 &&
+	    strcmp(firmware_pkg("realtek/rt1320/*.dat"),
+	    "linux-firmware") == 0 &&
 	    strcmp(firmware_pkg("ath10k/QCA9377/hw1.0/firmware-6.bin"),
 	    "linux-firmware-network") == 0,
 	    "pkg: each name's Void package, the network one by default");
+}
+
+static void
+test_ignored(void)
+{
+	const char	*cirrus[] = { "sof-firmware", "linux-firmware" };
+	const char	*amd[] = { "linux-firmware-amd" };
+	char		 buf[512], small[32];
+
+	tally_check(firmware_ignored(cirrus, 2, buf, sizeof(buf)) == 0 &&
+	    strstr(buf, "ignorepkg=linux-firmware-amd\n") != NULL &&
+	    strstr(buf, "ignorepkg=linux-firmware-network\n") != NULL &&
+	    strstr(buf, "ignorepkg=linux-firmware-broadcom\n") != NULL &&
+	    strstr(buf, "ignorepkg=alsa-ucm-conf\n") != NULL &&
+	    strstr(buf, "=sof-firmware\n") == NULL &&
+	    strstr(buf, "=linux-firmware\n") == NULL,
+	    "ignored: an amp box fetches sof-firmware and linux-firmware, "
+	    "not what they pull");
+	tally_check(firmware_ignored(amd, 1, buf, sizeof(buf)) == 0 &&
+	    strstr(buf, "=linux-firmware-amd\n") == NULL &&
+	    strstr(buf, "ignorepkg=linux-firmware\n") != NULL,
+	    "ignored: a wanted package is never ignored");
+	tally_check(firmware_ignored(amd, 1, small, sizeof(small)) == -1,
+	    "ignored: too small a buffer refused");
 }
 
 /*
@@ -233,27 +280,186 @@ test_family(void)
 	int				 ok = 1;
 
 	for (i = 0; i < sizeof(in) / sizeof(in[0]); i++)
-		if (!firmware_family(decl, in[i])) {
+		if (!firmware_family(decl, in[i], NULL, 0)) {
 			fprintf(stderr, "    not taken: %s\n", in[i]);
 			ok = 0;
 		}
 	tally_check(ok, "family: a Meteor Lake laptop's BE200 files are all its declared "
 	    "name's: every core up to it, its .pnvm, zstd'd or not");
 	for (i = 0, ok = 1; i < sizeof(out) / sizeof(out[0]); i++)
-		if (firmware_family(decl, out[i])) {
+		if (firmware_family(decl, out[i], NULL, 0)) {
 			fprintf(stderr, "    taken: %s\n", out[i]);
 			ok = 0;
 		}
 	tally_check(ok, "family: not a core above it, an old API number, "
 	    "another RF or MAC, nor a torn name");
 	tally_check(!firmware_family("rtl_nic/rtl8168h-2.fw",
-	    "rtl_nic/rtl8168h-2.fw") &&
+	    "rtl_nic/rtl8168h-2.fw", NULL, 0) &&
 	    !firmware_family("iwlwifi-bz-a0-fm-c0-c107",
-	    "iwlwifi-bz-a0-fm-c0-c107") &&
+	    "iwlwifi-bz-a0-fm-c0-c107", NULL, 0) &&
 	    !firmware_family("iwlwifi-9000-pu-b0-jf-b0-46.ucode",
-	    "iwlwifi-9000-pu-b0-jf-b0-46.ucode"),
+	    "iwlwifi-9000-pu-b0-jf-b0-46.ucode", NULL, 0),
 	    "family: a name not of the core shape is no family: another "
 	    "driver's, a torn one, an older Intel API name");
+}
+
+/* Whether names[0..n) is exactly want, a NULL-ended list. */
+static int
+names_are(char **names, int n, const char *const *want)
+{
+	int	i;
+
+	for (i = 0; i < n && want[i] != NULL; i++)
+		if (strcmp(names[i], want[i]) != 0)
+			return (0);
+	return (i == n && want[i] == NULL);
+}
+
+/*
+ * Sound by family.  A Meteor Lake laptop (8086:7e28 at 00:1f.3,
+ * SOF over SoundWire) with two CS35L41 amps on I2C (ACPI CSC3551) and an
+ * eGPU's HDMI audio: SOF's firmware and topology patterns and the amps'
+ * pattern are wanted, and its subsystem ids are the two sound
+ * functions'.  A desktop board with plain HD Audio (8086:43c8, no
+ * amp) wants none of it.  Of the patterns' files, SOF's are its
+ * platform's in its directory; the amps' those of this box's model, by
+ * its subsystem id as a word of its own: not another model's, not the
+ * generic DSP firmware, not another part's.
+ */
+static void
+test_sound(void)
+{
+	static const char *const	 mtl_names[] = { "regulatory.db",
+	    "regulatory.db.p7s", "cirrus/cs35l41-*.wmfw",
+	    "cirrus/cs35l41-*.bin",
+	    "intel/sof-ipc4/mtl/sof-mtl.ri",
+	    "intel/sof-ipc4-tplg/sof-mtl-*.tplg", NULL };
+	static const char *const	 hda_names[] = { "regulatory.db",
+	    "regulatory.db.p7s", NULL };
+	static const char		 tplg[] =
+	    "intel/sof-ipc4-tplg/sof-mtl-*.tplg";
+	static const char		 amp[] = "cirrus/cs35l41-*.bin";
+	static const char *const	 tplg_in[] = {
+		"intel/sof-ipc4-tplg/sof-mtl-rt713-l0-rt1316-l12.tplg",
+		"intel/sof-ipc4-tplg/sof-mtl-rt713-l0-rt1316-l12.tplg.zst",
+		"intel/sof-ipc4-tplg/sof-mtl-dmic-2ch-id2.tplg",
+	};
+	static const char *const	 tplg_out[] = {
+		"intel/sof-ipc4-tplg/sof-arl-rt711-l0.tplg",	/* Arrow Lake */
+		"intel/sof-tplg/sof-mtl-rt713-l0.tplg",		/* IPC3's */
+		"intel/sof-ipc4-tplg/x/sof-mtl-rt713-l0.tplg",	/* below */
+		"intel/sof-ipc4-tplg/sof-mtl-rt713-l0.tplg.xz",
+		"intel/sof-ipc4-tplg/sof-mtl-*.tplg",
+	};
+	static const char *const	 amp_in[] = {
+		"cirrus/cs35l41-dsp1-spk-prot-10280c4b.bin",
+		"cirrus/cs35l41-dsp1-spk-prot-10280c4b-l0.bin.zst",
+		"cirrus/cs35l41-dsp1-spk-prot-10280c4b-spkid1-r0.bin",
+		"cirrus/cs35l41-dsp1-spk-prot.bin",		/* generic */
+	};
+	static const char *const	 amp_out[] = {
+		"cirrus/cs35l41-dsp1-spk-prot-10280c4c-l0.bin",	/* model */
+		"cirrus/cs35l41-dsp1-spk-prot-110280c4b-l0.bin",
+		"cirrus/cs35l41-dsp1-spk-prot-10280c4b.wmfw",	/* not .bin */
+		"cirrus/cs35l41/v6/cs35l41-dsp1-spk-prot-10280c4b.bin",
+		"cirrus/cs35l56-b0-dsp1-misc-10280c4b.bin",	/* a CS35L56 */
+	};
+	const char	 laptop[][FIRMWARE_SSID_LEN] = { "10280c4b" };
+	const char	 desktop[][FIRMWARE_SSID_LEN] = { "1458a194" };
+	char		 sys[] = "/tmp/test-fw-snd.XXXXXX", cmd[128];
+	char		 hda[] = "/tmp/test-fw-hda.XXXXXX", *names[8];
+	char		 ssid[4][FIRMWARE_SSID_LEN];
+	int		 net[8], n, i, ok;
+
+	if (mkdtemp(sys) == NULL || mkdtemp(hda) == NULL)
+		err(1, "mkdtemp");
+	mkdev(sys, "pci", "0000:00:1f.3",
+	    "pci:v00008086d00007E28sv00001028sd00000C4Bbc04sc01i80");
+	mkdev(sys, "acpi", "CSC3551:00", "acpi:CSC3551:");
+	mkdev(sys, "pci", "0000:30:00.1",
+	    "pci:v000010DEd000022BAsv000010DEsd00001870bc04sc03i00");
+	mkdev(sys, "pci", "0000:00:14.3",
+	    "pci:v00008086d00007E40sv00008086sd00000094bc02sc80i00");
+	n = firmware_names(&firmware_map, sys, names, net, 8);
+	tally_check(n > 0 && names_are(names, n, mtl_names),
+	    "sound: a Meteor Lake laptop with CS35L41 amps wants SOF's "
+	    "firmware, its topology pattern and the amps' pattern; a "
+	    "pattern with more than '*' left");
+	for (i = 0; i < n; i++)
+		free(names[i]);
+	n = firmware_ssids(sys, ssid, 4);
+	tally_check(n == 2 && strcmp(ssid[0], "10280c4b") == 0 &&
+	    strcmp(ssid[1], "10de1870") == 0,
+	    "sound: its subsystem ids are its sound functions', not its "
+	    "NIC's");
+
+	mkdev(hda, "pci", "0000:00:1f.3",
+	    "pci:v00008086d000043C8sv00001458sd0000A194bc04sc03i00");
+	n = firmware_names(&firmware_map, hda, names, net, 8);
+	tally_check(n > 0 && names_are(names, n, hda_names),
+	    "sound: a box with plain HD Audio and no amp wants no SOF and "
+	    "no amp firmware");
+	for (i = 0; i < n; i++)
+		free(names[i]);
+	n = firmware_ssids(hda, ssid, 4);
+	tally_check(n == 1 && strcmp(ssid[0], "1458a194") == 0,
+	    "sound: the plain HD Audio box's subsystem id");
+
+	for (i = 0, ok = 1; i < (int)(sizeof(tplg_in) /
+	    sizeof(tplg_in[0])); i++)
+		if (!firmware_family(tplg, tplg_in[i], NULL, 0)) {
+			printf("# %s not of %s\n", tplg_in[i], tplg);
+			ok = 0;
+		}
+	for (i = 0; i < (int)(sizeof(tplg_out) / sizeof(tplg_out[0])); i++)
+		if (firmware_family(tplg, tplg_out[i], NULL, 0)) {
+			printf("# %s of %s\n", tplg_out[i], tplg);
+			ok = 0;
+		}
+	tally_check(ok, "family: SOF's topologies are its platform's in its "
+	    "directory, a SoundWire codec's too; not another platform's, "
+	    "another directory's or another compression's");
+
+	for (i = 0, ok = 1; i < (int)(sizeof(amp_in) / sizeof(amp_in[0]));
+	    i++)
+		if (!firmware_family(amp, amp_in[i], laptop, 1)) {
+			printf("# %s not of %s\n", amp_in[i], amp);
+			ok = 0;
+		}
+	for (i = 0; i < (int)(sizeof(amp_out) / sizeof(amp_out[0])); i++)
+		if (firmware_family(amp, amp_out[i], laptop, 1)) {
+			printf("# %s of %s\n", amp_out[i], amp);
+			ok = 0;
+		}
+	tally_check(ok, "family: a CS35L41's tuning is its model's, by "
+	    "subsystem id, each amp's and speaker id's, and the generic "
+	    "firmware; not another model's, another file type or part");
+	tally_check(firmware_family("TAS2XXX*.bin", "TAS2XXXA194.bin.zst",
+	    desktop, 1) && firmware_family("TAS2XXX*.bin", "TAS2XXXA1941.bin",
+	    desktop, 1) && firmware_family("TAS2XXX*.bin",
+	    "TAS2XXXA194-0.bin", desktop, 1) && firmware_family("TAS2XXX*.bin",
+	    "TAS2XXX1458A194-1.bin", desktop, 1) &&
+	    firmware_family("TXNW*RCA*.bin", "TXNW2781RCA2.bin.zst", NULL,
+	    0), "family: a TAS2781's tuning by its model's id, whole or its "
+	    "device half, with a speaker id; its RCA files");
+	tally_check(!firmware_family("TAS2XXX*.bin", "TAS2XXX0C94.bin",
+	    desktop, 1) && !firmware_family("TAS2XXX*.bin", "TAS2XXXA194.bin",
+	    NULL, 0) && !firmware_family("TAS2XXX*.bin", "TAS2XXXA19412.bin",
+	    desktop, 1) && !firmware_family("TAS2XXX*.bin",
+	    "ti/audio/tas2781/TAS2XXXA194.bin", desktop, 1) &&
+	    !firmware_family("TXNW*RCA*.bin", "TXNW2781RCA2.fw", NULL, 0),
+	    "family: no TAS2781 tuning of another model, of none, below the "
+	    "top or of another type");
+	tally_check(!firmware_family(amp, amp_in[0], desktop, 1) &&
+	    !firmware_family(amp, amp_in[0], NULL, 0) &&
+	    firmware_family(amp, amp_in[3], desktop, 1) &&
+	    firmware_family(amp, amp_in[3], NULL, 0),
+	    "family: another box, or one with no sound function, takes no "
+	    "amp's tuning, only the generic firmware");
+
+	(void)snprintf(cmd, sizeof(cmd), "rm -rf %s %s", sys, hda);
+	if (system(cmd) != 0)
+		errx(1, "%s", cmd);
 }
 
 static void
@@ -297,10 +503,12 @@ test_ucode(void)
 int
 main(void)
 {
-	tally_plan(16);
+	tally_plan(28);
 	test_names();
 	test_pkg();
+	test_ignored();
 	test_family();
+	test_sound();
 	test_ucode();
 	return (tally_done());
 }

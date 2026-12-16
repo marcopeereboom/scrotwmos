@@ -24,6 +24,7 @@
 #include <sys/stat.h>
 #include <sys/utsname.h>
 
+#include <ctype.h>
 #include <dirent.h>
 #include <err.h>
 #include <errno.h>
@@ -34,13 +35,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 
 #define FW_SRC		"usr/lib/firmware/"
 #define FW_KEYS		"/var/db/xbps/keys"
 #define FW_CPUINFO_MAX	(1024 * 1024)
 #define FW_MODALIAS_MAX	4096		/* sysfs's page */
-#define FW_FAMILY_MAX	64		/* an Intel family's files, all told */
+#define FW_FAMILY_MAX	512		/* a box's families' files, all told */
 
 /* Whether keys_firmware_rec takes lib/firmware/name. */
 static int
@@ -56,6 +58,24 @@ name_ok(const char *name)
 		return (0);
 	return (keys_firmware_rec(scratch, sizeof(scratch), &len, &last, rec,
 	    NULL, 0) == 0);
+}
+
+/*
+ * Whether a declared name is one name_ok takes, or a pattern of such
+ * names: each '*' in it a word of them.
+ */
+static int
+decl_ok(const char *decl)
+{
+	char	n[KEYS_FIRMWARE_NAME_MAX + 1], *p;
+
+	if (strchr(decl, '*') == NULL)
+		return (name_ok(decl));
+	if (strlcpy(n, decl, sizeof(n)) >= sizeof(n))
+		return (0);
+	for (p = n; (p = strchr(p, '*')) != NULL; p++)
+		*p = 'x';
+	return (name_ok(n));
 }
 
 /*
@@ -236,7 +256,7 @@ firmware_names(const struct fwmap *map, const char *sys, char **names,
 			net[i] |= nic;
 			continue;
 		}
-		if (!name_ok(f->val)) {
+		if (!decl_ok(f->val)) {
 			warnx("firmware: %s: not name to lay down", f->val);
 			continue;
 		}
@@ -260,29 +280,117 @@ firmware_names(const struct fwmap *map, const char *sys, char **names,
 	return (k);
 }
 
+int
+firmware_ssids(const char *sys, char (*ssid)[FIRMWARE_SSID_LEN], int max)
+{
+	char		**dev;
+	size_t		 ndev, i;
+	unsigned int	 v, d, sv, sd, bc, sc;
+	int		 j, k = 0;
+
+	if (dev_aliases(sys, &dev, &ndev) != 0)
+		return (0);
+	for (i = 0; i < ndev; i++) {
+		if (sscanf(dev[i], "pci:v%8xd%8xsv%8xsd%8xbc%2xsc%2x", &v, &d,
+		    &sv, &sd, &bc, &sc) != 6 || bc != 0x04 ||
+		    (sc != 0x01 && sc != 0x03) || sv == 0 || sv > 0xfffe ||
+		    sd > 0xffff)
+			continue;
+		for (j = 0; j < k; j++)
+			if (strtoul(ssid[j], NULL, 16) == (sv << 16 | sd))
+				break;
+		if (j == k && k < max)
+			(void)snprintf(ssid[k++], FIRMWARE_SSID_LEN, "%04x%04x",
+			    sv, sd);
+	}
+	while (ndev > 0)
+		free(dev[--ndev]);
+	free(dev);
+	return (k);
+}
+
+/*
+ * Each firmware name's Void package, by the name's start; any other is
+ * the network one's (NICs, wifi and bluetooth: rtl_nic, rtw*, ath*,
+ * mt76*, iwlwifi...).
+ */
+static const struct {
+	const char	*prefix, *pkg;
+} fw_pkg_map[] = {
+	{ "regulatory.db", "wireless-regdb" },
+	{ "i915/", "linux-firmware-intel" },
+	{ "xe/", "linux-firmware-intel" },
+	/* SOF: intel/sof/, intel/sof-tplg/, intel/sof-ipc4*. */
+	{ "intel/sof", "sof-firmware" },
+	/* The amps' DSP firmware and per-model tuning. */
+	{ "cirrus/", "linux-firmware" },
+	{ "TAS2XXX", "linux-firmware" },
+	{ "TIAS2781", "linux-firmware" },
+	{ "TXNW", "linux-firmware" },
+	{ "INT8866", "linux-firmware" },
+	{ "realtek/rt1320/", "linux-firmware" },
+	{ "amdgpu/", "linux-firmware-amd" },
+	{ "radeon/", "linux-firmware-amd" },
+	{ "amd/", "linux-firmware-amd" },
+	{ "nvidia/", "linux-firmware-nvidia" },
+	{ "brcm/", "linux-firmware-broadcom" },
+	{ "cypress/", "linux-firmware-broadcom" },
+};
+#define FW_PKG_NETWORK	"linux-firmware-network"
+/* What a firmware package pulls that is no firmware: sof-firmware's. */
+static const char *const fw_pkg_deps[] = { "alsa-ucm-conf" };
+
 const char *
 firmware_pkg(const char *name)
 {
-	static const struct {
-		const char	*prefix, *pkg;
-	} map[] = {
-		{ "regulatory.db", "wireless-regdb" },
-		{ "i915/", "linux-firmware-intel" },
-		{ "xe/", "linux-firmware-intel" },
-		{ "amdgpu/", "linux-firmware-amd" },
-		{ "radeon/", "linux-firmware-amd" },
-		{ "amd/", "linux-firmware-amd" },
-		{ "nvidia/", "linux-firmware-nvidia" },
-		{ "brcm/", "linux-firmware-broadcom" },
-		{ "cypress/", "linux-firmware-broadcom" },
-	};
 	size_t	i;
 
-	for (i = 0; i < sizeof(map) / sizeof(map[0]); i++)
-		if (strncmp(name, map[i].prefix, strlen(map[i].prefix)) == 0)
-			return (map[i].pkg);
-	/* NICs, wifi and bluetooth: rtl_nic, rtw*, ath*, mt76*, iwlwifi... */
-	return ("linux-firmware-network");
+	for (i = 0; i < sizeof(fw_pkg_map) / sizeof(fw_pkg_map[0]); i++)
+		if (strncmp(name, fw_pkg_map[i].prefix,
+		    strlen(fw_pkg_map[i].prefix)) == 0)
+			return (fw_pkg_map[i].pkg);
+	return (FW_PKG_NETWORK);
+}
+
+/* name's ignorepkg line into buf at *off, unless it is one of pkgs. */
+static int
+ignored_one(const char *name, const char *const *pkgs, int np, char *buf,
+    size_t len, size_t *off)
+{
+	int	j, n;
+
+	for (j = 0; j < np; j++)
+		if (strcmp(pkgs[j], name) == 0)
+			return (0);
+	n = snprintf(buf + *off, len - *off, "ignorepkg=%s\n", name);
+	if (n < 0 || (size_t)n >= len - *off)
+		return (-1);
+	*off += (size_t)n;
+	return (0);
+}
+
+int
+firmware_ignored(const char *const *pkgs, int np, char *buf, size_t len)
+{
+	size_t	i, k, off = 0;
+
+	if (len == 0)
+		return (-1);
+	buf[0] = '\0';
+	for (i = 0; i < sizeof(fw_pkg_map) / sizeof(fw_pkg_map[0]); i++) {
+		for (k = 0; k < i; k++)
+			if (strcmp(fw_pkg_map[k].pkg, fw_pkg_map[i].pkg) == 0)
+				break;
+		if (k == i && ignored_one(fw_pkg_map[i].pkg, pkgs, np, buf,
+		    len, &off) != 0)
+			return (-1);
+	}
+	if (ignored_one(FW_PKG_NETWORK, pkgs, np, buf, len, &off) != 0)
+		return (-1);
+	for (i = 0; i < sizeof(fw_pkg_deps) / sizeof(fw_pkg_deps[0]); i++)
+		if (ignored_one(fw_pkg_deps[i], pkgs, np, buf, len, &off) != 0)
+			return (-1);
+	return (0);
 }
 
 /* The value of cpuinfo's first "key\t...: value" line, or NULL. */
@@ -405,6 +513,88 @@ fw_open(int rootfd, const char *rel)
 }
 
 /*
+ * A declared pattern's family.  SOF and the amps beside an HDA codec name
+ * their files at run time: SOF its platform's DSP firmware and the
+ * machine's topology, from the codecs on its links; an amp its DSP
+ * firmware and tuning by the codec's subsystem id, its speaker id and its
+ * place.  Each declares them as patterns (kernel/patches/0022), so file,
+ * with .zst cut, is of the family when it matches decl, '*' never across
+ * a '/'.  An amp's file under cirrus/ that holds a subsystem id (eight
+ * hex digits or more, a word of its own) is that model's tuning: only this
+ * box's are taken.  The generic DSP firmware, which holds none, is taken
+ * too: an amp with no tuning of its own falls back to it.  A TAS2781's
+ * TAS2XXX tuning is one model's too (tas_model); it has no generic one.
+ * 1 when it is, else 0.  XXX: the subsystem id is the PCI sound
+ * function's; an amp whose ACPI _SUB differs plays on the generic
+ * firmware, untuned, or a TAS2781 on none.
+ */
+/*
+ * A TAS2781 tuning's model, id the name past "TAS2XXX": one of this
+ * box's subsystem ids whole, or its device half (the driver's "%04X"),
+ * then the end, a speaker id ("0." or "-0.") or a '.'.  1 or 0.
+ */
+static int
+tas_model(const char *id, const char (*ssid)[FIRMWARE_SSID_LEN],
+    size_t nssid)
+{
+	const char	*e;
+	size_t		 i, k;
+
+	for (i = 0; i < nssid; i++)
+		for (k = 0; k < 2; k++) {
+			if (strlen(ssid[i]) != 8 || strncasecmp(id,
+			    ssid[i] + 4 * k, 8 - 4 * k) != 0)
+				continue;
+			e = id + 8 - 4 * k;
+			if (*e == '-')
+				e++;
+			if (isdigit((unsigned char)*e))
+				e++;
+			if (*e == '.')
+				return (1);
+		}
+	return (0);
+}
+
+static int
+family_pattern(const char *decl, const char *file,
+    const char (*ssid)[FIRMWARE_SSID_LEN], size_t nssid)
+{
+	char		 f[KEYS_FIRMWARE_NAME_MAX + 1];
+	const char	*p;
+	size_t		 fl = strlen(file), i, sl;
+
+	if (fl >= 4 && strcmp(file + fl - 4, ".zst") == 0)
+		fl -= 4;
+	if (fl >= sizeof(f) || memchr(file, '*', fl) != NULL)
+		return (0);
+	memcpy(f, file, fl);
+	f[fl] = '\0';
+	if (fnmatch(decl, f, FNM_PATHNAME) != 0)
+		return (0);
+	if (strncmp(decl, "TAS2XXX", 7) == 0)
+		return (tas_model(f + 7, ssid, nssid));
+	if (strncmp(decl, "cirrus/", 7) != 0)
+		return (1);
+	for (i = 0; i < nssid; i++) {
+		if ((sl = strlen(ssid[i])) == 0)
+			continue;
+		for (p = f; (p = strstr(p, ssid[i])) != NULL; p++)
+			if (p > f && p[-1] == '-' &&
+			    (p[sl] == '-' || p[sl] == '.'))
+				return (1);
+	}
+	/* Another model's: eight hex digits or more, a word of its own. */
+	for (p = f; (p = strchr(p, '-')) != NULL; p++) {
+		for (sl = 1; isxdigit((unsigned char)p[sl]); sl++)
+			;
+		if (sl > 8 && (p[sl] == '-' || p[sl] == '.'))
+			return (0);
+	}
+	return (1);
+}
+
+/*
  * Intel's Wi-Fi firmware by family.  iwlwifi declares one name a family,
  * iwlwifi-<mac>-<step>-<rf>-<step>-c<core>.ucode at its highest core
  * release and the MAC stepping a0, and asks at load for the card's own
@@ -413,16 +603,19 @@ fw_open(int rootfd, const char *rel)
  * to c106 in Void's package).  So a declared name of that shape is its
  * family: file, with .zst cut, is the family's ucode at any MAC stepping
  * and a core no higher than the declared one, or its .pnvm.  1 when it
- * is, else 0.
+ * is, else 0.  A declared pattern is its own family (family_pattern).
  */
 int
-firmware_family(const char *decl, const char *file)
+firmware_family(const char *decl, const char *file,
+    const char (*ssid)[FIRMWARE_SSID_LEN], size_t nssid)
 {
 	const char	*dc = NULL, *fc, *dr, *fr, *p;
 	char		*end;
 	size_t		 pre, fl = strlen(file);
 	unsigned long	 dmax, fcore;
 
+	if (strchr(decl, '*') != NULL)
+		return (family_pattern(decl, file, ssid, nssid));
 	/* iwlwifi-<mac>-: decl's and file's alike, up to the MAC stepping. */
 	if (strncmp(decl, "iwlwifi-", 8) != 0 ||
 	    (dr = strchr(decl + 8, '-')) == NULL)
@@ -538,7 +731,7 @@ fw_family_find(int rootfd, const char *decl, struct fw_file *files,
 		return;
 	}
 	while ((de = readdir(d)) != NULL) {
-		if (!firmware_family(decl, de->d_name) ||
+		if (!firmware_family(decl, de->d_name, NULL, 0) ||
 		    (l = strlen(de->d_name)) >= sizeof(base))
 			continue;
 		memcpy(base, de->d_name, l + 1);
@@ -578,6 +771,48 @@ fw_family_find(int rootfd, const char *decl, struct fw_file *files,
 }
 
 /*
+ * The family of a declared pattern (firmware_family, with this box's
+ * subsystem ids) in its directory of root's firmware: every file of it,
+ * each found as fw_find finds a name, into files from *nf on, below max.
+ */
+static void
+fw_pattern_find(int rootfd, const char *decl,
+    const char (*ssid)[FIRMWARE_SSID_LEN], size_t nssid,
+    struct fw_file *files, size_t *nf, size_t max)
+{
+	char		 dir[PATH_MAX], rel[KEYS_FIRMWARE_NAME_MAX + 1];
+	char		 rec[KEYS_FIRMWARE_NAME_MAX + 1];
+	const char	*slash = strrchr(decl, '/');
+	struct dirent	*de;
+	DIR		*d;
+	size_t		 dl = slash == NULL ? 0 : (size_t)(slash + 1 - decl), l;
+	int		 fd;
+
+	if (snprintf(dir, sizeof(dir), FW_SRC "%.*s", (int)dl, decl) >=
+	    (int)sizeof(dir) || (fd = openat_beneath(rootfd, dir,
+	    O_RDONLY | O_DIRECTORY, 0, 0)) < 0)
+		return;
+	if ((d = fdopendir(fd)) == NULL) {
+		(void)close(fd);
+		return;
+	}
+	while (*nf < max && (de = readdir(d)) != NULL) {
+		if (snprintf(rel, sizeof(rel), "%.*s%s", (int)dl, decl,
+		    de->d_name) >= (int)sizeof(rel) ||
+		    !firmware_family(decl, rel, ssid, nssid))
+			continue;
+		l = strlen(rel);
+		if (l > 4 && strcmp(rel + l - 4, ".zst") == 0)
+			rel[l - 4] = '\0';
+		if (snprintf(rec, sizeof(rec), KEYS_FIRMWARE_DIR "%s", rel) <
+		    (int)sizeof(rec) && name_ok(rel) && fw_find(rootfd, rel,
+		    rec, &files[*nf]) == 0)
+			(*nf)++;
+	}
+	(void)closedir(d);
+}
+
+/*
  * Exactly f's bytes, read from the scratch root rootfd as fw_find saw it:
  * the same size, a regular file, never through a link.  malloc'd, or
  * NULL.
@@ -606,6 +841,36 @@ fw_read(int rootfd, const struct fw_file *f)
 	}
 	(void)close(fd);
 	return (buf);
+}
+
+/* firmware_ignored's lines into root's xbps.d, which xbps -r reads. */
+static int
+fw_xbpsd(const char *root, const char *const *pkgs, int np)
+{
+	char	 dir[PATH_MAX], path[PATH_MAX], conf[512];
+	FILE	*f;
+	int	 rc;
+
+	if (firmware_ignored(pkgs, np, conf, sizeof(conf)) != 0) {
+		warnx("firmware: the ignored packages' lines do not fit");
+		return (-1);
+	}
+	if (snprintf(dir, sizeof(dir), "%s/etc/xbps.d", root) >=
+	    (int)sizeof(dir) || snprintf(path, sizeof(path),
+	    "%s/swm-firmware.conf", dir) >= (int)sizeof(path)) {
+		warnx("firmware: %s/etc/xbps.d: too long", root);
+		return (-1);
+	}
+	if (mkdirs(dir, 0755) != 0 || (f = fopen(path, "wxe")) == NULL) {
+		warn("firmware: %s", path);
+		return (-1);
+	}
+	rc = fputs(conf, f) == EOF;
+	if (fclose(f) != 0 || rc) {
+		warn("firmware: %s", path);
+		return (-1);
+	}
+	return (0);
 }
 
 /* The keys xbps holds in root: how many, or -1. */
@@ -689,11 +954,16 @@ firmware_collect(const char *repo, uint8_t **out, size_t *len)
 	uint8_t		*buf = NULL, *data;
 	size_t		 cap, nf = 0, i, k, last, gone = 0, laid = 0;
 	int		 n, np = 0, j, rc = 0, made = 0, rootfd = -1, nk;
+	char		 ssid[FIRMWARE_SSIDS_MAX][FIRMWARE_SSID_LEN];
+	int		 nssid, pass, fam;
 
 	*out = NULL;
 	*len = 0;
 	if ((n = fw_wanted(names, net)) < 0)
 		return (-1);
+	nssid = firmware_ssids("/sys", ssid, FIRMWARE_SSIDS_MAX);
+	for (j = 0; j < nssid; j++)
+		log_only("firmware: sound subsystem id %s\n", ssid[j]);
 	if ((cpu = slurp("/proc/cpuinfo", FW_CPUINFO_MAX)) != NULL &&
 	    firmware_ucode(cpu, &upkg, ufile, sizeof(ufile), &urec) != 0)
 		upkg = NULL;
@@ -736,6 +1006,9 @@ firmware_collect(const char *repo, uint8_t **out, size_t *len)
 	 * http could offer one, which only xbps's default answer refuses):
 	 * else nothing of it is taken.
 	 */
+	/* No package a wanted one pulls that this box does not want. */
+	if (fw_xbpsd(root, pkgs, np) != 0)
+		goto done;
 	/* One package at a time: one not there costs its own files alone. */
 	nk = fw_nkeys(root);
 	for (i = 0; i < (size_t)np; i++) {
@@ -766,23 +1039,40 @@ firmware_collect(const char *repo, uint8_t **out, size_t *len)
 	 * A driver names every firmware it may ask for, often more than a
 	 * package ships (older versions): those are counted, not each said.
 	 * An Intel Wi-Fi name is its family (firmware_family): every file of
-	 * it at the top of the package's firmware, FW_FAMILY_MAX at most in
-	 * all.
+	 * it at the top of the package's firmware; a declared pattern (SOF's,
+	 * the amps') every file of it in its directory, of an amp's tunings
+	 * this box's model's alone (firmware_ssids).  The plain names first,
+	 * each in a place of its own; the families after, FW_FAMILY_MAX
+	 * files at most in all, each family cut there said.
 	 */
-	for (j = 0; j < n; j++) {
-		(void)snprintf(rec, sizeof(rec), KEYS_FIRMWARE_DIR "%s",
-		    names[j]);
-		k = nf;
-		if (firmware_family(names[j], names[j]))
-			fw_family_find(rootfd, names[j], files, &nf,
-			    (size_t)n + FW_FAMILY_MAX);
-		else if (fw_find(rootfd, names[j], rec, &files[nf]) == 0)
-			nf++;
-		if (nf == k)
-			gone++;
-		for (; k < nf; k++)
-			files[k].net = net[j];
-	}
+	for (pass = 0; pass < 2; pass++)
+		for (j = 0; j < n; j++) {
+			fam = strchr(names[j], '*') != NULL ||
+			    firmware_family(names[j], names[j], NULL, 0);
+			if (fam != pass)
+				continue;
+			(void)snprintf(rec, sizeof(rec), KEYS_FIRMWARE_DIR
+			    "%s", names[j]);
+			k = nf;
+			if (strchr(names[j], '*') != NULL)
+				fw_pattern_find(rootfd, names[j],
+				    (const char (*)[FIRMWARE_SSID_LEN])ssid,
+				    (size_t)nssid, files, &nf, (size_t)n +
+				    FW_FAMILY_MAX);
+			else if (fam)
+				fw_family_find(rootfd, names[j], files, &nf,
+				    (size_t)n + FW_FAMILY_MAX);
+			else if (fw_find(rootfd, names[j], rec,
+			    &files[nf]) == 0)
+				nf++;
+			if (fam && nf == (size_t)n + FW_FAMILY_MAX)
+				warnx("firmware: more than %d files: %s cut",
+				    FW_FAMILY_MAX, names[j]);
+			if (nf == k)
+				gone++;
+			for (; k < nf; k++)
+				files[k].net = net[j];
+		}
 	if (gone > 0)
 		log_only("firmware: %zu of %d names no package ships\n", gone,
 		    n);
