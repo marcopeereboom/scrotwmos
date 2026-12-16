@@ -37,7 +37,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export LC_ALL=C
 . "$ROOT/regress/tally.sh"
 BUILDDIR=${1:-$ROOT/build}
-PLAN=46
+PLAN=47
 
 # The patches, by name: what each keeps dom0's frame from.
 PURGE=0001-i915-no-purge-of-a-shared-object.patch
@@ -230,7 +230,8 @@ rm -rf "$_w"
 
 # NVIDIA's SDK headers (the Makefile's NVSDK) follow the pin, its version
 # and its sha256: a new tarball at one version is extracted again.  On
-# fake tarballs and a pin of their own, in a KCACHE of their own.
+# fake tarballs and a pin of their own, its packages' pin at its
+# version, in a KCACHE of their own.
 _w=$(mktemp -d "${TMPDIR:-/tmp}/tkp.XXXXXX")
 _t=open-gpu-kernel-modules-9.9.9
 _u=$_t/src/nvidia/arch/nvalloc/unix/include
@@ -247,10 +248,12 @@ sdk_tar() {
 	tar -C "$_w/s" -czf "$_w/kc/dl/$_t.tar.gz" "$_t"
 	echo "9.9.9 $(sha256sum "$_w/kc/dl/$_t.tar.gz" | cut -d' ' -f1)" \
 	    > "$_w/pin"
+	printf 'nvidia-9.9.9_1 %s\n' "$_zero" > "$_w/pkgs"
 }
 sdk_make() {
 	env -u MAKEFLAGS -u MFLAGS make -s -C "$ROOT" BUILDDIR="$_w/b" \
-	    KCACHE="$_w/kc" NVPIN="$_w/pin" nvsdk > "$_w/log" 2>&1
+	    KCACHE="$_w/kc" NVPIN="$_w/pin" \
+	    NVPKGS_PIN="$_w/pkgs" nvsdk > "$_w/log" 2>&1
 }
 sdk_tar one && sdk_make && grep -qx one "$_w/b/nvsdk-9.9.9/tkp.h" &&
     sdk_tar two && sdk_make && grep -qx two "$_w/b/nvsdk-9.9.9/tkp.h" &&
