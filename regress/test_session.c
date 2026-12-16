@@ -10238,6 +10238,16 @@ test_validate_ct_resolver(void)
 	cfg.mounts[0].dst = "/runner";
 	ok = ok && session_config_validate(&cfg, errbuf, sizeof(errbuf)) == 0;
 	ASSERT(ok, "a nat container: /etc/ssl and /runner stand");
+	/* The monitor's sound and microphone FIFOs (monitor_sound_fifo). */
+	cfg.net = SESSION_NET_SWITCH;
+	cfg.mounts[0].dst = SESSION_SOUND_PATH;
+	cfg.mounts[1] = cfg.mounts[0];
+	cfg.mounts[1].dst = SESSION_MIC_PATH;
+	cfg.nmounts = 2;
+	ok = session_config_validate(&cfg, errbuf, sizeof(errbuf)) == 0;
+	cfg.nmounts = 1;
+	ASSERT(ok, "a switch container: its sound and microphone FIFOs "
+	    "stand");
 	cfg.net = SESSION_NET_NONE;
 	cfg.mounts[0].dst = "/etc/resolv.conf";
 	ASSERT(session_config_validate(&cfg, errbuf, sizeof(errbuf)) == 0,

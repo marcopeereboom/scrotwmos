@@ -18,8 +18,8 @@
  * ct_tone -- check-sound's container (test_sound_boot.sh, the ct leg).
  * Never shipped.  It writes what PipeWire's pipe-tunnel sink writes:
  * raw S16_LE, 48 kHz, stereo, at the real-time pace, CT_S seconds of a
- * 1 kHz tone, to the FIFO the monitor binds in at /run/swm/sound.  Then
- * it reads CT_REC_S seconds from the microphone's FIFO, /run/swm/mic, as
+ * 1 kHz tone, to the FIFO the monitor binds in at /tmp/swm/sound.  Then
+ * it reads CT_REC_S seconds from the microphone's FIFO, /tmp/swm/mic, as
  * PipeWire's source does.  It says what it wrote, and what it heard as
  * l2_snd says it, and exits.  Static.
  */
@@ -34,8 +34,8 @@
 #include <time.h>
 #include <unistd.h>
 
-#define CT_FIFO		"/run/swm/sound"
-#define CT_MIC		"/run/swm/mic"
+#define CT_FIFO		"/tmp/swm/sound"
+#define CT_MIC		"/tmp/swm/mic"
 #define CT_S		3
 #define CT_REC_S	2
 #define CT_LOUD		1000		/* wavpeak's WAV_LOUD */
