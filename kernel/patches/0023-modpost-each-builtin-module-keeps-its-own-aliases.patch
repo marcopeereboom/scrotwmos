@@ -1,0 +1,40 @@
+modpost: each builtin module keeps its own aliases
+
+modpost writes the device aliases of a builtin module into vmlinux's
+modinfo, under the module's name, as modules.builtin.modinfo shows them.
+It drops an alias it has already added, and in vmlinux it compares with
+the aliases of every builtin module, not only this one's.  So when two
+builtin modules claim one device id, the second one gets no alias for
+it.
+
+serial-multi-instantiate claims the ACPI ids of the HDA side codec amps
+(CSC3551, CSC3554, CSC3556, CSC3557), to split them into one I2C or SPI
+device for each amp.  The cs35l41 and cs35l56 I2C and SPI drivers claim
+the same ids, and in a kernel with all of them built in, none of these
+drivers has an ACPI alias.  tas2781's SPI driver loses its ids to its
+I2C driver the same way.
+
+In vmlinux, modpost now compares only with the aliases of the table that
+it reads, which have no builtin module name yet.  A module's aliases
+are the same as before.
+
+Check: scripts/mod/file2alias.c if (mod->is_vmlinux && als->builtin_modname)
+
+--- a/scripts/mod/file2alias.c
++++ b/scripts/mod/file2alias.c
+@@ -86,8 +86,14 @@
+ 		new->str[n + 1] = '\0';
+ 	}
+ 
+-	/* avoid duplication */
++	/*
++	 * avoid duplication: in vmlinux, within the device table being
++	 * read (its aliases have no builtin_modname yet), as the ones of
++	 * an earlier table are its builtin module's.
++	 */
+ 	list_for_each_entry(als, &mod->aliases, node) {
++		if (mod->is_vmlinux && als->builtin_modname)
++			continue;
+ 		if (!strcmp(als->str, new->str)) {
+ 			free(new);
+ 			return;

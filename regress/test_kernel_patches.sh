@@ -37,7 +37,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export LC_ALL=C
 . "$ROOT/regress/tally.sh"
 BUILDDIR=${1:-$ROOT/build}
-PLAN=49
+PLAN=52
 
 # The patches, by name: what each keeps dom0's frame from.
 PURGE=0001-i915-no-purge-of-a-shared-object.patch
@@ -84,9 +84,13 @@ PART_ASKED=0020-block-a-disk-s-partition-table-read-only-when-root-asks.patch
 # by the drivers that claim the device, so firmware.c lays down a sound
 # DSP's firmware, topology and the amps' tuning.
 SOF_NAMES=0022-ASoC-SOF-and-the-sound-amps-name-the-firmware-they-load.patch
+# What it gives the installer: the HDA amps' ACPI ids under their own
+# drivers in modules.builtin.modinfo, not lost to serial-multi-instantiate,
+# which claims them too.
+BUILTIN_ALIAS=0023-modpost-each-builtin-module-keeps-its-own-aliases.patch
 NAMED="$PURGE $ASYNC $HVCLIST $PANIC $SHUTDOWN $BOOTWAIT $BLAME $NVHOOK
     $VFIO_S2IDLE $ZSTD_LEVEL $DEP_COLON $NUC_EC $RAPL_GPU $NFNL_INIT
-    $PART_ASKED $SOF_NAMES"
+    $PART_ASKED $SOF_NAMES $BUILTIN_ALIAS"
 
 # The BLAME patch's other three lines, each file and the line it adds:
 # the error state's lookup, the notice ahead of mark_guilty's returns,
@@ -350,6 +354,22 @@ EOF
 	done
 	[ $_n = 0 ] && pass "the graft carries each NVIDIA patch's line" ||
 	    fail "the graft lacks $_n NVIDIA patches' lines"
+fi
+
+# The host kernel built here, when it is: the amps' drivers keep the ACPI
+# id serial-multi-instantiate claims too (BUILTIN_ALIAS).
+_mi="$BUILDDIR/kernel/obj/host/modules.builtin.modinfo"
+if [ -s "$_mi" ]; then
+	if tr '\0' '\n' < "$_mi" | grep -qxF \
+	    'snd_hda_scodec_cs35l41_i2c.alias=acpi*:CSC3551:*' &&
+	    tr '\0' '\n' < "$_mi" | grep -qxF \
+	    'serial_multi_instantiate.alias=acpi*:CSC3551:*'; then
+		pass "the built host kernel gives CSC3551 to both its drivers"
+	else
+		fail "the built host kernel's CSC3551 is one driver's alone"
+	fi
+else
+	skip_note "no host kernel built: make kernel-host" 1
 fi
 
 tally_done
