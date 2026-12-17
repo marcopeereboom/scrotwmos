@@ -892,11 +892,15 @@ test_usb_recs(const uint8_t blob[KEYS_HANDOFF_LEN],
 	struct stat		 st0, st2;
 	uint8_t			 old[8 + 64 * 48];
 	uint8_t			 env[sizeof(old) + KEYS_BLOB_OVERHEAD];
+	/* The table's room: its head, then each record, 80 bytes. */
+	uint8_t			 tab[8 + MONITOR_USB_RECS * 80];
+	uint8_t			 tenv[sizeof(tab) + KEYS_BLOB_OVERHEAD];
+	uint8_t			 c;
 	char			 dir[] = "/tmp/tmk.usb.XXXXXX";
 	char			 name[KEYS_BLOB_NAME_LEN + 1];
 	char			 path[PATH_MAX];
 	size_t			 n, i, len;
-	int			 dfd = -1, fd;
+	int			 dfd = -1, fd, ok;
 
 	printf("--- the USB devices F7 let in ---\n");
 	memset(r, 0, sizeof(r));
@@ -944,6 +948,38 @@ test_usb_recs(const uint8_t blob[KEYS_HANDOFF_LEN],
 	    monitor_keys_usb(dfd, back, &n) == 2 && n == 0,
 	    "usb: the older table, its records with no classes, is 2, none");
 	(void)unlink(path);
+	/* A table sealed whole but bad within: a count past its room. */
+	memset(tab, 0, sizeof(tab));
+	memcpy(tab, "SWU2", 4);
+	len = keys_blob_seal(master, name, tab, sizeof(tab), tenv,
+	    sizeof(tenv));
+	ok = len > 0 && put(path, tenv, len, 0600) &&
+	    monitor_keys_usb(dfd, back, &n) == 0 && n == 0;
+	(void)unlink(path);
+	tab[4] = MONITOR_USB_RECS + 1;
+	len = keys_blob_seal(master, name, tab, sizeof(tab), tenv,
+	    sizeof(tenv));
+	tally_check(ok && len > 0 && put(path, tenv, len, 0600) &&
+	    monitor_keys_usb(dfd, back, &n) == -1 && n == 0,
+	    "usb: one sealed as made here, of none, opens; one whose count "
+	    "is past its room is -1, none");
+	(void)unlink(path);
+	/* A record whose vendor has no end. */
+	tab[4] = 1;
+	memset(tab + 8 + 32, 'a', 8);
+	len = keys_blob_seal(master, name, tab, sizeof(tab), tenv,
+	    sizeof(tenv));
+	tally_check(len > 0 && put(path, tenv, len, 0600) &&
+	    monitor_keys_usb(dfd, back, &n) == -1 && n == 0,
+	    "usb: a record whose vendor has no end is -1, none");
+	(void)unlink(path);
+	/* A table one byte of whose seal is changed: it does not open. */
+	tally_check(monitor_keys_usb_put(dfd, r, 2) == 0 &&
+	    (fd = open(path, O_RDWR)) >= 0 && pread(fd, &c, 1, 40) == 1 &&
+	    (c ^= 1, pwrite(fd, &c, 1, 40)) == 1 && close(fd) == 0 &&
+	    monitor_keys_usb(dfd, back, &n) == -1 && n == 0,
+	    "usb: a table with a byte changed does not open: -1, none");
+	(void)unlink(path);
 	if (dfd >= 0)
 		(void)close(dfd);
 	(void)rmdir(dir);
@@ -961,7 +997,7 @@ main(void)
 	uint8_t	got[KEYS_DATA_KEY_LEN], want[KEYS_DATA_KEY_LEN];
 	char	kname[KEYS_BLOB_NAME_LEN + 1], kwant[KEYS_BLOB_NAME_LEN + 1];
 
-	tally_plan(101);
+	tally_plan(104);
 	printf("=== monitor_keys ===\n");
 
 	memset(master, 0x33, sizeof(master));

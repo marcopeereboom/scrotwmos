@@ -3198,6 +3198,11 @@ record_cases(const char *r)
 	    (n = usb_add(ev, sizeof(ev), "3-1")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-1") == '1',
 	    "plugged again outside a window: its record authorizes it");
+	ASSERT(fake_sys(r, "devices/pci0/usb1/3-1/authorized", "0") == 0 &&
+	    fake_sys(r, "devices/pci0/usb1/3-1/bcdDevice", "1300") == 0 &&
+	    (n = usb_add(ev, sizeof(ev), "3-1")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-1") == '1',
+	    "its firmware updated (bcdDevice): its record still lets it in");
 	ASSERT(fake_bound(r, "3-1") == 0 &&
 	    (n = input_add(ev, sizeof(ev), 200)) > 0 &&
 	    device_uevent(r, ev, n, 0) == 1,
@@ -3639,6 +3644,13 @@ boot_more_cases(const char *r)
 	    usb_floor_admit(&f, r, "1-27") == USB_HELD &&
 	    fake_auth(r, "1-27") == '0',
 	    "the list full: no disk let in, none it could not hold again");
+
+	memset(&f, 0, sizeof(f));
+	f.settle = 1;
+	f.two = 1;
+	ASSERT(usb_floor_admit(&f, r, "1-27") == USB_HELD &&
+	    fake_auth(r, "1-27") == '0' && f.nd == 0,
+	    "two disks carry the boot disk's name: no other disk let in");
 
 	memset(&f, 0, sizeof(f));
 	f.settle = 1;
