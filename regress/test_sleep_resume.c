@@ -36,8 +36,9 @@
  *      not jump (kvm-clock: the host KVM marks each vCPU stopped);
  *   F  a USB keyboard behind a hub (qemu_console --usb-kbd, the
  *      keyboard qemu gives the keys to), its USB floor's: after the
- *      wake no USB device is held, and its MOD+F7 opens F7, so
- *      the floor lets it in again with no wake window (2 rows).
+ *      wake, one the kernel held again is let in again by the floor,
+ *      with no wake window; it types the lock's password, the screen
+ *      unlocks, and its MOD+F7 opens F7 (2 rows).
  *
  * The disk is a copy of the one the install proof keeps
  * (build/install-proof/w/target.img), reused run after run, and qemu
@@ -85,7 +86,9 @@
 #define RE_STALL	"detected (expedited )?stalls? on CPUs|self-detected stall|" \
 			"soft lockup"
 #define SLEEP_S		"60"	/* past RCU_CPU_STALL_TIMEOUT, 21 s */
-#define RE_USB_HELD	"usb [0-9.-]+: .*held"
+#define RE_USB_HELD	"usb [0-9.-]+: Device is not authorized for usage"
+#define RE_USB_LET	"monitor: usb [0-9.-]+: .*: let in"
+#define UNLOCKED	"lock: the screen is unlocked"
 #define F7_OPEN		"panel 7: open"
 
 static char	dir[] = "/tmp/swm-sleep.XXXXXX";
@@ -233,6 +236,9 @@ run(const char *qc, const char *img, const char *user, const char *pass,
 		"--sleep-wake", SLEEP_S,
 		"--until-next", "net: dhcp: eth1 10.0.2.15/24",
 		"--keyshot", shotp,
+		/* The sleep locked the screen: the USB keyboard unlocks it. */
+		"--type-env", "SWM_TEST_PASS", "--within", "30",
+		"--until-next", UNLOCKED, "--wait", "2",
 		"--key", "meta_l f7", "--within", "30", "--until-next", F7_OPEN,
 		"--key", "esc",
 		"--want", "PM: suspend entry (deep)",
@@ -405,15 +411,21 @@ main(int argc, char *argv[])
 	    "soft lockup after a %s s sleep", SLEEP_S))
 		show(&l, at);
 
-	/* F: the USB keyboard after the wake: none held, its key heard. */
+	/*
+	 * F: the USB keyboard after the wake.  One the kernel holds again
+	 * (it came again, its power lost) the floor lets in again; one
+	 * reset in place stays in.  Then it types: the lock's password,
+	 * then MOD+F7.
+	 */
 	at = w < 0 ? -1 : e2e_log_find(&l, RE_USB_HELD, (size_t)w);
-	if (!tally_check(w >= 0 && at < 0, "F: after the wake, no USB "
-	    "device held"))
+	if (!tally_check(w >= 0 && (at < 0 || after(&l, RE_USB_LET, at) >= 0),
+	    "F: after the wake, a USB device held again is let in again"))
 		show(&l, at);
-	at = after(&l, F7_OPEN, a);
-	if (!tally_check(at >= 0, "F: after the wake, the USB keyboard's "
-	    "MOD+F7 opens F7"))
-		tally_detail("no \"%s\" after \"%s\"", F7_OPEN, RE_AWAKE);
+	at = after(&l, F7_OPEN, after(&l, UNLOCKED, a));
+	if (!tally_check(at >= 0, "F: after the wake, the USB keyboard "
+	    "unlocks the screen, then its MOD+F7 opens F7"))
+		tally_detail("no \"%s\" then \"%s\" after \"%s\"", UNLOCKED,
+		    F7_OPEN, RE_AWAKE);
 
 	e2e_log_close(&l);
 	rc = tally_done();
