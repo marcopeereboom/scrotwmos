@@ -361,6 +361,7 @@ static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
 #define SMB_END		24		/* past its last */
 #define BOOT_S		900	/* a boot's deadline: qemu_console's own is 300 */
 #define ARGS_MAX	192	/* a command's arguments, its NULL too */
+#define ENVS_MAX	16	/* a command's environment, its NULL too */
 #define CMD_S		600	/* a host tool's: a restore reads the copy */
 #define PLACE_SIZE	(4LL * 1024 * 1024 * 1024)
 #define HOT_SIZE	(1LL * 1024 * 1024 * 1024)
@@ -545,29 +546,44 @@ cmd_typed(const char *const *argv, const char *const *env, const char *out,
     int secs, const char *typed, int tty)
 {
 	struct e2e_tty	 t;
-	char		 path[512], *envp[16], exe[PATH_MAX];
+	char		 path[512], *envp[ENVS_MAX], exe[PATH_MAX];
 	const char	*av[ARGS_MAX];
-	int		 fd = -1, st, n = 0;
+	int		 fd = -1, st, i, n = 0;
 
-	for (st = 0; argv[st] != NULL &&
-	    st < (int)(sizeof(av) / sizeof(av[0])) - 1; st++)
-		av[st] = argv[st];
-	if (argv[st] != NULL)
+	if (out != NULL && (fd = open(out, O_WRONLY | O_CREAT | O_TRUNC |
+	    O_CLOEXEC, 0600)) < 0) {
+		printf("    %s: %s: %s: not run\n", argv[0], out,
+		    strerror(errno));
 		return (-1);
-	av[st] = NULL;
-	if (on_path(argv[0], exe, sizeof(exe)) != 0)
-		return (-1);
+	}
+	for (i = 0; argv[i] != NULL && i < ARGS_MAX - 1; i++)
+		av[i] = argv[i];
+	av[i] = NULL;
+	if (argv[i] != NULL) {
+		printf("    %s: more than %d arguments: not run\n", argv[0],
+		    ARGS_MAX - 1);
+		st = -1;
+		goto done;
+	}
+	if (on_path(argv[0], exe, sizeof(exe)) != 0) {
+		printf("    %s: not on the PATH: not run\n", argv[0]);
+		st = -1;
+		goto done;
+	}
 	av[0] = exe;
 
 	(void)snprintf(path, sizeof(path), "PATH=%s", getenv("PATH") != NULL ?
 	    getenv("PATH") : "/usr/sbin:/usr/bin:/sbin:/bin");
 	envp[n++] = path;
-	for (; env != NULL && *env != NULL && n < 15; env++)
+	for (; env != NULL && *env != NULL && n < ENVS_MAX - 1; env++)
 		envp[n++] = (char *)(uintptr_t)*env;
 	envp[n] = NULL;
-	if (out != NULL && (fd = open(out, O_WRONLY | O_CREAT | O_TRUNC |
-	    O_CLOEXEC, 0600)) < 0)
-		return (-1);
+	if (env != NULL && *env != NULL) {
+		printf("    %s: more than %d environment lines: not run\n",
+		    argv[0], ENVS_MAX - 2);
+		st = -1;
+		goto done;
+	}
 	memset(&t, 0, sizeof(t));
 	t.argv = (char *const *)(uintptr_t)av;
 	t.envp = envp;
@@ -576,6 +592,7 @@ cmd_typed(const char *const *argv, const char *const *env, const char *out,
 	t.ms = secs * 1000;
 	t.outfd = fd;
 	st = e2e_tty_run(&t);
+done:
 	if (fd >= 0) {
 		(void)close(fd);
 		give(out);
