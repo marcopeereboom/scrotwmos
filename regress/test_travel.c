@@ -375,9 +375,16 @@ static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
 #define COPY_SECS	"600"
 #define UNTIL_COPIED	"--within", COPY_SECS, "--until", \
 			"monitor: place: copied"
-/* The boot's settle over: a device plugged now is one plugged late. */
-#define UNTIL_SETTLED	"--within", "120", "--until", \
-			"monitor: the boot's devices are in"
+/*
+ * The boot's settle over: a device plugged now is one plugged late.  The
+ * line waited for to its end, as the plug's own line comes at once and
+ * would cut it; how: the box's allow_hotplug, as the line says it.
+ */
+#define UNTIL_SETTLED(how) "--within", "120", "--until", \
+			"monitor: the boot's devices are in; runtime " \
+			"hotplug " how
+#define HOTPLUG_ON	"allowed (allow_hotplug=1)"
+#define HOTPLUG_OFF	"refused (allow_hotplug=0)"
 /* The USB disk's sda there, then its use known to F6 (a needs it). */
 #define UNTIL_SDA	"--within", "120", "--until", \
 			"[sda] Attached SCSI removable disk"
@@ -2936,7 +2943,7 @@ hot_legs(void)
 	else {
 		boot(HOT_BOOT, WORLD, pass1, "session ab: launched", 1,
 		    (const char *[]){ "--until", "session vm3: launched",
-		    UNTIL_SETTLED, "--plug", "--wait", "5", "--key",
+		    UNTIL_SETTLED(HOTPLUG_ON), "--plug", "--wait", "5", "--key",
 		    "meta_l f7", "--wait", "3", "--key", "a", "--wait", "2",
 		    "--type-env", "SWM_TEST_PASS", "--until",
 		    ": accept: yes", "--key", "esc", UNTIL_SDA, "--key",
@@ -2988,7 +2995,7 @@ hot_legs(void)
 	else {
 		boot(FAT_BOOT, WORLD, pass1, "session ab: launched", 1,
 		    (const char *[]){ "--until", "session vm3: launched",
-		    UNTIL_SETTLED, "--plug", UNTIL_SDA, "--key",
+		    UNTIL_SETTLED(HOTPLUG_ON), "--plug", UNTIL_SDA, "--key",
 		    "meta_l f6", UNTIL_F6_SDA, "--key", "down", "--wait", "2",
 		    "--key", "g", "--wait", "2", "--key", "1", "--within",
 		    "120", "--until", "given to vm1 as it is, mounted there",
@@ -3025,7 +3032,7 @@ hot_legs(void)
 	else {
 		boot(CT_BOOT, WORLD, pass1, "session ab: launched", 1,
 		    (const char *[]){ "--until", "session vm3: launched",
-		    UNTIL_SETTLED, "--plug", UNTIL_SDA, "--key",
+		    UNTIL_SETTLED(HOTPLUG_ON), "--plug", UNTIL_SDA, "--key",
 		    "meta_l f6", UNTIL_F6_SDA, "--key", "down", "--wait", "2",
 		    "--key", "a", "--wait", "2", "--type-env", "SWM_TEST_PASS",
 		    "--within", "60", "--until", "made a hot-plug disk",
@@ -3723,7 +3730,8 @@ main(int argc, char *argv[])
 	 */
 	boot(4, WORLD, pass1, "session ab: launched", 1, (const char *[]){
 	    "--until", "session vm3: launched", "--key", "meta_l shift f6",
-	    UNTIL_SETTLED, "--plug", UNTIL_COPIED, "--powerdown", NULL },
+	    UNTIL_SETTLED(HOTPLUG_ON), "--plug", UNTIL_COPIED, "--powerdown",
+	    NULL },
 	    (const char *[]){ "monitor: points: a point taken",
 	    "runtime hotplug allowed (allow_hotplug=1)",
 	    "qemu_console: the place plugged", ": recorded: let in",
@@ -4061,7 +4069,7 @@ main(int argc, char *argv[])
 	else
 		boot(14, WORLD, pass1, "session ab: launched", 1,
 		    (const char *[]){ "--until", "session vm3: launched",
-		    UNTIL_SETTLED, "--plug",
+		    UNTIL_SETTLED(HOTPLUG_OFF), "--plug",
 		    UNTIL_COPIED, "--powerdown",
 		    NULL },
 		    (const char *[]){ "monitor: points: a point taken",
