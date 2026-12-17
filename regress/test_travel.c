@@ -3423,7 +3423,11 @@ disp_legs(void)
 	    "--key", "meta_l shift p", "--wait", "3", "--key", "ret",
 	    "--within", "180", "--until", "session " DISP_NAME ": launched",
 	    "--within", "180", "--until", "session " DISP_NAME ": surface",
-	    "--wait", "10", "--keyshot", shot, "--key", "meta_l x",
+	    "--wait", "10", "--keyshot", shot,
+	    /* Fullscreen would hide its mark: refused (rule 6). */
+	    "--key", "meta_l shift e", "--within", "30", "--until",
+	    "fullscreen: refused to disposable " DISP_NAME,
+	    "--key", "meta_l x",
 	    "--within", "120", "--until", "session " DISP_NAME
 	    ": destroying",
 	    "--key", "meta_l shift f1",
@@ -3471,17 +3475,22 @@ disp_legs(void)
 	boot(DISP_BOOT, WORLD, pass1, done, !byol, steps, (const char *[]){
 	    "session " DISP_NAME ": launched",
 	    "session " DISP_NAME ": surface",
-	    "session " DISP_NAME ": destroying", open,
+	    "session " DISP_NAME ": destroying",
+	    "fullscreen: refused to disposable " DISP_NAME, open,
 	    "session " DISP_OPEN ": surface", copy, save,
 	    byol ? NULL : "panel 14: disposable viewer to start", NULL },
 	    (const char *[]){ "launch failed", "did not start", nolist,
-	    "is not a disposable", "program is gone", NULL });
+	    "is not a disposable", "program is gone",
+	    /* Each reaped whole: its cgroup, the VMM's too, gone (rule 1). */
+	    "session " DISP_NAME ": its cgroup stays",
+	    "session " DISP_OPEN ": its cgroup stays", "not reaped in", NULL });
 	bplace = was;
 	if (!byol)
 		(void)unlink(blank);
 	tally_check(boots[DISP_BOOT].ok, "disposable: on %s's workspace, "
 	    "MOD+Shift+p and Enter start its viewer from the install's "
-	    "shape image, its window there, MOD+x ends it%s%s", o,
+	    "shape image, its window there, fullscreen refused, MOD+x ends "
+	    "it and its cgroup goes%s%s", o,
 	    boots[DISP_BOOT].ok ? "" : ": ", boots[DISP_BOOT].why);
 	why[0] = '\0';
 	if (boots[DISP_BOOT].ok)
