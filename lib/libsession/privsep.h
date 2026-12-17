@@ -704,7 +704,8 @@ int	device_recs_open(int dirfd);
  * A DEVICE body's password field, pass (len bytes), in the monitor
  * (privsep.c) and its unit test's: a request the compositor does not make
  * -- no NUL in it, longer than KEYS_SCREEN_PASS_MAX, or one in a mode not
- * ACCEPT -- is 1, nothing checked.  An ACCEPT's checked by check, when not
+ * ACCEPT or REMOVE -- is 1, nothing checked.  An ACCEPT's or a REMOVE's
+ * checked by check, when not
  * NULL (in a window, the request good), under its backoff: 0 right,
  * HELPER_DEVICE_PASS_WRONG, or HELPER_DEVICE_PASS_WAIT when the backoff
  * holds; with check NULL, 0.  pass wiped either way.

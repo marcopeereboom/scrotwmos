@@ -3228,11 +3228,11 @@ device_pass(uint32_t mode, char *pass, size_t len,
 {
 	size_t	n = strnlen(pass, len);
 	int	rv, throttled = 0;
+	int	owner = device_mode_accept(mode) || device_mode_remove(mode);
 
-	if (n == len || n > KEYS_SCREEN_PASS_MAX ||
-	    (!device_mode_accept(mode) && n != 0))
+	if (n == len || n > KEYS_SCREEN_PASS_MAX || (!owner && n != 0))
 		rv = 1;
-	else if (!device_mode_accept(mode) || check == NULL)
+	else if (!owner || check == NULL)
 		rv = 0;
 	else if (check(pass, &throttled))
 		rv = 0;
@@ -3310,10 +3310,14 @@ handle_device(int ctl_fd)
 	plain = body.id == 0;		/* every mode's but ACCEPT's, REMOVE's */
 	bad = device_body_bad(&body);
 	vm = body.vm.port[0] != '\0';
-	/* An ACCEPT is the box's init's, at any time: its password guards it. */
+	/*
+	 * An ACCEPT or a REMOVE is the box's init's, at any time: its
+	 * password guards it.
+	 */
 	accept = device_mode_accept(body.mode) && monitor_time_init;
 	pw = device_pass(body.mode, body.pass, sizeof(body.pass),
-	    accept && !bad ? monitor_pass_check : NULL);
+	    (accept || (device_mode_remove(body.mode) && monitor_time_init)) &&
+	    !bad ? monitor_pass_check : NULL);
 	if (bad || pw == 1)
 		no = 1;
 	else if (pw != 0)

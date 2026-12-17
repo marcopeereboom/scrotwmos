@@ -524,10 +524,11 @@ main(void)
 	    strcmp(a.p.ask, "Remove USB device 2-1?") == 0 &&
 	    strcmp(a.p.body[0], "0781:5583  mass storage") == 0 &&
 	    strcmp(a.p.body[1], "says: SanDisk Ultra Fit") == 0 &&
-	    strcmp(a.p.body[2], "Stops: sda") == 0 && a.p.body[3] == NULL &&
-	    a.p.caution != NULL &&
+	    strcmp(a.p.body[2], "Stops: sda") == 0 &&
+	    strcmp(a.p.body[3], "Type your password to remove it.") == 0 &&
+	    a.p.body[4] == NULL && a.p.caution != NULL &&
 	    strcmp(a.p.caution, "unmount its disk first") == 0 &&
-	    strcmp(a.p.key, "y") == 0 && strcmp(a.p.label, "remove") == 0;
+	    strcmp(a.p.key, "Enter") == 0 && strcmp(a.p.label, "remove") == 0;
 	ok = f7_ask_fill(&a, root, "1-4", 0x12345678, takes, 3, true) == 0 &&
 	    a.accept && strcmp(a.p.ask, "Accept USB device 1-4?") == 0 &&
 	    strcmp(a.p.body[0], "1234:5678  human interface, mass storage, "
@@ -544,9 +545,11 @@ main(void)
 	    strcmp(a.p.label, "accept") == 0 && ok;
 	/* Nothing of it in use: no Stops line. */
 	ok = f7_ask_fill(&a, root, "1-3", 0x12345678, NULL, 0, false) == 0 &&
-	    a.p.body[0] != NULL && (a.p.body[1] == NULL ||
-	    strncmp(a.p.body[1], "says: ", 6) == 0) && a.p.body[2] == NULL &&
-	    ok;
+	    a.p.body[0] != NULL && ok;
+	for (i = 1; ok && i < PANEL_POPUP_BODY && a.p.body[i] != NULL; i++)
+		ok = strncmp(a.p.body[i], "Stops:", 6) != 0 &&
+		    (a.p.body[i + 1] != NULL || strcmp(a.p.body[i],
+		    "Type your password to remove it.") == 0);
 	ok = f7_ask_fill(&a, root, "1-9", 1, NULL, 0, false) == -1 && ok;
 	for (i = 0; ok && i < PANEL_POPUP_BODY && a.p.body[i] != NULL; i++)
 		ok = strchr(a.p.body[i], '(') == NULL &&
@@ -599,7 +602,7 @@ main(void)
 	/*
 	 * The accept's password: typed and starred, Backspace takes one
 	 * back, Enter acts with it, the end wipes it; Enter with none, or
-	 * Esc, ends.  A remove's y acts, any other key ends.
+	 * Esc, ends.  A remove's password the same.
 	 */
 	f7_ask_fill_vm(&a, &u, 0x06270001, true);
 	ok = f7_ask_key(&a, PANEL_TYPED, "x", 1) == F7_ASK_DRAW &&
@@ -617,11 +620,14 @@ main(void)
 	    f7_ask_key(&a, PANEL_CANCEL, NULL, 0) == F7_ASK_END;
 	f7_ask_end(&a);
 	f7_ask_fill_vm(&a, &u, 0x06270001, false);
-	ok = ok && f7_ask_key(&a, PANEL_YES, NULL, 0) == F7_ASK_ACT &&
-	    f7_ask_key(&a, PANEL_TYPED, "q", 1) == F7_ASK_END &&
-	    a.pw.len == 0;
+	ok = ok && a.p.field != NULL && strcmp(a.p.key, "Enter") == 0 &&
+	    f7_ask_key(&a, PANEL_YES, NULL, 0) == F7_ASK_END &&
+	    f7_ask_key(&a, PANEL_TYPED, "q", 1) == F7_ASK_DRAW &&
+	    f7_ask_key(&a, PANEL_YES, NULL, 0) == F7_ASK_ACT &&
+	    strcmp(a.pw.pass, "q") == 0;
+	f7_ask_end(&a);
 	tally_check(ok, "ask keys: an accept's password typed, erased, sent "
-	    "on Enter and wiped; none, or Esc, ends; a remove's y acts");
+	    "on Enter and wiped; none, or Esc, ends; a remove's the same");
 
 	/*
 	 * A Thunderbolt accept: its CAUTION the eGPU's unmarked screens,

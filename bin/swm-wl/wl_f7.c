@@ -838,21 +838,22 @@ f7_ask_words(struct f7_ask *a, bool tb, const char *where, const char *cls,
 	a->p.body[n++] = a->what;
 	if (a->says[0] != '\0')
 		a->p.body[n++] = a->says;
-	a->p.key = "y";
+	/* Either act is the owner's: the world's password, typed. */
+	ans_pass_line(&a->pw, a->field, sizeof(a->field));
+	a->p.field = a->field;
+	a->p.key = "Enter";
 	if (a->accept) {
 		a->p.body[n] = "Type your password to accept it.";
-		ans_pass_line(&a->pw, a->field, sizeof(a->field));
-		a->p.field = a->field;
 		a->p.caution = tb ? F7_CAUTION_TB : SYS_USB_HAS(seen,
 		    SYS_USB_HID) ? "a false keyboard can type commands" : NULL;
-		a->p.key = "Enter";
 		a->p.label = "accept";
 		return;
 	}
 	if (hold[0] != '\0') {
 		(void)snprintf(a->cost, sizeof(a->cost), "Stops: %s", hold);
-		a->p.body[n] = a->cost;
+		a->p.body[n++] = a->cost;
 	}
+	a->p.body[n] = "Type your password to remove it.";
 	a->p.caution = SYS_USB_HAS(seen, SYS_USB_DISK) ?
 	    "unmount its disk first" : NULL;
 	a->p.label = "remove";
@@ -903,8 +904,6 @@ f7_ask_key(struct f7_ask *a, enum panel_answer k, const char *utf8,
 {
 	if (k == PANEL_CANCEL)
 		return (F7_ASK_END);
-	if (!a->accept)
-		return (k == PANEL_YES ? F7_ASK_ACT : F7_ASK_END);
 	switch (ans_pass_key(&a->pw, ans_pass_answer(k), utf8, len)) {
 	case ANS_PASS_DONE:
 		return (F7_ASK_ACT);

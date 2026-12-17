@@ -4008,16 +4008,23 @@ pass_cases(void)
 	    "device_pass: no check, nothing counted, wiped");
 	pass_put(f, sizeof(f), "right");
 	ASSERT(device_pass(HELPER_DEVICE_CHECK, f, sizeof(f), pass_check) ==
-	    1 && device_pass(HELPER_DEVICE_REMOVE, f, sizeof(f),
+	    1 && device_pass(HELPER_DEVICE_KEPT, f, sizeof(f),
 	    pass_check) == 0 && pass_checks == 3,
 	    "device_pass: one in another mode refused, unchecked; none, 0");
+	pass_put(f, sizeof(f), "wrong");
+	ok = device_pass(HELPER_DEVICE_REMOVE, f, sizeof(f), pass_check) ==
+	    HELPER_DEVICE_PASS_WRONG;
+	pass_put(f, sizeof(f), "right");
+	ASSERT(ok && device_pass(HELPER_DEVICE_TB_REMOVE, f, sizeof(f),
+	    pass_check) == 0 && pass_checks == 5,
+	    "device_pass: a REMOVE's checked as an ACCEPT's");
 	memset(f, 'a', KEYS_SCREEN_PASS_MAX + 1);
 	f[KEYS_SCREEN_PASS_MAX + 1] = '\0';
 	ASSERT(device_pass(HELPER_DEVICE_ACCEPT, f, sizeof(f), pass_check) ==
-	    1 && pass_checks == 3, "device_pass: one too long refused");
+	    1 && pass_checks == 5, "device_pass: one too long refused");
 	memset(f, 'a', sizeof(f));
 	ASSERT(device_pass(HELPER_DEVICE_ACCEPT, f, sizeof(f), pass_check) ==
-	    1 && pass_checks == 3 && f[0] == '\0',
+	    1 && pass_checks == 5 && f[0] == '\0',
 	    "device_pass: no NUL refused, wiped");
 	PASS("pass_cases");
 }

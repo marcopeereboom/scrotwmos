@@ -803,8 +803,9 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
  * helper_resp, status 0 for done, 1 for no (a bad body, another id, not
  * the box's init), or for an ACCEPT HELPER_DEVICE_UNRECORDED: let in, its
  * record not
- * written, so for this boot only; no fd, no error.  An ACCEPT carries
- * the world's password, pass, checked under the screen's backoff before
+ * written, so for this boot only; no fd, no error.  An ACCEPT and a
+ * REMOVE carry the world's password, pass, checked under the screen's
+ * backoff before
  * anything is done: HELPER_DEVICE_PASS_WRONG, or HELPER_DEVICE_PASS_WAIT
  * when the backoff holds.  Every other mode's pass is empty, or the
  * request is refused; the monitor wipes it at once.  TB_ACCEPT and

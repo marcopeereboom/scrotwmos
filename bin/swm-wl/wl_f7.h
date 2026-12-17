@@ -202,11 +202,11 @@ struct f7_ask {
 };
 
 /*
- * A key on a's popup: an accept's password typed into its field (Enter
- * with one typed ACTs, with none ENDs; Backspace and a character DRAW
- * the field again); a remove's y ACTs.  Esc, or any other key on a
- * remove, ENDs.  F7_ASK_ACT keeps the password for the act; f7_ask_end
- * wipes it, after the act's request has it.
+ * A key on a's popup: an accept's or a remove's password typed into its
+ * field (Enter with one typed ACTs, with none ENDs; Backspace and a
+ * character DRAW the field again).  Esc ENDs.  F7_ASK_ACT keeps the
+ * password for the act; f7_ask_end wipes it, after the act's request
+ * has it.
  */
 enum f7_ask_do { F7_ASK_NONE, F7_ASK_DRAW, F7_ASK_END, F7_ASK_ACT };
 enum f7_ask_do	f7_ask_key(struct f7_ask *, enum panel_answer, const char *,

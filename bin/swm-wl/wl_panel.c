@@ -1439,7 +1439,8 @@ f6_keys_now(int *state)
  * open.  a accepts the waiting one selected, after its popup and the
  * world's password; d removes an accepted one, or a waiting one whose
  * classes are not its record's (shown each + and -: f7_rec_of), after
- * its popup: it waits again, "removed in F7", until an accept.  A kept
+ * its popup and the world's password: it waits again, "removed in F7",
+ * until an accept.  A kept
  * keyboard's alone, as F11's acts that lose history: an accepted
  * keyboard is kept at its next plug, and a Thunderbolt device reaches
  * memory by DMA, so a keyboard plugged in after boot lets no device in,
@@ -7277,8 +7278,7 @@ f7_answer(enum panel_answer a, const char *utf8, size_t len,
 		    HELPER_DEVICE_TB_REMOVE) : f7_pop.accept ?
 		    HELPER_DEVICE_ACCEPT : HELPER_DEVICE_REMOVE, &f7_pop_u,
 		    f7_pop.id, f7_pop.accept && !f7_pop_u.tb &&
-		    !f7_pop_u.vm ? f7_pop.cls : NULL, f7_pop.accept ?
-		    f7_pop.pw.pass : NULL);
+		    !f7_pop_u.vm ? f7_pop.cls : NULL, f7_pop.pw.pass);
 		break;
 	case F7_ASK_END:
 		warnx("panel 7: %s %s kept as it was", f7_bus(&f7_pop_u),
