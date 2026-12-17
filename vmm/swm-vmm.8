@@ -40,6 +40,7 @@
 .Op Fl s Ar fd Fl g Ar gid Op Fl S Ar peers
 .Op Fl n Ar fd Op Fl N Ar ip
 .Op Fl Q Ar fd Op Fl H Ar fd
+.Op Fl a Ar fd
 |
 .Fl x Ar fd Fl u Ar name : Ns Ar uid : Ns Ar gid Fl Q Ar fd Fl H Ar fd
 |
@@ -89,6 +90,19 @@ named at 00:02, the next at 00:03.
 Each function sits at its own function number less the lowest named
 on its device, so the slot has its function 0:
 00:14.3 named alone is the guest's 00:02.0.
+.It Fl a Ar fd
+The root monitor's socket to its mixer, a connected
+.Dv SOCK_SEQPACKET
+socket: a session VM's sound device, a virtio-snd device whose
+playback and capture go over it.
+A session VM alone has sound: it takes no
+.Fl p ,
+.Fl x ,
+.Fl T ,
+.Fl W ,
+.Fl O
+or
+.Fl w .
 .It Fl B
 The kernel on
 .Fl k

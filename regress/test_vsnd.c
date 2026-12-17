@@ -95,8 +95,7 @@
 
 int	vmm_halt;
 
-int	vsnd_start(struct vm *vm);
-int	vsnd_give(int fd);
+int	vsnd_start(struct vm *vm, int fd);
 void	vsnd_stop(void);
 
 static struct vm	vm;
@@ -106,6 +105,7 @@ static uint16_t		next_desc[NQ];
 static uint64_t		bar0, bar2;
 
 static int	halts, halt_why;
+static int	mon;		/* the monitor's end of the socket */
 
 void
 vm_halt(struct vm *v, int why)
@@ -618,29 +618,26 @@ static void
 test_play(void)
 {
 	struct snd_play	p;
-	int		sv[2], k, ok;
+	int		k, ok;
 
 	printf("the play\n");
-	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0)
-		err(1, "socketpair");
-	tally_check(vsnd_give(sv[1]) == 0, "the socket taken");
 	for (k = 0; k < 6; k++)
 		tx(k, SND_PERIOD_BYTES, 0, 0);
 	for (k = 0, ok = 1; k < SND_WINDOW; k++)
-		ok = ok && record(sv[0], &p) && all(p.pcm, SND_PERIOD_BYTES,
+		ok = ok && record(mon, &p) && all(p.pcm, SND_PERIOD_BYTES,
 		    (uint8_t)(k + 1));
 	tally_check(ok, "four periods out, in order, each its message's");
-	tally_check(quiet(sv[0], 100), "the window full: no fifth");
+	tally_check(quiet(mon, 100), "the window full: no fifth");
 	tally_check(used_at(4) && stat(0) == VIRTIO_SND_S_OK &&
 	    stat(3) == VIRTIO_SND_S_OK && stat(4) == 0xeeeeeeeeU,
 	    "four messages complete, OK; the fifth held");
-	credit(sv[0], 2);
-	tally_check(record(sv[0], &p) && all(p.pcm, SND_PERIOD_BYTES, 5) &&
-	    record(sv[0], &p) && all(p.pcm, SND_PERIOD_BYTES, 6) &&
+	credit(mon, 2);
+	tally_check(record(mon, &p) && all(p.pcm, SND_PERIOD_BYTES, 5) &&
+	    record(mon, &p) && all(p.pcm, SND_PERIOD_BYTES, 6) &&
 	    used_at(6), "two credits: two more out, complete");
-	credit(sv[0], 1);
+	credit(mon, 1);
 	tx(6, 100 * SND_FRAME_BYTES, 0, 0);
-	tally_check(record(sv[0], &p) && all(p.pcm, 100 * SND_FRAME_BYTES, 7) &&
+	tally_check(record(mon, &p) && all(p.pcm, 100 * SND_FRAME_BYTES, 7) &&
 	    all(p.pcm + 100 * SND_FRAME_BYTES, SND_PERIOD_BYTES -
 	    100 * SND_FRAME_BYTES, 0) && used_at(7),
 	    "a short message: its frames, then silence; complete");
@@ -649,7 +646,17 @@ test_play(void)
 	tally_check(pcm(VIRTIO_SND_R_PCM_STOP) == VIRTIO_SND_S_OK &&
 	    used_at(9) && stat(8) == VIRTIO_SND_S_OK,
 	    "STOP: what was held complete");
-	(void)close(sv[0]);
+	tally_check(halts == 0, "no halt");
+}
+
+/* The monitor's hang-up: the guest plays on, to nothing. */
+static void
+test_gone(void)
+{
+	int	k;
+
+	printf("the monitor gone\n");
+	(void)close(mon);
 	tally_check(pcm(VIRTIO_SND_R_PCM_START) == VIRTIO_SND_S_OK,
 	    "START again");
 	for (k = 9; k < 14; k++)
@@ -663,7 +670,7 @@ static void
 test_record(void)
 {
 	struct snd_play	p;
-	int		sv[2], k, ok;
+	int		k, ok;
 
 	printf("the record\n");
 	tally_check(set_params_s(4 * SND_PERIOD_BYTES, SND_PERIOD_BYTES,
@@ -678,9 +685,6 @@ test_record(void)
 	    ld32(RXSTAT) == VIRTIO_SND_S_OK && rx_used_len(1) ==
 	    SND_PERIOD_BYTES + 8,
 	    "no microphone: silence on the clock, used frames and status");
-	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0)
-		err(1, "socketpair");
-	(void)vsnd_give(sv[1]);
 	/* Six messages held; two periods sent: in order, among them. */
 	for (k = 2; k < 8; k++)
 		rx(k, SND_PERIOD_BYTES, 1, 0);
@@ -688,7 +692,7 @@ test_record(void)
 	p.frames = SND_PERIOD_FRAMES;
 	for (k = 0; k < 2; k++) {
 		memset(p.pcm, 0x41 + k, sizeof(p.pcm));
-		if (write(sv[0], &p, sizeof(p)) != (ssize_t)sizeof(p))
+		if (write(mon, &p, sizeof(p)) != (ssize_t)sizeof(p))
 			err(1, "rec");
 	}
 	ok = 0;
@@ -703,7 +707,6 @@ test_record(void)
 	tally_check(pcm_s(VIRTIO_SND_R_PCM_STOP, 1) == VIRTIO_SND_S_OK &&
 	    used_q(RX, 9) && ld32(RXSTAT + 8 * 16) == VIRTIO_SND_S_OK,
 	    "capture STOP: what was held complete");
-	(void)close(sv[0]);
 	tally_check(halts == 0, "no halt");
 }
 
@@ -775,6 +778,7 @@ main(void)
 {
 	long	 pg = sysconf(_SC_PAGESIZE);
 	uint8_t	*map;
+	int	 sv[2];
 
 	tally_plan(44);
 	(void)signal(SIGSEGV, fatal_handler);
@@ -794,7 +798,10 @@ main(void)
 	vm.mem64_end = PCI_MEM64_END;
 
 	printf("--- test_vsnd ---\n");
-	if (vsnd_start(&vm) != 0)
+	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0)
+		err(1, "socketpair");
+	mon = sv[0];
+	if (vsnd_start(&vm, sv[1]) != 0)
 		errx(1, "the sound device was refused");
 	bar0 = cfg_rd(PCI_BASE_ADDRESS_0, 4) & PCI_BASE_ADDRESS_MEM_MASK;
 	bar2 = cfg_rd(PCI_BASE_ADDRESS_2, 4) & PCI_BASE_ADDRESS_MEM_MASK;
@@ -804,6 +811,7 @@ main(void)
 	test_control();
 	test_play();
 	test_record();
+	test_gone();
 	test_reset();
 	test_hostile();
 	vsnd_stop();

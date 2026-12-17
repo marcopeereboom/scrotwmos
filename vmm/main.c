@@ -703,8 +703,8 @@ main(int argc, char **argv)
 	struct vm		 vm;
 	char			 root[PATH_MAX], blob[PATH_MAX];
 	char			 cmdline[CMDLINE_MAX];
-	/* fbkiMRE, sn, TL or W, Q, H, C, -V's, and -Y's three a slot */
-	struct fdopt		 fds[13 + VFIO_GROUP_MAX + 3 * VGPU_DEVS];
+	/* fbkiMRE, sn, TL or W, Q, H, a, x, C, -V's, -Y's three a slot */
+	struct fdopt		 fds[15 + VFIO_GROUP_MAX + 3 * VGPU_DEVS];
 	char			 hash[SHA256_HEX];
 	const char		*flavor = NULL, *dopt = NULL, *expect;
 	struct guest_user	 guser, *user = NULL;
@@ -722,6 +722,7 @@ main(int argc, char **argv)
 	int			 wct = -1;	/* -W: the gfx VM's control */
 	int			 qz = -1;	/* -Q: the quiesce's socket */
 	int			 hot = -1;	/* -H: the hot-plug slot's */
+	int			 snd = -1;	/* -a: the sound's socket */
 	int			 fuse = -1;	/* -x: the disk VM's /dev/fuse */
 	const char		*netip = NULL;
 	const char		*gpath = NULL;	/* -G: the GPU device's path */
@@ -795,7 +796,7 @@ main(int argc, char **argv)
 	for (i = 0; i < VGPU_DEVS; i++)
 		yrfd[i] = yffd[i] = yefd[i] = -1;
 	while ((ch = getopt(argc, argv,
-	    "A:Bb:C:c:D:d:E:F:f:G:g:H:I:i:K:k:LM:m:N:n:OP:pQ:R:r:S:s:T:t:"
+	    "A:a:Bb:C:c:D:d:E:F:f:G:g:H:I:i:K:k:LM:m:N:n:OP:pQ:R:r:S:s:T:t:"
 	    "Uu:V:W:w:Y:ex:"))
 	    != -1) {
 		switch (ch) {
@@ -942,6 +943,9 @@ main(int argc, char **argv)
 		case 'H':
 			hot = parse_num(optarg, 0, "H");
 			break;
+		case 'a':
+			snd = parse_num(optarg, 0, "a");
+			break;
 		case 'x':
 			fuse = parse_num(optarg, 0, "x");
 			break;
@@ -967,7 +971,7 @@ main(int argc, char **argv)
 			    " [-C fd -V fd [-V fd ...] -A addr[,addr...]"
 			    " [-U | -e]]"
 			    " [[-f fd] [-s fd -g gid [-S peers]] [-n fd [-N ip]]"
-			    " [-Q fd [-H fd]] |"
+			    " [-Q fd [-H fd]] [-a fd] |"
 			    " -x fd -u name:uid:gid -Q fd -H fd |"
 			    " -T fd [-D resolver] [-P servers] [-L] |"
 			    " -W fd [-Y n:fd:fd:fd ...] |"
@@ -1070,6 +1074,11 @@ main(int argc, char **argv)
 	if (hot >= 0 && qz < 0)
 		errx(VMM_EXIT_FAILURE,
 		    "-H needs -Q: a hot-plug disk is let go through PID 1");
+	if (snd >= 0 && (place || fuse >= 0 || ctl >= 0 || wct >= 0 ||
+	    devvm || wipe != NULL))
+		errx(VMM_EXIT_FAILURE,
+		    "-a takes no -p, -x, -T, -W, -O or -w: a session VM alone "
+		    "has sound");
 	/*
 	 * A disk VM's: its bus is /dev/fuse, its one disk the hot-plug one,
 	 * served as its user's.  Nothing else.
@@ -1196,6 +1205,8 @@ main(int argc, char **argv)
 		fd_option(&fds[nfd++], ctl, "T", -1);
 	if (hot >= 0)
 		fd_option(&fds[nfd++], hot, "H", -1);
+	if (snd >= 0)
+		fd_option(&fds[nfd++], snd, "a", -1);
 	if (fuse >= 0)
 		fd_option(&fds[nfd++], fuse, "x", -1);
 	if (wct >= 0)
@@ -1318,18 +1329,11 @@ main(int argc, char **argv)
 		exit(rv);
 	/*
 	 * A session VM's sound device, after the GPU's functions, at
-	 * 00:1f.0: the monitor gives its socket on the slot's (-H).  The disk
-	 * VM's slot (-x) is no session's: it gets no sound.
+	 * 00:1f.0, on the monitor's socket (-a).
 	 */
-	if (hot >= 0 && fuse < 0 && vsnd_start(&vm) != 0)
+	if (snd >= 0 && vsnd_start(&vm, snd) != 0)
 		errx(VMM_EXIT_FAILURE, "sound device setup failed");
-	/*
-	 * The slot's thread after the sound device: the monitor gives the
-	 * sound's socket on the slot as the VMM starts, and the device takes
-	 * it.
-	 */
-	if (hot >= 0 && vblk_hot_start(&vm, hot, fuse < 0 ? vsnd_give :
-	    NULL) != 0)
+	if (hot >= 0 && vblk_hot_start(&vm, hot) != 0)
 		errx(VMM_EXIT_FAILURE, "hot-plug slot setup failed");
 
 	/*

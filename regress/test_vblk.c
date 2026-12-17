@@ -2022,7 +2022,7 @@ test_hot(void)
 	unlink(path);
 	if (ro < 0 || hd < 0 || socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv) != 0)
 		err(1, "the slot's files");
-	tally_check(vblk_hot_start(&vm, sv[1], NULL) == 0, "hot: the slot starts");
+	tally_check(vblk_hot_start(&vm, sv[1]) == 0, "hot: the slot starts");
 	dev_base = VBHP_MMIO_BASE;
 	driver_up();
 	gen = reg_read(R_CONFIG_GEN);

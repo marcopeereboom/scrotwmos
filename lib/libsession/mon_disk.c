@@ -125,12 +125,6 @@ hot_ask(int vmm, uint32_t op, int fd, int wait)
 	return (-1);
 }
 
-int
-mon_hot_sound(int vmm, int fd)
-{
-	return (hot_ask(vmm, HOT_SOUND, fd, 0));
-}
-
 /*
  * The disk name of diskseq seq looked at once: its tag read and opened
  * under this world (no byte of it read before the MAC passes), its count

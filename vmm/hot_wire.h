@@ -21,9 +21,7 @@
  * one descriptor, the disk, open read-write and O_DSYNC: the slot takes
  * it when empty, and the guest sees its size change.  HOT_EMPTY: the
  * requests in flight end, the disk is synced and closed, and the guest
- * sees a disk of no size; an empty slot answers 0.  HOT_SOUND carries
- * one descriptor, the VMM's end of the sound socket (snd_wire.h): the
- * sound device takes it, and closes the one it had.  rc: 0, or an
+ * sees a disk of no size; an empty slot answers 0.  rc: 0, or an
  * errno.  The peer's hang-up empties the slot.  Each answer echoes
  * its ask's nonce, so a late one is never taken for the next.
  */
@@ -36,7 +34,6 @@
 #define HOT_GIVE	1
 #define HOT_EMPTY	2
 #define HOT_DONE	3
-#define HOT_SOUND	4
 
 struct hot_msg {
 	uint32_t	op;

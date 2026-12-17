@@ -9774,9 +9774,8 @@ qz_pair_make(const char *name, int *qz, int *hot, struct session_config *cfg)
 static void
 monitor_qz_pair(struct monitor_session *ms, struct session_config *cfg)
 {
-	if (cfg->kind != SESSION_KIND_VM || !ms->have_dc || cfg->disk_fd <= 0 ||
-	    session_disk_ro(cfg) || cfg->gfxvm || cfg->backup ||
-	    cfg->net == SESSION_NET_TRUNK)
+	if (!session_vm(cfg) || !ms->have_dc || cfg->disk_fd <= 0 ||
+	    session_disk_ro(cfg))
 		return;
 	qz_pair_make(ms->name, &ms->qz_fd, &ms->hot_fd, cfg);
 }
@@ -9829,29 +9828,42 @@ monitor_sound_fifo_gone(struct monitor_session *ms)
 }
 
 /*
- * A session VM with a hot-plug slot gets its sound: a SOCK_SEQPACKET
- * pair, the VMM's end given on the slot (HOT_SOUND, not waited for: the
- * VMM reads it once it runs), the monitor's to the mixer under the
- * session's slot.  None made, the VM plays to nothing.  XXX: a
- * disposable VM has no slot, so it gets no sound.
+ * A session VM gets its sound, a disposable too (session_vm): a
+ * SOCK_SEQPACKET pair, the VMM's end -a, cfg's until the launch; the
+ * monitor's end returned, for monitor_sound_give.  A VM the monitor
+ * makes for itself gets none.  None made (0), the VM has no sound
+ * device.
  */
-static void
-monitor_sound_give(struct monitor_session *ms)
+static int
+monitor_sound_pair(const struct monitor_session *ms,
+    struct session_config *cfg)
 {
 	int	sv[2];
 
-	if (ms->hot_fd <= 0)
-		return;
+	if (!session_vm(cfg))
+		return (0);
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
 		warn("monitor: session %s: no sound", ms->name);
+		return (0);
+	}
+	cfg->snd_fd = sv[1];
+	return (sv[0]);
+}
+
+/*
+ * The launched VM's sound, fd the monitor's end, to the mixer under the
+ * session's slot; a launch that failed, fd closed.
+ */
+static void
+monitor_sound_give(const struct monitor_session *ms, int fd, int launched)
+{
+	if (fd <= 0)
 		return;
+	if (!launched || mix_add((int)(ms - msessions), fd) != 0) {
+		if (launched)
+			warnx("monitor: session %s: no sound", ms->name);
+		(void)close(fd);
 	}
-	if (mon_hot_sound(ms->hot_fd, sv[1]) != 0 ||
-	    mix_add((int)(ms - msessions), sv[0]) != 0) {
-		warnx("monitor: session %s: no sound", ms->name);
-		(void)close(sv[0]);
-	}
-	(void)close(sv[1]);
 }
 
 /*
@@ -9902,7 +9914,7 @@ handle_create(int ctl_fd)
 	int			 i, lock_fd = -1, ct, st;
 	uint32_t		 gpucode = 0, gfxcode = 0;
 	const char		*gfxvm_down = "none";
-	int			 gfxvm_slot = 0, given = -1;
+	int			 gfxvm_slot = 0, given = -1, snd;
 
 	/* Read request header. */
 	strtab = NULL;
@@ -10248,6 +10260,7 @@ handle_create(int ctl_fd)
 	(void)strlcpy(ms->name, name_copy, sizeof(ms->name));
 	ms->kind = cfg.kind;
 	monitor_qz_pair(ms, &cfg);
+	snd = monitor_sound_pair(ms, &cfg);
 	monitor_sound_fifo(ms, &cfg);
 	monitor_gate_pair(ms, &cfg);
 	monitor_gfx_gpu(&cfg, &gfxgpu, gfxnode, sizeof(gfxnode));
@@ -10266,8 +10279,11 @@ handle_create(int ctl_fd)
 		(void)close(cfg.hot_fd);
 		cfg.hot_fd = 0;
 	}
-	if (child_pid > 0)
-		monitor_sound_give(ms);
+	if (cfg.snd_fd > 0) {
+		(void)close(cfg.snd_fd);
+		cfg.snd_fd = 0;
+	}
+	monitor_sound_give(ms, snd, child_pid > 0);
 	/* The session has its gate's end, or nobody does. */
 	if (cfg.point_gate > 0) {
 		(void)close(cfg.point_gate);

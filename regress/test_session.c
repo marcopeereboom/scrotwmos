@@ -3280,6 +3280,48 @@ test_kind_gpu(void)
 	PASS();
 }
 
+/*
+ * A session VM's sound (-a): its descriptor in the argv and kept, beside
+ * its quiesce and hot-plug slot; none with no snd_fd.
+ */
+static void
+test_bus_argv_snd(void)
+{
+	struct session_config	cfg;
+	char			*argv[SESSION_ARGV_MAX], buf[SESSION_ARGBUF_MAX];
+	int			keep[SESSION_KEEP_MAX], i, a = -1, n;
+
+	tests_run++;
+	default_config(&cfg);
+	cfg.daemon_path = "/usr/bin/swm-vmm";
+	cfg.bus_fd = 5;
+	cfg.kind = SESSION_KIND_VM;
+	cfg.session_uid = 500042;
+	cfg.kernel_fd = 7;
+	cfg.disk_fd = 9;
+	memset(cfg.kernel_hash, 'a', 64);
+	cfg.qz_fd = 10;
+	cfg.hot_fd = 11;
+	cfg.snd_fd = 12;
+	ASSERT(session_bus_argv(&cfg, argv, buf, sizeof(buf)) == 0,
+	    "bus argv: a vm with its sound fits");
+	for (i = 0; argv[i] != NULL; i++)
+		if (strcmp(argv[i], "-a") == 0)
+			a = i;
+	ASSERT(a > 0 && strcmp(argv[a + 1], "12") == 0,
+	    "bus argv: the sound on -a");
+	n = session_bus_fds(&cfg, keep);
+	for (i = 0; i < n && keep[i] != 12; i++)
+		;
+	ASSERT(i < n, "bus fds: the sound kept");
+	cfg.snd_fd = 0;
+	ASSERT(session_bus_argv(&cfg, argv, buf, sizeof(buf)) == 0,
+	    "bus argv: a vm with no sound fits");
+	for (i = 0; argv[i] != NULL; i++)
+		ASSERT(strcmp(argv[i], "-a") != 0, "bus argv: no sound, no -a");
+	PASS();
+}
+
 static void
 test_bus_argv(void)
 {
@@ -3632,7 +3674,7 @@ test_bus_argv(void)
 	    strcmp(argv[17], "-V") == 0 && strcmp(argv[18], "17") == 0 &&
 	    strcmp(argv[19], "-A") == 0 && argv[20] == cfg.vfio_fns &&
 	    strcmp(argv[21], "-s") == 0 && strcmp(argv[35], "-c") == 0 &&
-	    argv[37] == NULL && SESSION_ARGV_MAX == 44,
+	    argv[37] == NULL && SESSION_ARGV_MAX == 46,
 	    "bus argv: a whole GPU's -C -V -A in place of -G -R -E, its "
 	    "arguments within the argv");
 	for (i = 0; argv[i] != NULL; i++)
@@ -3640,6 +3682,14 @@ test_bus_argv(void)
 		    strcmp(argv[i], "-R") != 0 && strcmp(argv[i], "-E") != 0,
 		    "bus argv: a VM with a whole GPU is given no -G, -R or -E");
 	ASSERT(i == 37, "bus argv: a whole GPU's argv checked to its end");
+	/* With its quiesce, hot-plug slot and sound: six more, within. */
+	cfg.qz_fd = 18;
+	cfg.hot_fd = 19;
+	cfg.snd_fd = 20;
+	ASSERT(session_bus_argv(&cfg, argv, buf, sizeof(buf)) == 0 &&
+	    argv[43] == NULL, "bus argv: a whole GPU's with -Q -H -a, "
+	    "within the argv");
+	cfg.qz_fd = cfg.hot_fd = cfg.snd_fd = 0;
 	/* For computing too: -U after the functions, the one more. */
 	cfg.gpu_use = SESSION_GPU_COMPUTE;
 	ASSERT(session_bus_argv(&cfg, argv, buf, sizeof(buf)) == 0 &&
@@ -11042,6 +11092,7 @@ main(int argc, char *argv[])
 	test_vm_files_open();
 	test_vm_files_kvm();
 	test_bus_argv();
+	test_bus_argv_snd();
 	test_vm_gpu_path();
 	test_vm_gpu_gate();
 	test_gfx_config();

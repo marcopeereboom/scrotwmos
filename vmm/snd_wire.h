@@ -16,9 +16,8 @@
 
 /*
  * snd_wire -- a session VM's sound socket, swm-vmm to the monitor's
- * mixer.  The monitor gives the VMM its end with HOT_SOUND on the
- * hot-plug slot's socket (hot_wire.h).  It is a SOCK_SEQPACKET; neither
- * end takes a descriptor on it.
+ * mixer.  The VMM gets its end at its start (-a).  It is a
+ * SOCK_SEQPACKET; neither end takes a descriptor on it.
  *
  * The VMM sends SND_PLAY records: one period of the guest's playback,
  * SND_PERIOD_FRAMES frames of S16_LE 48 kHz stereo.  It sends one only

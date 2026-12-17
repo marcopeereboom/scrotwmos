@@ -1461,6 +1461,12 @@ monitor_vm(const struct session_config *cfg)
 	    (cfg->screen && cfg->kind == SESSION_KIND_VM));
 }
 
+int
+session_vm(const struct session_config *cfg)
+{
+	return (cfg->kind == SESSION_KIND_VM && !monitor_vm(cfg));
+}
+
 /* A file's length from its descriptor, 0 for none. */
 static uint64_t
 fd_len(int fd)
@@ -4134,6 +4140,8 @@ session_bus_fds(const struct session_config *cfg, int *keep)
 		keep[n++] = cfg->qz_fd;		/* -Q, the quiesce */
 	if (cfg->hot_fd > 0)
 		keep[n++] = cfg->hot_fd;	/* -H, the hot-plug slot */
+	if (cfg->snd_fd > 0)
+		keep[n++] = cfg->snd_fd;	/* -a, the sound */
 	if (cfg->diskvm && cfg->fuse_fd > 0)
 		keep[n++] = cfg->fuse_fd;	/* -x, its /dev/fuse */
 	if (cfg->backup && cfg->backup_place > 0)
@@ -4201,15 +4209,15 @@ argnum(int fd, char *buf, size_t len, size_t *off)
 }
 
 /*
- * At most forty-four: the program, the bus, a kernel and an initramfs
+ * At most forty-six: the program, the bus, a kernel and an initramfs
  * each with its digest (-k -K -i -I), a disk (-b), /dev/kvm (-M), the
  * GPU device's path (-G) and on a 3D path its socket to vmm-gfx and the
  * end pipe (-R -E), a whole GPU's container, group and functions (-C -V
  * -A), a share dirfd, its group and its sessions (-s -g -S), a NIC and
  * its ip= (-n -N), a VM's RAM (-m), its vcpus (-c), a VM's user (-u),
- * and the NULL end.  A session VM's quiesce and hot-plug slot (-Q -H)
- * are four more: they fit, as a whole GPU's six (-C -V -A) and a 3D
- * path's six (-G -R -E) never come together.
+ * and the NULL end.  A session VM's quiesce, hot-plug slot and sound
+ * (-Q -H -a) are six more: they fit, as a whole GPU's six (-C -V -A)
+ * and a 3D path's six (-G -R -E) never come together.
  * The trunk's resolver (-D) and its time servers (-P), four, come only
  * where -G, -s, -g, -S, -N and -u, twelve, never do; its NICs (-C, a -V
  * a group, -A) as a whole GPU's, with up to SESSION_VFIO_GROUPS -V.
@@ -4220,15 +4228,15 @@ argnum(int fd, char *buf, size_t len, size_t *off)
  * text, each number at its longest: eleven descriptors (-f -k -i -b -M
  * -T -C and four -V), 12 bytes each with the NUL; the resolver, 16;
  * four time servers, 64; its RAM (-m), 21 -- 233 bytes.
- * A client's: eleven descriptors (-f -k -i -b -M -Q -H -s -n, and -R
- * -E or -C -V: a whole GPU has no 3D path), 132; its group (-g), 11;
+ * A client's: twelve descriptors (-f -k -i -b -M -Q -H -a -s -n, and
+ * -R -E or -C -V: a whole GPU has no 3D path), 144; its group (-g), 11;
  * its RAM, 21; its user (-u), a name of SESSION_USER_MAX and two uids,
- * 55; its vcpus (-c), 3 -- 222 bytes.
+ * 55; its vcpus (-c), 3 -- 234 bytes.
  * vmm-gfx's (-R) is less.  Past the buffer, the argv fails, never
  * truncates.
  */
-_Static_assert(SESSION_ARGV_MAX >= 44, "the bus argv fits");
-_Static_assert(SESSION_ARGBUF_MAX >= 11 * 12 + 11 + 21 +
+_Static_assert(SESSION_ARGV_MAX >= 46, "the bus argv fits");
+_Static_assert(SESSION_ARGBUF_MAX >= 12 * 12 + 11 + 21 +
     SESSION_USER_MAX + 23 + 3, "a client's argv text fits");
 _Static_assert(SESSION_ARGBUF_MAX >= (7 + SESSION_VFIO_GROUPS) * 12 +
     INET_ADDRSTRLEN +
@@ -4257,54 +4265,60 @@ session_kind_gpu(int kind)
 	return (kind == SESSION_KIND_CONTAINER);
 }
 
+/*
+ * argv's next slot, never past its last, which holds the NULL end: one
+ * argument too many sets over, and the argv fails.
+ */
+#define ARGV_NEXT	argv[ac < SESSION_ARGV_MAX - 1 ? ac++ : (over = 1, ac)]
+
 int
 session_bus_argv(const struct session_config *cfg, char **argv, char *buf,
     size_t len)
 {
 	size_t	off = 0;
-	int	ac = 0, i;
+	int	ac = 0, i, over = 0;
 
-	argv[ac++] = (char *)cfg->daemon_path;
+	ARGV_NEXT = (char *)cfg->daemon_path;
 	/*
 	 * A VM's vmm-gfx: its path, its socket, its frame channel when it
 	 * has one, and its name, nothing else (bin/vmm-gfx/vmm-gfx.c).
 	 */
 	if (cfg->kind == SESSION_KIND_GFX) {
-		argv[ac++] = (char *)"-G";
-		argv[ac++] = (char *)cfg->vm_gpu;
-		argv[ac++] = (char *)"-R";
-		if ((argv[ac++] = argnum(cfg->gfx_fd, buf, len, &off)) == NULL)
+		ARGV_NEXT = (char *)"-G";
+		ARGV_NEXT = (char *)cfg->vm_gpu;
+		ARGV_NEXT = (char *)"-R";
+		if ((ARGV_NEXT = argnum(cfg->gfx_fd, buf, len, &off)) == NULL)
 			return (-1);
 		if (cfg->gfx_frame > 0) {
-			argv[ac++] = (char *)"-F";
-			if ((argv[ac++] = argnum(cfg->gfx_frame, buf, len,
+			ARGV_NEXT = (char *)"-F";
+			if ((ARGV_NEXT = argnum(cfg->gfx_frame, buf, len,
 			    &off)) == NULL)
 				return (-1);
 		}
 		/* A gfx VM slot's: MAPX on its frame channel. */
 		if (cfg->gfxvm)
-			argv[ac++] = (char *)"-S";
+			ARGV_NEXT = (char *)"-S";
 		/* The screen's: its import channel. */
 		if (cfg->gfx_import > 0) {
-			argv[ac++] = (char *)"-I";
-			if ((argv[ac++] = argnum(cfg->gfx_import, buf, len,
+			ARGV_NEXT = (char *)"-I";
+			if ((ARGV_NEXT = argnum(cfg->gfx_import, buf, len,
 			    &off)) == NULL)
 				return (-1);
 		}
-		argv[ac++] = (char *)"-n";
-		argv[ac++] = (char *)cfg->name;
+		ARGV_NEXT = (char *)"-n";
+		ARGV_NEXT = (char *)cfg->name;
 		argv[ac] = NULL;
 		return (0);
 	}
 	if (cfg->bus_fd >= 0) {
-		argv[ac++] = (char *)"-f";
-		if ((argv[ac++] = argnum(cfg->bus_fd, buf, len, &off)) ==
+		ARGV_NEXT = (char *)"-f";
+		if ((ARGV_NEXT = argnum(cfg->bus_fd, buf, len, &off)) ==
 		    NULL)
 			return (-1);
 	}
 	if (cfg->kernel_fd > 0) {
-		argv[ac++] = (char *)"-k";
-		if ((argv[ac++] = argnum(cfg->kernel_fd, buf, len, &off)) ==
+		ARGV_NEXT = (char *)"-k";
+		if ((ARGV_NEXT = argnum(cfg->kernel_fd, buf, len, &off)) ==
 		    NULL)
 			return (-1);
 		/*
@@ -4317,66 +4331,71 @@ session_bus_argv(const struct session_config *cfg, char **argv, char *buf,
 		 * session_gpufw_open), below.
 		 */
 		if (cfg->kernel_path == NULL)
-			argv[ac++] = (char *)"-B";
-		argv[ac++] = (char *)"-K";
-		argv[ac++] = (char *)cfg->kernel_hash;
+			ARGV_NEXT = (char *)"-B";
+		ARGV_NEXT = (char *)"-K";
+		ARGV_NEXT = (char *)cfg->kernel_hash;
 	}
 	if (cfg->initrd_fd > 0 && (cfg->kernel_path != NULL ||
 	    archive_given(cfg))) {
-		argv[ac++] = (char *)"-i";
-		if ((argv[ac++] = argnum(cfg->initrd_fd, buf, len, &off)) ==
+		ARGV_NEXT = (char *)"-i";
+		if ((ARGV_NEXT = argnum(cfg->initrd_fd, buf, len, &off)) ==
 		    NULL)
 			return (-1);
-		argv[ac++] = (char *)"-I";
-		argv[ac++] = (char *)cfg->initrd_hash;
+		ARGV_NEXT = (char *)"-I";
+		ARGV_NEXT = (char *)cfg->initrd_hash;
 	}
 	if (cfg->disk_fd > 0) {
-		argv[ac++] = session_disk_ro(cfg) ? (char *)"-r" :
+		ARGV_NEXT = session_disk_ro(cfg) ? (char *)"-r" :
 		    (char *)"-b";
-		if ((argv[ac++] = argnum(cfg->disk_fd, buf, len, &off)) == NULL)
+		if ((ARGV_NEXT = argnum(cfg->disk_fd, buf, len, &off)) == NULL)
 			return (-1);
 	}
 	if (cfg->qz_fd > 0) {
-		argv[ac++] = (char *)"-Q";
-		if ((argv[ac++] = argnum(cfg->qz_fd, buf, len, &off)) == NULL)
+		ARGV_NEXT = (char *)"-Q";
+		if ((ARGV_NEXT = argnum(cfg->qz_fd, buf, len, &off)) == NULL)
 			return (-1);
 	}
 	if (cfg->hot_fd > 0) {
-		argv[ac++] = (char *)"-H";
-		if ((argv[ac++] = argnum(cfg->hot_fd, buf, len, &off)) == NULL)
+		ARGV_NEXT = (char *)"-H";
+		if ((ARGV_NEXT = argnum(cfg->hot_fd, buf, len, &off)) == NULL)
+			return (-1);
+	}
+	if (cfg->snd_fd > 0) {
+		ARGV_NEXT = (char *)"-a";
+		if ((ARGV_NEXT = argnum(cfg->snd_fd, buf, len, &off)) == NULL)
 			return (-1);
 	}
 	/* A disk VM: its /dev/fuse, and the container's user it serves as. */
 	if (cfg->diskvm) {
-		argv[ac++] = (char *)"-x";
-		if ((argv[ac++] = argnum(cfg->fuse_fd, buf, len, &off)) ==
+		ARGV_NEXT = (char *)"-x";
+		if ((ARGV_NEXT = argnum(cfg->fuse_fd, buf, len, &off)) ==
 		    NULL)
 			return (-1);
-		argv[ac++] = (char *)"-u";
-		if ((argv[ac++] = argfmt(buf, len, &off, "%s:%u:%u",
+		ARGV_NEXT = (char *)"-u";
+		if ((ARGV_NEXT = argfmt(buf, len, &off, "%s:%u:%u",
 		    cfg->disk_user, (unsigned)cfg->disk_uid,
 		    (unsigned)cfg->disk_uid)) == NULL)
 			return (-1);
 	}
 	/* ttvm: headless, its place's disk, its point read-only. */
 	if (cfg->backup) {
-		argv[ac++] = (char *)"-p";
+		ARGV_NEXT = (char *)"-p";
 		if (cfg->backup_place > 0) {
-			argv[ac++] = (char *)"-b";
-			if ((argv[ac++] = argnum(cfg->backup_place, buf, len,
+			ARGV_NEXT = (char *)"-b";
+			if ((ARGV_NEXT = argnum(cfg->backup_place, buf, len,
 			    &off)) == NULL)
 				return (-1);
 		}
 		if (cfg->backup_point > 0) {
-			argv[ac++] = (char *)"-r";
-			if ((argv[ac++] = argnum(cfg->backup_point, buf, len,
+			ARGV_NEXT = (char *)"-r";
+			if ((ARGV_NEXT = argnum(cfg->backup_point, buf, len,
 			    &off)) == NULL)
 				return (-1);
 		}
 	}
 	if (cfg->kvm_fd > 0) {
-		argv[ac++] = (char *)"-M";
-		if ((argv[ac++] = argnum(cfg->kvm_fd, buf, len, &off)) == NULL)
+		ARGV_NEXT = (char *)"-M";
+		if ((ARGV_NEXT = argnum(cfg->kvm_fd, buf, len, &off)) == NULL)
 			return (-1);
 	}
 	/*
@@ -4388,18 +4407,18 @@ session_bus_argv(const struct session_config *cfg, char **argv, char *buf,
 	if (cfg->kind == SESSION_KIND_VM && cfg->net != SESSION_NET_TRUNK &&
 	    cfg->vfio_group[0] <= 0 &&
 	    cfg->vm_gpu != NULL && cfg->vm_gpu[0] != '\0') {
-		argv[ac++] = (char *)"-G";
-		argv[ac++] = (char *)cfg->vm_gpu;
+		ARGV_NEXT = (char *)"-G";
+		ARGV_NEXT = (char *)cfg->vm_gpu;
 		/* On a 3D path, its socket to vmm-gfx and the end pipe. */
 		if (cfg->gfx_fd > 0) {
-			argv[ac++] = (char *)"-R";
-			if ((argv[ac++] = argnum(cfg->gfx_fd, buf, len,
+			ARGV_NEXT = (char *)"-R";
+			if ((ARGV_NEXT = argnum(cfg->gfx_fd, buf, len,
 			    &off)) == NULL)
 				return (-1);
 		}
 		if (cfg->gfx_end > 0) {
-			argv[ac++] = (char *)"-E";
-			if ((argv[ac++] = argnum(cfg->gfx_end, buf, len,
+			ARGV_NEXT = (char *)"-E";
+			if ((ARGV_NEXT = argnum(cfg->gfx_end, buf, len,
 			    &off)) == NULL)
 				return (-1);
 		}
@@ -4412,49 +4431,49 @@ session_bus_argv(const struct session_config *cfg, char **argv, char *buf,
 	 */
 	if (cfg->kind == SESSION_KIND_VM && cfg->vfio_group[0] > 0) {
 		if (cfg->devvm)
-			argv[ac++] = (char *)"-O";
+			ARGV_NEXT = (char *)"-O";
 		if (cfg->wipe) {
-			argv[ac++] = (char *)"-w";
-			argv[ac++] = (char *)cfg->wipe_arg;
+			ARGV_NEXT = (char *)"-w";
+			ARGV_NEXT = (char *)cfg->wipe_arg;
 		}
-		argv[ac++] = (char *)"-C";
-		if ((argv[ac++] = argnum(cfg->vfio_container, buf, len,
+		ARGV_NEXT = (char *)"-C";
+		if ((ARGV_NEXT = argnum(cfg->vfio_container, buf, len,
 		    &off)) == NULL)
 			return (-1);
 		for (i = 0; i < SESSION_VFIO_GROUPS &&
 		    cfg->vfio_group[i] > 0; i++) {
-			argv[ac++] = (char *)"-V";
-			if ((argv[ac++] = argnum(cfg->vfio_group[i], buf, len,
+			ARGV_NEXT = (char *)"-V";
+			if ((ARGV_NEXT = argnum(cfg->vfio_group[i], buf, len,
 			    &off)) == NULL)
 				return (-1);
 		}
-		argv[ac++] = (char *)"-A";
-		argv[ac++] = (char *)cfg->vfio_fns;
+		ARGV_NEXT = (char *)"-A";
+		ARGV_NEXT = (char *)cfg->vfio_fns;
 		/*
 		 * For computing too: the guest hears it and makes uvm's
 		 * nodes.  An eGPU's: the guest has NVIDIA's stack or halts.
 		 */
 		if (cfg->gpu_use == SESSION_GPU_COMPUTE)
-			argv[ac++] = (char *)"-U";
+			ARGV_NEXT = (char *)"-U";
 		else if (cfg->gpu_use == SESSION_GPU_EGPU)
-			argv[ac++] = (char *)"-e";
+			ARGV_NEXT = (char *)"-e";
 	}
 	/*
 	 * The pinned share dirfd the VMM roots its FUSE server on, and the
 	 * shared group the guest joins so the setgid share is writable.
 	 */
 	if (cfg->share && cfg->share_fd > 0) {
-		argv[ac++] = (char *)"-s";
-		if ((argv[ac++] = argnum(cfg->share_fd, buf, len, &off)) == NULL)
+		ARGV_NEXT = (char *)"-s";
+		if ((ARGV_NEXT = argnum(cfg->share_fd, buf, len, &off)) == NULL)
 			return (-1);
-		argv[ac++] = (char *)"-g";
-		if ((argv[ac++] = argfmt(buf, len, &off, "%u",
+		ARGV_NEXT = (char *)"-g";
+		if ((ARGV_NEXT = argfmt(buf, len, &off, "%u",
 		    (unsigned)cfg->share_gid)) == NULL)
 			return (-1);
 		/* Its sessions, the monitor's from the pins: named. */
 		if (cfg->share_peers[0] != '\0') {
-			argv[ac++] = (char *)"-S";
-			argv[ac++] = (char *)cfg->share_peers;
+			ARGV_NEXT = (char *)"-S";
+			ARGV_NEXT = (char *)cfg->share_peers;
 		}
 	}
 	/* The NIC -- a nat guest's routed tap or a switch guest's port, from
@@ -4462,28 +4481,28 @@ session_bus_argv(const struct session_config *cfg, char **argv, char *buf,
 	 * it up at boot.  The port's switch end is the monitor's, not here. */
 	if (cfg->net_fd > 0) {
 		/* The trunk's control end instead: the device is the switch. */
-		argv[ac++] = (char *)(cfg->net == SESSION_NET_TRUNK ? "-T" :
+		ARGV_NEXT = (char *)(cfg->net == SESSION_NET_TRUNK ? "-T" :
 		    "-n");
-		if ((argv[ac++] = argnum(cfg->net_fd, buf, len, &off)) == NULL)
+		if ((ARGV_NEXT = argnum(cfg->net_fd, buf, len, &off)) == NULL)
 			return (-1);
 		if (cfg->net_ip[0] != '\0') {
-			argv[ac++] = (char *)"-N";
-			argv[ac++] = (char *)cfg->net_ip;
+			ARGV_NEXT = (char *)"-N";
+			ARGV_NEXT = (char *)cfg->net_ip;
 		}
 	}
 	/* The net VM's resolver and time servers, beside its NICs. */
 	if (cfg->net == SESSION_NET_TRUNK) {
 		if (cfg->net_devvm)
-			argv[ac++] = (char *)"-L";
+			ARGV_NEXT = (char *)"-L";
 		/* Its clients' resolver, the operator's (net_dns). */
 		if (cfg->net_dns != 0) {
 			struct in_addr	in;
 			char		a[INET_ADDRSTRLEN];
 
-			argv[ac++] = (char *)"-D";
+			ARGV_NEXT = (char *)"-D";
 			in.s_addr = htonl(cfg->net_dns);
 			(void)inet_ntop(AF_INET, &in, a, sizeof(a));
-			if ((argv[ac++] = argfmt(buf, len, &off, "%s", a)) ==
+			if ((ARGV_NEXT = argfmt(buf, len, &off, "%s", a)) ==
 			    NULL)
 				return (-1);
 		}
@@ -4491,9 +4510,9 @@ session_bus_argv(const struct session_config *cfg, char **argv, char *buf,
 		if (cfg->net_ntp_n > 0) {
 			char	l[NET_DHCP_NTP_MAX * INET_ADDRSTRLEN];
 
-			argv[ac++] = (char *)"-P";
+			ARGV_NEXT = (char *)"-P";
 			if (net_ntp_list(cfg->net_ntp, cfg->net_ntp_n, l,
-			    sizeof(l)) != 0 || (argv[ac++] = argfmt(buf, len,
+			    sizeof(l)) != 0 || (ARGV_NEXT = argfmt(buf, len,
 			    &off, "%s", l)) == NULL)
 				return (-1);
 		}
@@ -4505,14 +4524,14 @@ session_bus_argv(const struct session_config *cfg, char **argv, char *buf,
 	if (cfg->kind == SESSION_KIND_VM && cfg->gfxvm) {
 		int	s;
 
-		argv[ac++] = (char *)"-W";
-		if ((argv[ac++] = argnum(cfg->gfxvm_ctl, buf, len, &off)) ==
+		ARGV_NEXT = (char *)"-W";
+		if ((ARGV_NEXT = argnum(cfg->gfxvm_ctl, buf, len, &off)) ==
 		    NULL)
 			return (-1);
 		for (s = 0; s < (int)GFXVM_GFX_UIDS &&
 		    cfg->gfxvm_y[s][0] > 0; s++) {
-			argv[ac++] = (char *)"-Y";
-			if ((argv[ac++] = argfmt(buf, len, &off, "%d:%d:%d:%d",
+			ARGV_NEXT = (char *)"-Y";
+			if ((ARGV_NEXT = argfmt(buf, len, &off, "%d:%d:%d:%d",
 			    s + 1, cfg->gfxvm_y[s][0], cfg->gfxvm_y[s][1],
 			    cfg->gfxvm_y[s][2])) == NULL)
 				return (-1);
@@ -4520,8 +4539,8 @@ session_bus_argv(const struct session_config *cfg, char **argv, char *buf,
 	}
 	/* Guest RAM, when the session names it; else the VMM's default. */
 	if (cfg->kind == SESSION_KIND_VM && cfg->vm_ram != 0) {
-		argv[ac++] = (char *)"-m";
-		if ((argv[ac++] = argfmt(buf, len, &off, "%llu",
+		ARGV_NEXT = (char *)"-m";
+		if ((ARGV_NEXT = argfmt(buf, len, &off, "%llu",
 		    (unsigned long long)cfg->vm_ram)) == NULL)
 			return (-1);
 	}
@@ -4531,8 +4550,8 @@ session_bus_argv(const struct session_config *cfg, char **argv, char *buf,
 	 * have no user.
 	 */
 	if (cfg->kind == SESSION_KIND_VM && !monitor_vm(cfg)) {
-		argv[ac++] = (char *)"-u";
-		if ((argv[ac++] = argfmt(buf, len, &off, "%s:%u:%u",
+		ARGV_NEXT = (char *)"-u";
+		if ((ARGV_NEXT = argfmt(buf, len, &off, "%s:%u:%u",
 		    cfg->name, (unsigned)cfg->session_uid,
 		    (unsigned)cfg->session_uid)) == NULL)
 			return (-1);
@@ -4542,15 +4561,21 @@ session_bus_argv(const struct session_config *cfg, char **argv, char *buf,
 	 * (session_vm_vcpus).  The net VM gets none: one, the VMM's own.
 	 */
 	if (cfg->kind == SESSION_KIND_VM && cfg->net != SESSION_NET_TRUNK) {
-		argv[ac++] = (char *)"-c";
-		if ((argv[ac++] = argfmt(buf, len, &off, "%d",
+		ARGV_NEXT = (char *)"-c";
+		if ((ARGV_NEXT = argfmt(buf, len, &off, "%d",
 		    session_vm_vcpus(cfg, sysconf(_SC_NPROCESSORS_ONLN)))) ==
 		    NULL)
 			return (-1);
 	}
 	argv[ac] = NULL;
+	if (over) {
+		warnx("session %s: more than %d arguments", cfg->name,
+		    SESSION_ARGV_MAX - 1);
+		return (-1);
+	}
 	return (0);
 }
+#undef ARGV_NEXT
 
 /* Exit code for "killed by signal N" per POSIX convention. */
 #define SIG_EXIT_BASE		128

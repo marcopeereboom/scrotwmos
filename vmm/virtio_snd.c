@@ -16,7 +16,7 @@
 
 /*
  * virtio_snd -- the sound device (virtio 1.2, id 25) on virtio-pci, a
- * session VM's (-H).  It plays and it records.
+ * session VM's (-a).  It plays and it records.
  *
  * Two streams: id 0 playback, id 1 capture, each S16_LE, 48 kHz,
  * stereo, and no other format.  No jacks, no channel maps, no controls
@@ -669,7 +669,7 @@ timeout(void)
 /*
  * The thread: credits in, periods out, until vsnd_stop wakes it; and
  * the capture filled on the host's clock.  A 'g' on the wake pipe is
- * new messages or a new socket, taken at once.
+ * new messages, taken at once.
  */
 static void *
 player(void *arg)
@@ -736,34 +736,19 @@ player(void *arg)
 }
 
 /*
- * The monitor's end of the sound socket, from the hot-plug slot's thread:
- * the monitor made it, a SOCK_SEQPACKET.  The thread reads it only when
- * poll says a record is there, and writes at most SND_WINDOW periods
- * the monitor has not taken, so neither blocks for long.
+ * The device, and its thread on fd, the monitor's end of the sound
+ * socket, a SOCK_SEQPACKET it made.  The thread reads it only when poll
+ * says a record is there, and writes at most SND_WINDOW periods the
+ * monitor has not taken, so neither blocks for long.
  */
 int
-vsnd_give(int fd)
-{
-	if (!vs.have_th)
-		return (ENODEV);
-	(void)pthread_mutex_lock(&vs.t.mtx);
-	if (vs.sock >= 0)
-		(void)close(vs.sock);
-	vs.sock = fd;
-	vs.credit = SND_WINDOW;
-	vs.rec_first = vs.rec_n = 0;
-	(void)pthread_mutex_unlock(&vs.t.mtx);
-	(void)write(vs.wake[1], "g", 1);
-	warnx("virtio-snd: the monitor's socket taken");
-	return (0);
-}
-
-int
-vsnd_start(struct vm *vm)
+vsnd_start(struct vm *vm, int fd)
 {
 	int	rv;
 
 	vs.vm = vm;
+	vs.sock = fd;
+	vs.credit = SND_WINDOW;
 	vs.play.op = SND_PLAY;
 	vs.play.frames = SND_PERIOD_FRAMES;
 	vs.t.name = "virtio-snd";

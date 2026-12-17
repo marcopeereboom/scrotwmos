@@ -19,9 +19,9 @@
  * shipped.  It does what the monitor does for a session VM's sound: the
  * boot's hold, the onboard card given its driver and its master set
  * (device_sound_onboard, mon_sound_apply), the mixer's thread
- * (mon_mix.h) on that card, the VM launched with its quiesce and hot-plug
- * sockets, its sound socket given on the slot (mon_hot_sound) and added
- * to the mixer.  The guest (l2_snd) plays a tone and powers off.  The
+ * (mon_mix.h) on that card, the VM launched with its sound socket (-a)
+ * and no quiesce or hot-plug slot, as a disposable is, the monitor's end
+ * added to the mixer.  The guest (l2_snd) plays a tone and powers off.  The
  * leg, from /leg:
  *
  *   play: the mix on the card: qemu's wav holds the tone;
@@ -55,7 +55,6 @@
 #include <unistd.h>
 
 #include "lib/libkeys/keys.h"
-#include "lib/libsession/mon_disk.h"
 #include "lib/libsession/mon_mix.h"
 #include "lib/libsession/mon_sound.h"
 #include "lib/libsession/privsep.h"	/* device_gpu_hold */
@@ -219,7 +218,7 @@ main(void)
 	char			leg[32], err[256];
 	time_t			t0;
 	pid_t			pid, r;
-	int			fd, st = 0, card, qz[2], hot[2], sv[2];
+	int			fd, st = 0, card, sv[2];
 
 	(void)mkdir("/dev", 0755);
 	(void)mkdir("/sys", 0755);
@@ -275,7 +274,7 @@ main(void)
 		goto end;
 	}
 
-	/* The session VM, as the monitor launches one with a slot. */
+	/* The session VM, as the monitor launches a disposable. */
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.name = "work";
 	cfg.rootfs = "/";
@@ -290,21 +289,18 @@ main(void)
 	cfg.bus_fd = -1;
 	cfg.image = "/swmdata/images/work";
 	(void)snprintf(cfg.image_node, sizeof(cfg.image_node), "%s", SD_DISK);
-	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, qz) != 0 ||
-	    socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, hot) != 0) {
+	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
 		printf("sndinit: FAIL socketpair: %s\n", strerror(errno));
 		off();
 	}
-	cfg.qz_fd = qz[1];
-	cfg.hot_fd = hot[1];
+	cfg.snd_fd = sv[1];
 	if (session_vm_files_open(&cfg, err, sizeof(err)) != 0) {
 		printf("sndinit: FAIL files: %s\n", err);
 		off();
 	}
 	pid = session_launch(&cfg);
 	session_vm_files_close(&cfg);
-	(void)close(qz[1]);
-	(void)close(hot[1]);
+	(void)close(sv[1]);
 	if (pid < 0) {
 		printf("sndinit: FAIL launch\n");
 		off();
@@ -312,12 +308,10 @@ main(void)
 	printf("sndinit: guest launched %d\n", (int)pid);
 
 	/* Its sound, as monitor_sound_give gives it. */
-	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0 ||
-	    mon_hot_sound(hot[0], sv[1]) != 0 || mix_add(SD_SLOT, sv[0]) != 0) {
+	if (mix_add(SD_SLOT, sv[0]) != 0) {
 		printf("sndinit: FAIL sound not given\n");
 		off();
 	}
-	(void)close(sv[1]);
 	if (strcmp(leg, "yank") == 0) {
 		mix_set(SD_SLOT, 0);
 		printf("sndinit: yanked %d\n", mix_get(SD_SLOT));
@@ -340,8 +334,6 @@ main(void)
 	    WEXITSTATUS(st), (long)(time(NULL) - t0));
 	(void)session_cleanup("work");
 	mix_end(SD_SLOT);
-	(void)close(qz[0]);
-	(void)close(hot[0]);
 end:
 	/* The card plays out its buffer, and the mixer closes it. */
 	(void)nanosleep(&ts, NULL);

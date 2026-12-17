@@ -34,7 +34,7 @@
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/regress/tally.sh"
-PLAN=53
+PLAN=58
 
 [ $# -eq 1 ] || { echo "usage: test_vmm_args.sh swm-vmm" >&2; exit 1; }
 VMM=$1
@@ -92,8 +92,15 @@ refused "-C and -V one descriptor" "-C 7 and -V 7 name the same file" \
 # -X, a mode of a VMM with a whole GPU and no DMA map, is gone: a usage
 # error, as any option the VMM does not take.
 refused "-X: not an option" "usage: swm-vmm" -X -C 7 -V 8 -A "$FN" -f 9
-refused "the usage names -S, -Q and -H" \
-    "[-s fd -g gid [-S peers]] [-n fd [-N ip]] [-Q fd [-H fd]] |" -X
+refused "the usage names -S, -Q, -H and -a" \
+    "[-s fd -g gid [-S peers]] [-n fd [-N ip]] [-Q fd [-H fd]] [-a fd] |" -X
+# Sound: a session VM's alone, none for a VM the monitor makes.
+AONLY="-a takes no -p, -x, -T, -W, -O or -w"
+refused "-a with -T" "$AONLY" -a 8 -T 9
+refused "-a with -p" "$AONLY" -a 8 -p -f 9
+refused "-a with -x" "$AONLY" -a 8 -x 9
+refused "-a with -W" "$AONLY" -a 8 -W 9
+refused "-a with -O" "$AONLY" -a 8 -O -f 9
 
 # ttvm: a bus, nothing of a screen; its read-only disk its own,
 # a descriptor open read-only.

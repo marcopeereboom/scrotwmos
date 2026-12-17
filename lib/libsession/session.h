@@ -524,7 +524,7 @@ int	session_store_stamp(int dirfd);
 #define SESSION_VCPUS_MAX		64
 #define SESSION_VCPUS_DEFAULT_MAX	8
 /* The bus-mode argv (session_bus_argv): its pointers and its numbers. */
-#define SESSION_ARGV_MAX	44
+#define SESSION_ARGV_MAX	46
 #define SESSION_ARGBUF_MAX	240
 /*
  * Descriptors the exec'd program keeps: the bus, VM files, share, NIC,
@@ -535,8 +535,8 @@ int	session_store_stamp(int dirfd);
  * groups for a plain VM's GPU or the trunk's NICs, -W and -Y for the
  * gfx VM alone.  The bound is the gfx VM's:
  * its kernel, /dev/kvm, -W, three for each of four slots, and its
- * binary, sixteen; a plain VM keeps fewer, its quiesce and hot-plug
- * slot (-Q -H) with them, and its binary.
+ * binary, sixteen; a plain VM keeps fewer, its quiesce, hot-plug
+ * slot and sound (-Q -H -a) with them, and its binary.
  */
 #define SESSION_KEEP_MAX	16
 
@@ -779,6 +779,11 @@ struct session_config {
 	 * keeps the other.  0 none.
 	 */
 	int			 hot_fd;
+	/*
+	 * A session VM's sound socket (-a), the VMM's end; the mixer holds
+	 * the other.  0 none.
+	 */
+	int			 snd_fd;
 	/*
 	 * The session's start held for its home's point of the hour: a
 	 * container waits with its home mounted, before its PID 1 runs
@@ -1387,6 +1392,12 @@ int	session_vm_vcpus(const struct session_config *cfg, long online);
  * monitor's and the compositor's alike.  1 or 0.
  */
 int	session_kind_gpu(int kind);
+/*
+ * Whether cfg is a session's VM, a disposable's too: a VM, not one the
+ * monitor makes for itself (the net VM, the gfx VM, the backup VM, the
+ * device VM, a disk VM, the wipe VM, the screen VM).  1 or 0.
+ */
+int	session_vm(const struct session_config *cfg);
 
 /*
  * The bus-mode argv: daemon_path -f <bus>, then for a VM each open

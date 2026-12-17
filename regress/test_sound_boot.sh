@@ -20,7 +20,8 @@
 # codec, its sound to a wav file and a 500 Hz tone into its capture,
 # both through ALSA's file plugin.  Its /init is regress/snd_drive.c: the
 # card's master set, the monitor's mixer on it, and a session VM
-# launched as the monitor launches one, its sound given on its slot.
+# launched with its sound socket (-a) and no quiesce or hot-plug slot,
+# as a disposable is.
 # The guest is guest-std's kernel with regress/l2_snd as its /init: it
 # plays three seconds of a 1 kHz tone on its virtio-snd card, records
 # two, and powers off.  The legs:
@@ -169,8 +170,8 @@ done
 
 for leg in play yank off mic; do
 	has "$OUT/$leg.log" "sndinit: sound given" "$leg: the VM's sound given"
-	has "$OUT/$leg.log" "virtio-snd: the monitor's socket taken" \
-	    "$leg: the VMM took its sound socket"
+	has "$OUT/$leg.log" "l2snd: played" \
+	    "$leg: the guest played on the card the VMM made"
 	has "$OUT/$leg.log" "sndinit: guest ended exit 0" \
 	    "$leg: the guest played and powered off"
 	has "$OUT/$leg.log" "sndinit: done" "$leg: L1 to its end"
