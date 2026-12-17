@@ -1,0 +1,62 @@
+ACPI: sysfs: a device's _SUB
+
+An HDA side codec amp (cs35l41, cs35l56) names its tuning files by its
+ACPI _SUB, the subsystem id acpi_get_subsystem_id reads.  On some boxes
+_SUB differs from the PCI sound function's subsystem id, and nothing in
+sysfs shows it.  So the installer, which lays down only this box's
+tuning files, cannot find the files the amp loads.
+
+Each ACPI device with a _SUB method now has a "sub" attribute, the
+string _SUB returns.  Root alone reads it: each read runs the method,
+and a _SUB that is not a short string logs an error.
+
+Check: drivers/acpi/device_sysfs.c static DEVICE_ATTR_ADMIN_RO(sub);
+
+--- a/drivers/acpi/device_sysfs.c
++++ b/drivers/acpi/device_sysfs.c
+@@ -544,6 +544,27 @@
+ }
+ static DEVICE_ATTR_RO(status);
+ 
++/*
++ * The device's _SUB: the subsystem id an HDA side codec amp names its
++ * tuning files by (acpi_get_subsystem_id), which may differ from its
++ * PCI sound function's.
++ */
++static ssize_t
++sub_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct acpi_device *acpi_dev = to_acpi_device(dev);
++	const char *sub;
++	ssize_t n;
++
++	sub = acpi_get_subsystem_id(acpi_dev->handle);
++	if (IS_ERR(sub))
++		return PTR_ERR(sub);
++	n = sysfs_emit(buf, "%s\n", sub);
++	kfree(sub);
++	return n;
++}
++static DEVICE_ATTR_ADMIN_RO(sub);
++
+ static struct attribute *acpi_attrs[] = {
+ 	&dev_attr_path.attr,
+ 	&dev_attr_hid.attr,
+@@ -555,6 +576,7 @@
+ 	&dev_attr_sun.attr,
+ 	&dev_attr_hrv.attr,
+ 	&dev_attr_status.attr,
++	&dev_attr_sub.attr,
+ 	&dev_attr_eject.attr,
+ 	&dev_attr_power_state.attr,
+ 	&dev_attr_real_power_state.attr,
+@@ -593,6 +615,9 @@
+ 	if (attr == &dev_attr_cid)
+ 		return acpi_has_method(dev->handle, "_CID");
+ 
++	if (attr == &dev_attr_sub)
++		return acpi_has_method(dev->handle, "_SUB");
++
+ 	/*
+ 	 * If device has _EJ0, 'eject' file is created that is used to trigger
+ 	 * hot-removal function from userland.

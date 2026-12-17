@@ -68,13 +68,15 @@ int		 firmware_names(const struct fwmap *map, const char *sys,
 		    char **names, int *net, int max);
 
 /*
- * The subsystem ids of the sound functions under sys (PCI class 04,
- * audio or HD Audio: the onboard one, a GPU's HDMI audio), as the amps'
+ * The subsystem ids an amp's driver may name its tuning by, under sys:
+ * the sound functions' (PCI class 04, audio or HD Audio: the onboard
+ * one, a GPU's HDMI audio), each ACPI device's _SUB (an amp's own,
+ * kernel/patches/0024) and each HD Audio codec's.  As the amps'
  * per-model files name them: "%04x%04x", vendor then device.  Into ssid,
  * at most max; the count.
  */
 #define FIRMWARE_SSID_LEN	9
-#define FIRMWARE_SSIDS_MAX	8
+#define FIRMWARE_SSIDS_MAX	16
 int		 firmware_ssids(const char *sys, char (*ssid)[FIRMWARE_SSID_LEN],
 		    int max);
 

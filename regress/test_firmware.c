@@ -67,38 +67,47 @@ static const struct fwmap_ent	t_fw[] = {
 };
 const struct fwmap	firmware_map = { "test", t_alias, t_fw };
 
-/* A device under sys: bus/<bus>/devices/<dev>/modalias holding alias. */
+/*
+ * A file under sys at rel, holding val, its directories made; with val
+ * NULL, its directory alone.
+ */
 static void
-mkdev(const char *sys, const char *bus, const char *dev, const char *alias)
+mkfile(const char *sys, const char *rel, const char *val)
 {
 	char	path[512];
 	FILE	*f;
 
-	(void)snprintf(path, sizeof(path), "mkdir -p %s/bus/%s/devices/%s",
-	    sys, bus, dev);
+	(void)snprintf(path, sizeof(path), "mkdir -p $(dirname %s/%s)", sys,
+	    rel);
 	if (system(path) != 0)
 		errx(1, "%s", path);
-	if (alias == NULL)
+	if (val == NULL)
 		return;
-	(void)snprintf(path, sizeof(path), "%s/bus/%s/devices/%s/modalias",
-	    sys, bus, dev);
-	if ((f = fopen(path, "w")) == NULL || fprintf(f, "%s\n", alias) < 0 ||
+	(void)snprintf(path, sizeof(path), "%s/%s", sys, rel);
+	if ((f = fopen(path, "w")) == NULL || fprintf(f, "%s\n", val) < 0 ||
 	    fclose(f) != 0)
 		err(1, "%s", path);
+}
+
+/* A device under sys: bus/<bus>/devices/<dev>/modalias holding alias. */
+static void
+mkdev(const char *sys, const char *bus, const char *dev, const char *alias)
+{
+	char	rel[256];
+
+	(void)snprintf(rel, sizeof(rel), "bus/%s/devices/%s/modalias", bus,
+	    dev);
+	mkfile(sys, rel, alias);
 }
 
 /* A PCI device's sysfs attribute, as the kernel shows it. */
 static void
 mkattr(const char *sys, const char *dev, const char *name, const char *val)
 {
-	char	path[512];
-	FILE	*f;
+	char	rel[256];
 
-	(void)snprintf(path, sizeof(path), "%s/bus/pci/devices/%s/%s", sys,
-	    dev, name);
-	if ((f = fopen(path, "w")) == NULL || fprintf(f, "%s\n", val) < 0 ||
-	    fclose(f) != 0)
-		err(1, "%s", path);
+	(void)snprintf(rel, sizeof(rel), "bus/pci/devices/%s/%s", dev, name);
+	mkfile(sys, rel, val);
 }
 
 static void
@@ -405,6 +414,22 @@ test_sound(void)
 	tally_check(n == 1 && strcmp(ssid[0], "1458a194") == 0,
 	    "sound: the plain HD Audio box's subsystem id");
 
+	/* An amp's own _SUB and a codec's, past the PCI function's. */
+	mkfile(sys, "bus/acpi/devices/CSC3551:00/sub", "17AA3878");
+	mkfile(sys, "bus/acpi/devices/PNP0C0A:00/sub", "0x1028");
+	mkfile(sys, "bus/hdaudio/devices/hdaudioC0D0/subsystem_id",
+	    "0x10280c4b");
+	mkfile(sys, "bus/hdaudio/devices/hdaudioC0D2/subsystem_id",
+	    "0xe11a01b");
+	n = firmware_ssids(sys, ssid, 4);
+	tally_check(n == 4 && strcmp(ssid[2], "17aa3878") == 0 &&
+	    strcmp(ssid[3], "0e11a01b") == 0 && firmware_family(amp,
+	    "cirrus/cs35l41-dsp1-spk-prot-17aa3878-spkid0-l0.bin",
+	    (const char (*)[FIRMWARE_SSID_LEN])ssid, (size_t)n),
+	    "sound: an amp's own _SUB and a codec's subsystem id (the "
+	    "kernel's unpadded hex), each once, a vendor-only one not; its "
+	    "tuning taken");
+
 	for (i = 0, ok = 1; i < (int)(sizeof(tplg_in) /
 	    sizeof(tplg_in[0])); i++)
 		if (!firmware_family(tplg, tplg_in[i], NULL, 0)) {
@@ -503,7 +528,7 @@ test_ucode(void)
 int
 main(void)
 {
-	tally_plan(28);
+	tally_plan(29);
 	test_names();
 	test_pkg();
 	test_ignored();

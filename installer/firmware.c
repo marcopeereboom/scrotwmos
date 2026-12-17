@@ -20,6 +20,7 @@
 #include "install.h"
 #include "lib/libkeys/keys.h"
 #include "lib/libsession/beneath.h"
+#include "lib/libsession/sysfs.h"
 
 #include <sys/stat.h>
 #include <sys/utsname.h>
@@ -280,32 +281,79 @@ firmware_names(const struct fwmap *map, const char *sys, char **names,
 	return (k);
 }
 
+/* id to ssid, once, at most max: a vendor 0 or ffff is none. */
+static void
+ssid_add(char (*ssid)[FIRMWARE_SSID_LEN], int *k, int max, unsigned long id)
+{
+	int	j;
+
+	if (id >> 16 == 0 || id >> 16 == 0xffff || id > 0xffffffffUL)
+		return;
+	for (j = 0; j < *k; j++)
+		if (strtoul(ssid[j], NULL, 16) == id)
+			return;
+	if (*k < max)
+		(void)snprintf(ssid[(*k)++], FIRMWARE_SSID_LEN, "%08lx", id);
+}
+
+/*
+ * The file name in each directory of pat under sys, an id in hex (an
+ * "0x" first allowed, the kernel's "%x" unpadded), to ssid.
+ */
+static void
+ssid_files(const char *sys, const char *pat, const char *name,
+    char (*ssid)[FIRMWARE_SSID_LEN], int *k, int max)
+{
+	char		 path[PATH_MAX], buf[32], *end, *p;
+	glob_t		 g;
+	size_t		 i;
+	unsigned long	 id;
+
+	if (snprintf(path, sizeof(path), "%s/%s", sys, pat) >=
+	    (int)sizeof(path))
+		return;
+	if (glob(path, 0, NULL, &g) != 0) {
+		globfree(&g);
+		return;
+	}
+	for (i = 0; i < g.gl_pathc; i++) {
+		if (sys_line(g.gl_pathv[i], name, buf, sizeof(buf)) != 0)
+			continue;
+		p = strncasecmp(buf, "0x", 2) == 0 ? buf + 2 : buf;
+		if (*p == '\0' || strlen(p) > 8 ||
+		    strspn(p, "0123456789abcdefABCDEF") != strlen(p))
+			continue;
+		id = strtoul(p, &end, 16);
+		if (*end == '\0')
+			ssid_add(ssid, k, max, id);
+	}
+	globfree(&g);
+}
+
 int
 firmware_ssids(const char *sys, char (*ssid)[FIRMWARE_SSID_LEN], int max)
 {
 	char		**dev;
 	size_t		 ndev, i;
 	unsigned int	 v, d, sv, sd, bc, sc;
-	int		 j, k = 0;
+	int		 k = 0;
 
 	if (dev_aliases(sys, &dev, &ndev) != 0)
 		return (0);
 	for (i = 0; i < ndev; i++) {
 		if (sscanf(dev[i], "pci:v%8xd%8xsv%8xsd%8xbc%2xsc%2x", &v, &d,
 		    &sv, &sd, &bc, &sc) != 6 || bc != 0x04 ||
-		    (sc != 0x01 && sc != 0x03) || sv == 0 || sv > 0xfffe ||
-		    sd > 0xffff)
+		    (sc != 0x01 && sc != 0x03) || sv > 0xffff || sd > 0xffff)
 			continue;
-		for (j = 0; j < k; j++)
-			if (strtoul(ssid[j], NULL, 16) == (sv << 16 | sd))
-				break;
-		if (j == k && k < max)
-			(void)snprintf(ssid[k++], FIRMWARE_SSID_LEN, "%04x%04x",
-			    sv, sd);
+		ssid_add(ssid, &k, max, (unsigned long)sv << 16 | sd);
 	}
 	while (ndev > 0)
 		free(dev[--ndev]);
 	free(dev);
+	/* An amp's own (its _SUB), then an HD Audio codec's. */
+	ssid_files(sys, "bus/acpi/devices/*", "sub", ssid, &k, max);
+	ssid_files(sys, "bus/hdaudio/devices/*", "subsystem_id", ssid, &k,
+	    max);
 	return (k);
 }
 
@@ -524,9 +572,7 @@ fw_open(int rootfd, const char *rel)
  * box's are taken.  The generic DSP firmware, which holds none, is taken
  * too: an amp with no tuning of its own falls back to it.  A TAS2781's
  * TAS2XXX tuning is one model's too (tas_model); it has no generic one.
- * 1 when it is, else 0.  XXX: the subsystem id is the PCI sound
- * function's; an amp whose ACPI _SUB differs plays on the generic
- * firmware, untuned, or a TAS2781 on none.
+ * 1 when it is, else 0.
  */
 /*
  * A TAS2781 tuning's model, id the name past "TAS2XXX": one of this

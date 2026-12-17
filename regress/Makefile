@@ -867,6 +867,7 @@ $(B)/prompt_drive: prompt_drive.c $(APPLIANCE_SRCS) ../installer/appliance.h ../
 	$(cmd_cc)
 
 $(B)/test_firmware: ../installer/firmware.c ../lib/libsession/beneath.c \
+    ../lib/libsession/sysfs.c ../lib/libsession/sysfs.h \
     ../installer/execute.c $(LIBKEYS) \
     $(LIBCOMPAT) ../installer/firmware.h ../installer/install.h
 $(B)/test_firmware: private CFLAGS += -D_GNU_SOURCE
