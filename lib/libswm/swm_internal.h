@@ -315,6 +315,7 @@ struct swm_session {
 	char			*kernel;
 	char			*initrd;
 	char			*disk;
+	char			*verity;	/* a shape's disk's root hash */
 	struct swm_session_mount mounts[SWM_SESSION_MOUNTS_MAX];
 	int			 nmounts;
 	char			*envp[SWM_SESSION_ENV_MAX];
@@ -368,6 +369,7 @@ enum {
 	SWM_S_SESSION_KERNEL,
 	SWM_S_SESSION_INITRD,
 	SWM_S_SESSION_DISK,
+	SWM_S_SESSION_VERITY,
 	SWM_S_SESSION_UID,
 	SWM_S_SESSION_SHARE,
 	SWM_S_SESSION_CLASS,

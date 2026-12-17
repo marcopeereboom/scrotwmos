@@ -1546,6 +1546,21 @@ A VM's initramfs, with
 .Ic session_kernel .
 .It Ic session_disk Ns Bq Ar s
 A VM's disk, which the guest makes its root.
+.It Ic session_verity Ns Bq Ar s
+A disposable's disk's pin: the root hash, 64 hex digits, of the
+dm-verity tree past its first 32 GiB, sha256, with no salt.
+A disposable with a
+.Ic session_disk
+or
+.Ic session_image
+must have one, and no other session takes one.
+The monitor reads the disk only through that tree.
+A start whose first block does not hash to the pin is refused, logged,
+and raised as alert
+.Li #01040001 ;
+a block changed later reads as an I/O error in the guest.
+.Xr swmtool 8
+lays the tree and writes the pin when it makes or updates the image.
 .It Ic session_ram Ns Bq Ar s
 A VM's memory, in bytes or with a
 .Cm K ,
@@ -1637,8 +1652,9 @@ with no IP stack when its network is
 It takes no
 .Ic session_share :
 it never sees its owner's files.
-Its disk is read-only: what it writes is kept in its memory and ends
-with it.
+Its disk is read-only, read through its
+.Ic session_verity :
+what it writes is kept in its memory and ends with it.
 On byol that memory can go to the host's swap, as any process's can;
 the kernel zeroes each page before another process gets it.
 It ends with its session, and a second after its program ends and its

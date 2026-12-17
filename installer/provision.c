@@ -153,6 +153,10 @@ struct prov_keys {
 	size_t			nimg;		/* images made in the store */
 	char			imgmap[PROVISION_MAPNAME_MAX];
 	char			imgmnt[sizeof(PROVISION_MNT_TEMPLATE)];
+	/* Each shape image's root hash, by its index; each world's configs. */
+	char			pin[PROVISION_IMAGES_MAX]
+				    [SESSION_VERITY_HEX + 1];
+	int			sealed[PROV_WORLDS_MAX];
 };
 
 /* Hex-encode n bytes into out (out must hold n*2 + 1). */
@@ -838,16 +842,18 @@ luks_format(const uint8_t *vkey, size_t vlen, const char *dev,
 
 /*
  * dev LUKS2 under k->vkey (luks_format; k->vkey wiped once it is copied
- * there), opened as name and an xfs laid in it.  With a label, the xfs
- * carries it too (swmdata, which the dom0 finds by it).  Once open, name
+ * there), opened as name and an xfs laid in it, fs bytes of it (0: all).
+ * With a label, the xfs carries it too (swmdata, which the dom0 finds
+ * by it).  Once open, name
  * goes in held: the mapping's one owner, prov_keys, closes it
  * (map_close), on success or failure.  0, or -1.
  */
 static int
 luks_make(struct prov_keys *k, const char *dev, const char *label,
-    const char *name, char *held)
+    uint64_t fs, const char *name, char *held)
 {
 	char	 mapper[sizeof("/dev/mapper/") - 1 + PROVISION_MAPNAME_MAX];
+	char	 size[32];
 	int	 rc = -1, fmt;
 
 	(void)snprintf(mapper, sizeof(mapper), "/dev/mapper/%s", name);
@@ -867,7 +873,7 @@ luks_make(struct prov_keys *k, const char *dev, const char *label,
 	/* The passphrase's last use was the open. */
 	explicit_bzero(k->slot_hex, sizeof(k->slot_hex));
 	{
-		const char	*av[10];
+		const char	*av[12];
 		size_t		 n = 0;
 
 		av[n++] = "mkfs.xfs";
@@ -879,6 +885,12 @@ luks_make(struct prov_keys *k, const char *dev, const char *label,
 		if (label != NULL) {
 			av[n++] = "-L";
 			av[n++] = label;
+		}
+		if (fs != 0) {
+			(void)snprintf(size, sizeof(size), "size=%llu",
+			    (unsigned long long)fs);
+			av[n++] = "-d";
+			av[n++] = size;
 		}
 		av[n++] = mapper;
 		av[n] = NULL;
@@ -893,7 +905,7 @@ out:
 }
 
 /*
- * Mount the xfs on mapper at a fresh directory on /tmp
+ * Mount the xfs on mapper, by flags, at a fresh directory on /tmp
  * (mkdtemp, 0700), its path into mnt, which holds PROVISION_MNT_TEMPLATE.
  * The mount is in the caller's namespace: the directory's 0700 guards the
  * path to it.  0, or -1 with mnt "" and nothing left behind.
@@ -1175,18 +1187,66 @@ provision_image_bad(const uint8_t *release_pk, const uint8_t *img,
 }
 
 /*
+ * Slot s of world w's config as it is sealed: its dom0.conf, then the
+ * pin of each of the world's shapes, pin[] by image (NULL: a pin's
+ * length of zeros, what slot_ok sizes).  Its length in *len; the text,
+ * the caller's to wipe and free, or NULL said: a shape not made.
+ */
+static char *
+slot_conf_pinned(const struct prov_install *in, size_t w,
+    const struct prov_slot *s, char pin[][SESSION_VERITY_HEX + 1], size_t *len)
+{
+	char	 zeros[SESSION_VERITY_HEX + 1], *conf = NULL;
+	size_t	 j;
+	FILE	*f;
+	int	 bad;
+
+	(void)memset(zeros, '0', SESSION_VERITY_HEX);
+	zeros[SESSION_VERITY_HEX] = '\0';
+	if ((f = open_memstream(&conf, len)) == NULL) {
+		warn("open_memstream");
+		return (NULL);
+	}
+	bad = fwrite(s->config.f[KEYS_CONFIG_CONF], 1,
+	    s->config.len[KEYS_CONFIG_CONF], f) !=
+	    s->config.len[KEYS_CONFIG_CONF];
+	for (j = 0; j < in->nimage; j++) {
+		if (in->images[j].world != w || in->images[j].shape == NULL)
+			continue;
+		if (pin != NULL && pin[j][0] == '\0') {
+			warnx("provision: shape %s not made",
+			    in->images[j].shape);
+			bad = 1;
+		}
+		provision_pin_line(f, in->images[j].shape, pin != NULL ?
+		    pin[j] : zeros);
+	}
+	if (fclose(f) != 0 || bad) {
+		warnx("provision: config not made");
+		if (conf != NULL)
+			explicit_bzero(conf, *len);
+		free(conf);
+		return (NULL);
+	}
+	return (conf);
+}
+
+/*
  * One slot, checked before any key exists.  Name the world and slot by
  * index, never the username: it is untrusted and could carry escapes.  pt
  * is KEYS_CONFIG_MAX of scratch the config is built into, to check it;
  * kbd, the layout its password is typed in (provision_pass_bad).
  */
 static int
-slot_ok(const struct prov_slot *s, size_t w, size_t i,
-    const uint8_t *release_pk, const char *kbd, uint8_t *pt)
+slot_ok(const struct prov_install *in, size_t w, size_t i,
+    const char *kbd, uint8_t *pt)
 {
-	struct keys_image_hdr	h;
-	struct keys_config	cf;
+	const struct prov_slot	*s = &in->worlds[w].slot[i];
+	struct keys_image_hdr	 h;
+	struct keys_config	 cf;
 	const char		*why;
+	char			*conf;
+	size_t			 len, n;
 
 	/* A world the stub cannot type is a world that cannot boot. */
 	if (s->user == NULL ||
@@ -1199,16 +1259,23 @@ slot_ok(const struct prov_slot *s, size_t w, size_t i,
 		warnx("provision: world %zu slot %zu: password: %s", w, i, why);
 		return (0);
 	}
-	if ((why = provision_image_bad(release_pk, s->image, s->imagelen,
+	if ((why = provision_image_bad(in->release_pk, s->image, s->imagelen,
 	    &h, KEYS_HANDOFF_VERSION)) != NULL) {
 		warnx("provision: world %zu slot %zu: %s", w, i, why);
 		return (0);
 	}
-	/* The config the stub would refuse is refused here. */
+	/* The config the stub would refuse, its shapes' pins in, refused. */
+	if ((conf = slot_conf_pinned(in, w, s, NULL, &len)) == NULL)
+		return (0);
 	cf = s->config;
+	cf.f[KEYS_CONFIG_CONF] = (const uint8_t *)conf;
+	cf.len[KEYS_CONFIG_CONF] = len;
 	cf.f[KEYS_CONFIG_FW] = NULL;
 	cf.len[KEYS_CONFIG_FW] = 0;
-	if (provision_config(&cf, s->image, s->imagelen, pt) == 0) {
+	n = provision_config(&cf, s->image, s->imagelen, pt);
+	explicit_bzero(conf, len);
+	free(conf);
+	if (n == 0) {
 		warnx("provision: world %zu slot %zu: config stub would "
 		    "refuse", w, i);
 		return (0);
@@ -1340,8 +1407,7 @@ install_ok(const struct prov_install *in, uint8_t *pt)
 				    KEYS_MAX_SLOTS);
 				return (0);
 			}
-			if (!slot_ok(&in->worlds[w].slot[i], w, i,
-			    in->release_pk, in->wrap != NULL ?
+			if (!slot_ok(in, w, i, in->wrap != NULL ?
 			    in->wrap->layout : in->kbd, pt))
 				return (0);
 			user[nslot++] = in->worlds[w].slot[i].user;
@@ -1937,7 +2003,8 @@ place_blobs(struct prov_keys *k, const struct prov_install *in)
  * name, it reaches the directory this call made and opened.  Its
  * mapping and mount are k's (imgmap, imgmnt); on failure keys_done
  * closes them.  It mounts nosuid and nodev, not noexec: a fill may
- * chroot into the root it lays.  0, or -1.
+ * chroot into the root it lays.  A shape's tree is laid once it is
+ * filled and unmounted, its root hash into k->pin[idx].  0, or -1.
  */
 static int
 make_image(struct prov_keys *k, const struct prov_install *in, size_t idx)
@@ -1948,10 +2015,15 @@ make_image(struct prov_keys *k, const struct prov_install *in, size_t idx)
 	char			 mapper[sizeof("/dev/mapper/") - 1 +
 				    PROVISION_MAPNAME_MAX];
 	char			*path;
+	uint64_t		 bytes;
 	int			 rc = -1;
 
-	if (alloc_image(k->storefd, label, im->bytes != 0 ? im->bytes :
-	    PROVISION_IMAGE_DEFAULT_BYTES) != 0)
+	if (im->shape != NULL)
+		bytes = PROVISION_SHAPE_BYTES;
+	else
+		bytes = im->bytes != 0 ? im->bytes :
+		    PROVISION_IMAGE_DEFAULT_BYTES;
+	if (alloc_image(k->storefd, label, bytes) != 0)
 		goto fail;
 	k->nimg++;
 	if (asprintf(&path, "/proc/%ld/fd/%d/%s", (long)getpid(), k->storefd,
@@ -1970,10 +2042,15 @@ make_image(struct prov_keys *k, const struct prov_install *in, size_t idx)
 		warnx("keys_data_key");
 		goto out;
 	}
-	if (luks_make(k, path, NULL, name, k->imgmap) != 0)
+	if (luks_make(k, path, NULL, im->shape != NULL ? SESSION_SHAPE_BYTES :
+	    0, name, k->imgmap) != 0)
 		goto out;
 	if (im->fill != NULL && (mount_private(mapper, MS_NOSUID | MS_NODEV,
 	    k->imgmnt) != 0 || fill_image(in, idx, k->imgmnt) != 0))
+		goto out;
+	if (im->tree && (unmount_private(k->imgmnt, 0) != 0 ||
+	    provision_shape_verity(mapper, k->pin[idx],
+	    sizeof(k->pin[idx])) != 0))
 		goto out;
 	rc = provision_image_close(k->imgmnt, k->imgmap, 0);
 out:
@@ -1990,18 +2067,20 @@ fail:
 
 /*
  * The one image in says made in the store with k's keys, which are
- * done with after; and gone again when it was not made.  make_image's
- * status.
+ * done with after; and gone again when it was not made.  A shape's root
+ * hash into verity.  make_image's status.
  */
 static int
 image_one(struct prov_keys *k, int storefd, const struct prov_install *in,
-    const char *label)
+    const char *label, char *verity)
 {
 	int	rc;
 
 	k->storefd = storefd;
 	rc = make_image(k, in, 0);
 	k->storefd = -1;	/* the caller's */
+	if (rc == 0 && in->images[0].tree)
+		(void)strlcpy(verity, k->pin[0], SESSION_VERITY_HEX + 1);
 	keys_done(k, rc != 0);
 	if (rc != 0)
 		(void)unlinkat(storefd, label, 0);	/* a random name */
@@ -2013,7 +2092,7 @@ provision_share(int storefd, const char *label, uint64_t bytes,
     uint8_t pt[KEYS_SHARE_BLOB_LEN], const char *const *fill)
 {
 	struct prov_image	 im = { 0, label, 0, 1, bytes /
-	    PROVISION_SECTOR_BYTES * PROVISION_SECTOR_BYTES, fill, 0 };
+	    PROVISION_SECTOR_BYTES * PROVISION_SECTOR_BYTES, fill, 0, NULL, 0 };
 	struct prov_install	 in = { .images = &im, .nimage = 1 };
 	struct prov_keys	*k;
 
@@ -2021,16 +2100,17 @@ provision_share(int storefd, const char *label, uint64_t bytes,
 		return (-1);
 	memcpy(pt + KEYS_SHARE_KEY_LEN, label, strlen(label));
 	memcpy(k->share[0], pt, KEYS_SHARE_KEY_LEN);	/* im is world 0 */
-	return (image_one(k, storefd, &in, label));
+	return (image_one(k, storefd, &in, label, NULL));
 }
 
 int
 provision_image_make(int storefd, const uint8_t master[KEYS_MASTER_LEN],
     const uint8_t *home, const char *label, uint64_t bytes,
-    const char *const *fill)
+    const char *const *fill, const char *shape, char *verity)
 {
 	struct prov_image	 im = { 0, label, home != NULL, 0, bytes /
-	    PROVISION_SECTOR_BYTES * PROVISION_SECTOR_BYTES, fill, 0 };
+	    PROVISION_SECTOR_BYTES * PROVISION_SECTOR_BYTES, fill, 0, shape,
+	    verity != NULL };
 	struct prov_install	 in = { .images = &im, .nimage = 1 };
 	struct prov_keys	*k;
 
@@ -2039,12 +2119,99 @@ provision_image_make(int storefd, const uint8_t master[KEYS_MASTER_LEN],
 	memcpy(k->master[0], master, KEYS_MASTER_LEN);
 	if (home != NULL)
 		memcpy(k->home[0], home, KEYS_HOME_KEY_LEN);
-	return (image_one(k, storefd, &in, label));
+	return (image_one(k, storefd, &in, label, verity));
+}
+
+void
+provision_pin_line(FILE *f, const char *shape, const char *root)
+{
+	fprintf(f, "session_verity[%s]\t= %s\n", shape, root);
+}
+
+int
+provision_shape_verity(const char *dev, char *root, size_t cap)
+{
+	struct stat	 st;
+	char		 dbs[32], hbs[32], blocks[32], offset[32];
+	char		 rf[sizeof("--root-hash-file=/proc//fd/") + 2 * 20];
+	int		 fd, rc = -1;
+
+	if (cap <= SESSION_VERITY_HEX) {
+		warnx("veritysetup: no room for the root hash");
+		return (-1);
+	}
+	/*
+	 * A file holds its data alone, or its data and a tree: a larger one
+	 * has data where the tree goes.  One of its data alone grows to
+	 * hold the tree.
+	 */
+	if (stat(dev, &st) != 0) {
+		warn("%s", dev);
+		return (-1);
+	}
+	if (S_ISREG(st.st_mode) &&
+	    (uint64_t)st.st_size != SESSION_SHAPE_IMAGE_BYTES) {
+		if ((uint64_t)st.st_size > SESSION_SHAPE_BYTES) {
+			warnx("%s: past a shape's data, not its tree's "
+			    "size", dev);
+			return (-1);
+		}
+		if (truncate(dev, (off_t)SESSION_SHAPE_IMAGE_BYTES) != 0) {
+			warn("%s", dev);
+			return (-1);
+		}
+	}
+	if ((fd = memfd_create("swmroot", MFD_CLOEXEC)) == -1) {
+		warn("memfd_create");
+		return (-1);
+	}
+	(void)snprintf(dbs, sizeof(dbs), "--data-block-size=%d",
+	    SESSION_VERITY_BLOCK);
+	(void)snprintf(hbs, sizeof(hbs), "--hash-block-size=%d",
+	    SESSION_VERITY_BLOCK);
+	(void)snprintf(blocks, sizeof(blocks), "--data-blocks=%llu",
+	    (unsigned long long)SESSION_SHAPE_BLOCKS);
+	(void)snprintf(offset, sizeof(offset), "--hash-offset=%llu",
+	    (unsigned long long)SESSION_SHAPE_BYTES);
+	(void)snprintf(rf, sizeof(rf), "--root-hash-file=/proc/%ld/fd/%d",
+	    (long)getpid(), fd);
+	{
+		const char *const av[] = { "veritysetup", "format",
+		    "--no-superblock", "--salt=-", "--hash=sha256", dbs, hbs,
+		    blocks, offset, rf, dev, dev, NULL };
+
+		if (run_tool("veritysetup format", av, NULL) != 0)
+			goto out;
+	}
+	if (pread(fd, root, SESSION_VERITY_HEX + 1, 0) != SESSION_VERITY_HEX) {
+		warnx("veritysetup: no root hash");
+		goto out;
+	}
+	root[SESSION_VERITY_HEX] = '\0';
+	if (!session_verity_valid(root)) {
+		warnx("veritysetup: root hash not hex");
+		goto out;
+	}
+	rc = 0;
+out:
+	(void)close(fd);
+	return (rc);
+}
+
+int
+provision_shape_seal(char *mnt, const char *map, char *root, size_t cap)
+{
+	char	mapper[sizeof("/dev/mapper/") - 1 + PROVISION_MAPNAME_MAX];
+
+	(void)snprintf(mapper, sizeof(mapper), "/dev/mapper/%s", map);
+	if (unmount_private(mnt, 0) != 0)
+		return (-1);
+	return (provision_shape_verity(mapper, root, cap));
 }
 
 int
 provision_image_open(int fd, const uint8_t master[KEYS_MASTER_LEN],
-    const char *label, char *map, char *mnt)
+    const char *label, int ro, char *map, char *mnt)
 {
 	static const uint8_t	 none[KEYS_DATA_KEY_LEN];
 	struct secret		 vk = { -1, NULL, 0, "" };
@@ -2068,7 +2235,8 @@ provision_image_open(int fd, const uint8_t master[KEYS_MASTER_LEN],
 		/* fd's file, flocked: cryptsetup's own lock would wait. */
 		const char *const	av[] = { "cryptsetup", "open", "--type",
 		    "luks2", "--disable-locks", "--volume-key-file", vk.path,
-		    path, mapper + sizeof("/dev/mapper/") - 1, NULL };
+		    path, mapper + sizeof("/dev/mapper/") - 1,
+		    ro ? "--readonly" : NULL, NULL };
 
 		rc = run_tool("cryptsetup open", av, NULL);
 	}
@@ -2077,7 +2245,8 @@ provision_image_open(int fd, const uint8_t master[KEYS_MASTER_LEN],
 		return (-1);
 	(void)strlcpy(map, mapper + sizeof("/dev/mapper/") - 1,
 	    PROVISION_MAPNAME_MAX);
-	return (mount_private(mapper, MS_NOSUID | MS_NODEV, mnt));
+	return (mount_private(mapper, MS_NOSUID | MS_NODEV |
+	    (ro ? MS_RDONLY : 0), mnt));
 }
 
 /*
@@ -2089,25 +2258,71 @@ provision_image_open(int fd, const uint8_t master[KEYS_MASTER_LEN],
 				    (in)->swmdata_dir != NULL)
 
 /*
- * The master and home key of every world with no image from index from
- * on: their last use is behind them (the blobs and keys.wrap come first),
- * so they are wiped now, not at the end -- but an add's with NIC records
- * past keys.wrap (NICS_PAST_WRAP), wiped there.
+ * World w's slots' configs sealed under its master, once: each slot's
+ * as slot_conf_pinned makes it, with fw, the firmware's digest (NULL none).
+ * pt holds KEYS_CONFIG_MAX.  0, or -1.
  */
-static void
-worlds_done(struct prov_keys *k, const struct prov_install *in, size_t from)
+static int
+world_configs(struct prov_keys *k, const struct prov_install *in, size_t w,
+    const uint8_t *fw, uint8_t *pt)
+{
+	const struct prov_world	*wo = &in->worlds[w];
+	const struct prov_slot	*s;
+	struct keys_config	 cf;
+	char			*conf;
+	size_t			 i, len, n;
+	int			 rc;
+
+	if (k->sealed[w])
+		return (0);
+	for (i = 0; i < wo->nslot; i++) {
+		s = &wo->slot[i];
+		if ((conf = slot_conf_pinned(in, w, s, k->pin, &len)) == NULL)
+			return (-1);
+		cf = s->config;
+		cf.f[KEYS_CONFIG_CONF] = (const uint8_t *)conf;
+		cf.len[KEYS_CONFIG_CONF] = len;
+		cf.f[KEYS_CONFIG_FW] = fw;
+		cf.len[KEYS_CONFIG_FW] = fw != NULL ? KEYS_CONFIG_FW_LEN : 0;
+		n = provision_config(&cf, s->image, s->imagelen, pt);
+		rc = n == 0 ? -1 : seal_blob(k, k->master[w], KEYS_BLOB_CONFIG,
+		    s->user, pt, n);
+		explicit_bzero(conf, len);
+		free(conf);
+		if (rc != 0)
+			return (-1);
+	}
+	k->sealed[w] = 1;
+	return (0);
+}
+
+/*
+ * The master and home key of every world with no image from index from
+ * on: their last use is behind them -- its configs sealed now
+ * (world_configs), its other blobs and keys.wrap come first -- so they
+ * are wiped now, not at the end; but an add's with NIC records past
+ * keys.wrap (NICS_PAST_WRAP), wiped there.  0, or -1.
+ */
+static int
+worlds_done(struct prov_keys *k, const struct prov_install *in, size_t from,
+    const uint8_t *fw, uint8_t *pt)
 {
 	size_t	w, i;
 
-	for (w = 0; w < in->nworld && !NICS_PAST_WRAP(in); w++) {
+	for (w = 0; w < in->nworld; w++) {
 		for (i = from; i < in->nimage; i++)
 			if (in->images[i].world == w)
 				break;
-		if (i == in->nimage) {
+		if (i < in->nimage)
+			continue;
+		if (world_configs(k, in, w, fw, pt) != 0)
+			return (-1);
+		if (!NICS_PAST_WRAP(in)) {
 			explicit_bzero(k->master[w], sizeof(k->master[w]));
 			explicit_bzero(k->home[w], sizeof(k->home[w]));
 		}
 	}
+	return (0);
 }
 
 /*
@@ -2133,7 +2348,8 @@ swmdata_make(struct prov_keys *k)
 	    k->swmfd);
 	memcpy(k->vkey, k->disk, sizeof(k->vkey));
 	explicit_bzero(k->disk, sizeof(k->disk));
-	if (luks_make(k, path, SESSION_SWMDATA_LABEL, name, k->swmmap) != 0 ||
+	if (luks_make(k, path, SESSION_SWMDATA_LABEL, 0, name,
+	    k->swmmap) != 0 ||
 	    mount_private(mapper, MS_NOEXEC | MS_NOSUID | MS_NODEV,
 	    k->swmmnt) != 0)
 		return (-1);
@@ -2398,11 +2614,11 @@ provision(const struct prov_install *in)
 	const struct prov_world	*wo;
 	const struct prov_slot	*s;
 	struct stat		 sb;
-	struct keys_config	 cf;
 	uint8_t			 id[KEYS_ID_LEN], *pt;
 	uint8_t			 fwdg[KEYS_CONFIG_FW_LEN];
+	const uint8_t		*fw;
 	uint8_t			 dg[KEYS_HASH_LEN];	/* the TOTP seal's */
-	size_t			 w, i, n, wlen;
+	size_t			 w, i, wlen;
 	int			 rc = -1, espfd = -1, swmfd = -1, there;
 	int			 renamed = 0, have_fw = 0, journaled = 0;
 	int			 renamed_totp = 0;
@@ -2553,8 +2769,9 @@ provision(const struct prov_install *in)
 
 	/*
 	 * The blobs, each named from its world's master: per slot the boot
-	 * image (already release-signed: the installer never holds that key)
-	 * and the config; per world the disk key, and the home key if any.
+	 * image (already release-signed: the installer never holds that key);
+	 * per world the disk key, and the home key if any.  Each slot's
+	 * config comes after the world's last image (worlds_done).
 	 * A crash from here to keys.wrap leaves blobs and no keys.wrap: not an
 	 * install, and the installer makes the ESP afresh.  A world added
 	 * leaves them, and its images, with no slot to open them: they stay.
@@ -2570,14 +2787,6 @@ provision(const struct prov_install *in)
 			s = &wo->slot[i];
 			if (seal_blob(k, k->master[w], KEYS_BLOB_BOOT,
 			    s->user, s->image, s->imagelen) != 0)
-				goto out;
-			/* The firmware this world takes, by its digest. */
-			cf = s->config;
-			cf.f[KEYS_CONFIG_FW] = have_fw ? fwdg : NULL;
-			cf.len[KEYS_CONFIG_FW] = have_fw ? sizeof(fwdg) : 0;
-			n = provision_config(&cf, s->image, s->imagelen, pt);
-			if (seal_blob(k, k->master[w], KEYS_BLOB_CONFIG,
-			    s->user, pt, n) != 0)
 				goto out;
 		}
 		if (seal_blob(k, k->master[w], KEYS_BLOB_DISK, NULL, k->disk,
@@ -2618,18 +2827,22 @@ provision(const struct prov_install *in)
 	    (k->storefd >= 0 && (share_blobs(k, in) != 0 ||
 	    place_blobs(k, in) != 0 || place_puts(k, in) != 0)))
 		goto out;
-	worlds_done(k, in, 0);
+	/* The firmware each world takes, by its digest, in its configs. */
+	fw = have_fw ? fwdg : NULL;
+	if (worlds_done(k, in, 0, fw, pt) != 0)
+		goto out;
 
 	/*
-	 * swmdata and the images in it, each under its key, each key wiped
-	 * after its last image; closed, and swmdata durable, before
+	 * swmdata and the images in it, each under its key, each world's
+	 * configs sealed and its keys wiped after its last image (its
+	 * shapes' pins in them); closed, and swmdata durable, before
 	 * keys.wrap.  With no swmdata the disk key's last use was its blobs.
 	 */
 	if (k->storefd >= 0) {
 		for (i = 0; i < in->nimage; i++) {
-			if (make_image(k, in, i) != 0)
+			if (make_image(k, in, i) != 0 ||
+			    worlds_done(k, in, i + 1, fw, pt) != 0)
 				goto out;
-			worlds_done(k, in, i + 1);
 		}
 		if (store_stamp(k, in) != 0 || (in->wrap != NULL &&
 		    fsync(k->storefd) != 0) || swmdata_close(k, 0) != 0)
@@ -2640,6 +2853,13 @@ provision(const struct prov_install *in)
 		}
 	}
 	explicit_bzero(k->disk, sizeof(k->disk));
+	/* Every config sealed, with no store too, and durable. */
+	if (worlds_done(k, in, in->nimage, fw, pt) != 0)
+		goto out;
+	if (fsync(k->espfd) != 0) {
+		warn("fsync %s", in->esp);
+		goto out;
+	}
 
 	/*
 	 * keys.wrap last: an ESP with a keys.wrap is a whole install.  A

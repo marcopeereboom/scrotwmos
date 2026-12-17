@@ -114,7 +114,8 @@ test_bus_mode_minimal(void)
 	    "serialize failed");
 	ASSERT(hdr.magic == HELPER_MAGIC_REQ, "bad magic");
 	ASSERT(hdr.version == HELPER_VERSION, "bad version");
-	ASSERT(hdr.nstrings == 9, "expected 9 strings for bus mode");
+	ASSERT(hdr.nstrings == HELPER_FIXED_STRINGS,
+	    "expected the fixed strings for bus mode");
 	ASSERT(hdr.nargv == 0, "bus mode should have nargv=0");
 
 	ASSERT(helper_req_deserialize(&hdr, strtab, strtab_len,
@@ -234,7 +235,8 @@ test_full_config(void)
 
 	ASSERT(helper_req_serialize(&in, &hdr, &strtab, &strtab_len) == 0,
 	    "serialize failed");
-	ASSERT(hdr.nstrings == 9 + 4 + 2, "expected 15 strings");
+	ASSERT(hdr.nstrings == HELPER_FIXED_STRINGS + 4 + 2,
+	    "expected the fixed strings, 4 and 2");
 	ASSERT(hdr.nmounts == 2, "nmounts");
 	ASSERT(hdr.nenvp == 2, "nenvp");
 
@@ -309,7 +311,8 @@ test_custom_mode(void)
 	ASSERT(helper_req_serialize(&in, &hdr, &strtab, &strtab_len) == 0,
 	    "serialize failed");
 	ASSERT(hdr.nargv == 3, "expected 3 argv entries");
-	ASSERT(hdr.nstrings == 9 + 3, "expected 12 strings");
+	ASSERT(hdr.nstrings == HELPER_FIXED_STRINGS + 3,
+	    "expected the fixed strings and 3");
 
 	ASSERT(helper_req_deserialize(&hdr, strtab, strtab_len,
 	    &out, errbuf, sizeof(errbuf)) == 0, errbuf);
@@ -346,9 +349,12 @@ test_empty_strings(void)
 
 	ASSERT(helper_req_serialize(&in, &hdr, &strtab, &strtab_len) == 0,
 	    "serialize failed");
-	/* Three named empty; image, home, a VM's three paths and share_dir
-	 * unnamed: nine NULs. */
-	ASSERT(hdr.str_total == 9, "9 empty strings = 9 NUL bytes");
+	/*
+	 * Three named empty; image, home, a VM's three paths, verity and
+	 * share_dir unnamed: one NUL each.
+	 */
+	ASSERT(hdr.str_total == HELPER_FIXED_STRINGS,
+	    "each empty string one NUL byte");
 
 	ASSERT(helper_req_deserialize(&hdr, strtab, strtab_len,
 	    &out, errbuf, sizeof(errbuf)) == 0, errbuf);
@@ -430,8 +436,8 @@ test_image_path(void)
 	for (i = nuls = 0; i < strtab_len; i++)
 		if (strtab[i] == '\0')
 			nuls++;
-	ASSERT(nuls == hdr.nstrings && hdr.nstrings == 9,
-	    "the table holds as many strings as the header says, 9");
+	ASSERT(nuls == hdr.nstrings && hdr.nstrings == 10,
+	    "the table holds as many strings as the header says, 10");
 	ASSERT(helper_req_deserialize(&hdr, strtab, strtab_len,
 	    &out, errbuf, sizeof(errbuf)) == 0, errbuf);
 	/* Each back in its own field: order, not just presence. */
@@ -477,7 +483,7 @@ test_max_mounts(void)
 	ASSERT(helper_req_serialize(&in, &hdr, &strtab, &strtab_len) == 0,
 	    "serialize failed");
 	ASSERT(hdr.nmounts == SESSION_MOUNTS_MAX, "nmounts");
-	ASSERT(hdr.nstrings == 9 + 2 * SESSION_MOUNTS_MAX,
+	ASSERT(hdr.nstrings == HELPER_FIXED_STRINGS + 2 * SESSION_MOUNTS_MAX,
 	    "string count");
 
 	ASSERT(helper_req_deserialize(&hdr, strtab, strtab_len,
@@ -534,18 +540,22 @@ test_vm_files(void)
 	in.kernel_path = "/boot/vmlinuz";
 	in.initrd_path = "/var/lib/swm/guest.cpio";
 	in.disk_path = "/home/u/vm.img";
+	in.verity = "0123456789abcdef0123456789abcdef"
+	    "0123456789abcdef0123456789abcdef";
 	in.kernel_fd = 7;		/* the launcher's; must not cross */
 	in.kernel_hash[0] = 'a';
 
 	ASSERT(helper_req_serialize(&in, &hdr, &strtab, &strtab_len) == 0,
 	    "serialize failed");
-	ASSERT(hdr.nstrings == 9, "expected 9 strings");
+	ASSERT(hdr.nstrings == HELPER_FIXED_STRINGS,
+	    "expected the fixed strings alone");
 	ASSERT(helper_req_deserialize(&hdr, strtab, strtab_len,
 	    &out, errbuf, sizeof(errbuf)) == 0, errbuf);
 	ASSERT_STR(out.kernel_path, "/boot/vmlinuz", "kernel_path mismatch");
 	ASSERT_STR(out.initrd_path, "/var/lib/swm/guest.cpio",
 	    "initrd_path mismatch");
 	ASSERT_STR(out.disk_path, "/home/u/vm.img", "disk_path mismatch");
+	ASSERT_STR(out.verity, in.verity, "verity mismatch");
 	ASSERT(out.kernel_fd == 0 && out.kernel_hash[0] == '\0',
 	    "descriptors and digests are the launcher's, not the wire's");
 	free(strtab);
@@ -554,12 +564,14 @@ test_vm_files(void)
 	in.kernel_path = NULL;
 	in.initrd_path = NULL;
 	in.disk_path = NULL;
+	in.verity = NULL;
 	ASSERT(helper_req_serialize(&in, &hdr, &strtab, &strtab_len) == 0,
 	    "serialize (no files) failed");
 	ASSERT(helper_req_deserialize(&hdr, strtab, strtab_len,
 	    &out, errbuf, sizeof(errbuf)) == 0, errbuf);
 	ASSERT(out.kernel_path == NULL && out.initrd_path == NULL &&
-	    out.disk_path == NULL, "absent paths must deserialize as NULL");
+	    out.disk_path == NULL && out.verity == NULL,
+	    "absent paths must deserialize as NULL");
 	free(strtab);
 
 	PASS("test_vm_files");
@@ -664,7 +676,7 @@ test_nstrings_mismatch(void)
 	    "serialize failed");
 
 	/* Claim more strings than are present. */
-	hdr.nstrings = 10;
+	hdr.nstrings = HELPER_FIXED_STRINGS + 1;
 	ASSERT(helper_req_deserialize(&hdr, strtab, strtab_len,
 	    &cfg, errbuf, sizeof(errbuf)) == -1,
 	    "nstrings mismatch should fail");

@@ -321,6 +321,39 @@ blob_write(int espfd, const uint8_t master[KEYS_MASTER_LEN], int kind,
 }
 
 /*
+ * The nslot slots' configs, each built as cfg[s] of n[s] bytes, written
+ * as user[s]'s: B, then A, the commit; a slot whose ch[s] is 0 (ch NULL:
+ * none) is as it was, and skipped.  *wrote set before the first write: a
+ * write that fails may fail past its rename, the slot changed.  0, or
+ * -1 said for what.
+ */
+static int
+configs_write(int espfd, const uint8_t master[KEYS_MASTER_LEN],
+    const char *const user[UPGRADE_SLOTS], int nslot,
+    const uint8_t cfg[UPGRADE_SLOTS][KEYS_CONFIG_MAX],
+    const size_t n[UPGRADE_SLOTS], const int ch[UPGRADE_SLOTS],
+    const char *what, int *wrote)
+{
+	int	s, first = 1;
+
+	for (s = nslot - 1; s >= UPGRADE_A; s--) {
+		if (ch != NULL && !ch[s])
+			continue;
+		*wrote = 1;
+		if (blob_write(espfd, master, KEYS_BLOB_CONFIG, user[s],
+		    cfg[s], n[s]) != 0) {
+			warnx("%s: slot %s's config is not written%s", what,
+			    slot_name[s], first ? ", or written in part: "
+			    "run it again" : "; B has the change, A does "
+			    "not: run it again");
+			return (-1);
+		}
+		first = 0;
+	}
+	return (0);
+}
+
+/*
  * The share's blob in the store sfd sealed again under master with key,
  * its image's label as it was: a restore on a new box, the share under
  * the place's key from here on.  0, or -1.
@@ -1709,9 +1742,28 @@ repo_ask(void)
 }
 
 static int	byol_roots(const char *, const char *, const char *);
+/* swmtool update's kept credentials: the roots', then each slot's. */
+#define UPGRADE_RK_SHAPES	4
+#define UPGRADE_RK_MAX		(UPGRADE_RK_SHAPES + 2 * UPGRADE_SLOTS)
+struct add_in;
+/*
+ * swmtool update's shapes made anew, pinned: the world opened by both
+ * slots' credentials, user[] and pass[] (each password wiped at its last
+ * use); each slot's config with each shape's new image and its tree's
+ * root hash, both built, then B's written, then A's, as session add
+ * commits them; wrote once one is.
+ */
+struct shapes_in {
+	const struct add_in	*in;
+	const char		*user[UPGRADE_SLOTS];
+	char			*pass[UPGRADE_SLOTS];
+	int			 nslot;		/* the logins given */
+	struct timespec		 stamp;
+	int			 wrote;
+};
 static int	update_roots(const char *, const char *, const char *,
 		    const char *, const char *, char *, char *,
-		    struct swmdata *);
+		    struct swmdata *, struct shapes_in *);
 
 /* upgrade_boot, on the ESP upgrade_mounted opened. */
 static int
@@ -2629,13 +2681,14 @@ cmd_upgrade(int argc, char **argv)
 	char			*kernp = NULL;
 	uint8_t			*stub = NULL;
 	char			 ktmp[PATH_MAX] = "";
-	char			*rk[4] = { NULL, NULL, NULL, NULL };
-	size_t			 rklen[4] = { 0, 0, 0, 0 };
+	char			*rk[UPGRADE_RK_MAX] = { NULL };
+	size_t			 rklen[UPGRADE_RK_MAX] = { 0 };
+	struct shapes_in	 si;
 	uint8_t			*img = NULL;
 	size_t			 ulen[UPGRADE_SLOTS] = { 0, 0 };
 	size_t			 plen[UPGRADE_SLOTS] = { 0, 0 };
 	size_t			 len;
-	int			 i, s, r, rc = INSTALL_EXIT_UNWRITTEN, test;
+	int			 i, s, sl, r, rc = INSTALL_EXIT_UNWRITTEN, test;
 	int			 byol = 0;
 	/* swmtool update: update-boot's, then update-root's, asked once. */
 	int			 roots = strcmp(argv[0], "update") == 0;
@@ -2750,13 +2803,16 @@ cmd_upgrade(int argc, char **argv)
 	/* The steps: update's swmdata, each slot's, its VM kernels, roots. */
 	step_begin();
 	/*
-	 * The roots' credentials, slot A's, kept apart: the boot update
-	 * wipes its own at their last use; rk[0..1] open swmdata, rk[2..3]
-	 * the roots, each wiped at its own use.
+	 * The roots' credentials, kept apart, a username then its password:
+	 * the boot update wipes its own at their last use; rk[0..1] open
+	 * swmdata, rk[2..3] the roots, slot A's; with B, rk from
+	 * UPGRADE_RK_SHAPES on each slot's, A's then B's, its shapes' pins in
+	 * each slot's config (shapes_on).  Each password wiped at its use,
+	 * each the rest at the end.
 	 */
-	for (s = 0; roots && s < 4; s++) {
-		if ((t = strdup(s % 2 ? pass[UPGRADE_A] : user[UPGRADE_A])) ==
-		    NULL) {
+	for (s = 0; roots && s < UPGRADE_RK_SHAPES + 2 * in.nslot; s++) {
+		sl = s < UPGRADE_RK_SHAPES + 2 ? UPGRADE_A : UPGRADE_B;
+		if ((t = strdup(s % 2 ? pass[sl] : user[sl])) == NULL) {
 			warn("strdup");
 			goto out;
 		}
@@ -2767,7 +2823,7 @@ cmd_upgrade(int argc, char **argv)
 	}
 	/* swmdata open before anything is written: the roots are in it. */
 	if (roots && update_roots(esp, efi, ownr, kern, repo, rk[0], rk[1],
-	    &dc) != 0)
+	    &dc, NULL) != 0)
 		goto out;
 	/* swmdata open: a change of worlds cut off taken back first. */
 	in.store = store_if_open(esp);
@@ -2779,9 +2835,16 @@ cmd_upgrade(int argc, char **argv)
 	}
 	rc = 1;		/* boot image written: a failure now is one */
 	/* Then the world's roots, opened by slot A's credentials. */
+	memset(&si, 0, sizeof(si));
+	for (s = UPGRADE_A; s < UPGRADE_SLOTS; s++) {
+		si.user[s] = rk[UPGRADE_RK_SHAPES + 2 * s];
+		si.pass[s] = rk[UPGRADE_RK_SHAPES + 2 * s + 1];
+	}
+	si.stamp = in.stamp;
+	si.nslot = in.nslot;
+	/* Fewer logins than slots: the shapes kept (roots_shapes). */
 	if (roots && update_roots(esp, efi, ownr, kern, repo, rk[2], rk[3],
-	    NULL) !=
-	    0)
+	    NULL, &si) != 0)
 		goto out;
 	rc = 0;
 out:
@@ -2797,7 +2860,7 @@ out:
 		cred_free(user[s], ulen[s]);
 		cred_free(pass[s], plen[s]);
 	}
-	for (s = 0; s < 4; s++)
+	for (s = 0; s < UPGRADE_RK_MAX; s++)
 		cred_free(rk[s], rklen[s]);
 	free(img);
 	free(stub);
@@ -4308,6 +4371,8 @@ sess_add(struct sess_in *in, int espfd, int sfd, const uint8_t *master,
 	char				*v[3] = { NULL, NULL, NULL };
 	char				*lab[UPGRADE_SLOTS + 1] = { NULL };
 	char				*slab[INSTALL_SHAPES] = { NULL };
+	char				 spin[INSTALL_SHAPES]
+					    [SESSION_VERITY_HEX + 1];
 	int				 have[INSTALL_SHAPES];
 	char				 probe[96], uid[16], lb[64];
 	char				 own[64];
@@ -4434,13 +4499,13 @@ sess_add(struct sess_in *in, int espfd, int sfd, const uint8_t *master,
 		if ((lab[t] = label_new()) == NULL ||
 		    provision_image_make(sfd, master, t < UPGRADE_SLOTS ? NULL :
 		    hb.pt, lab[t], (uint64_t)sv.f_blocks * sv.f_frsize,
-		    fill) != 0 || (made[(*nmade)++] = strdup(lab[t])) == NULL)
+		    fill, NULL, NULL) != 0 ||
+		    (made[(*nmade)++] = strdup(lab[t])) == NULL)
 			goto out;
 	}
 	/*
-	 * Each new shape's root, as the install makes it (appliance_worlds).
-	 * An update's -Syu takes it as every root of the world (conf_take),
-	 * NVIDIA's packages to the release's pin (add_xbps_run).
+	 * Each new shape's root, as the install makes it (appliance_worlds):
+	 * its tree laid, its root hash pinned in the lines below.
 	 */
 	for (j = 0; (d = answer_shape_def(j)) != NULL; j++) {
 		if (got[j].name == NULL)
@@ -4451,8 +4516,8 @@ sess_add(struct sess_in *in, int espfd, int sfd, const uint8_t *master,
 		printf("disposable %s: root image, made and filled\n",
 		    d->name);
 		if ((slab[j] = label_new()) == NULL ||
-		    provision_image_make(sfd, master, NULL, slab[j],
-		    (uint64_t)sv.f_blocks * sv.f_frsize, fill) != 0 ||
+		    provision_image_make(sfd, master, NULL, slab[j], 0, fill,
+		    d->name, spin[j]) != 0 ||
 		    (made[(*nmade)++] = strdup(slab[j])) == NULL)
 			goto out;
 	}
@@ -4471,7 +4536,7 @@ sess_add(struct sess_in *in, int espfd, int sfd, const uint8_t *master,
 		for (j = 0; (d = answer_shape_def(j)) != NULL; j++)
 			if (got[j].name != NULL)
 				appliance_shape_lines(f, d, &got[j], slab[j],
-				    conf_networked(conf[t]));
+				    spin[j], conf_networked(conf[t]));
 		if (fclose(f) != 0) {
 			free(out);
 			goto out;
@@ -4558,6 +4623,7 @@ session_on(int espfd, void *arg)
 	char			 iso[SESSION_MAX][16], nm[SESSION_MAX][64];
 	char			 own_b[64], img[PATH_MAX], *pick, *l;
 	size_t			 n, ngone = 0, nmade = 0, i, len[UPGRADE_SLOTS];
+	size_t			 built[UPGRADE_SLOTS];
 	int			 s, vm, ns, wrote = 0, rc = -1, sfd = -1, r, y;
 
 	memset(cfg, 0, sizeof(cfg));
@@ -4696,20 +4762,20 @@ session_on(int espfd, void *arg)
 	}
 	/* Each slot's config, its boot field kept: B, then A, the commit. */
 	ts[0] = ts[1] = in->stamp;
-	wrote = 1;
-	for (s = in->nslot - 1; s >= 0; s--) {
+	for (s = 0; s < in->nslot; s++) {
 		c[s].f[KEYS_CONFIG_CONF] = (const uint8_t *)conf[s];
 		c[s].len[KEYS_CONFIG_CONF] = len[s];
-		if ((n = keys_config_build(&c[s], k->cfg[s],
-		    KEYS_CONFIG_MAX)) == 0 ||
-		    blob_write(espfd, k->master[UPGRADE_A], KEYS_BLOB_CONFIG,
-		    in->user[s], k->cfg[s], n) != 0) {
-			warnx("session: slot %s's config is not written%s",
-			    slot_name[s], s == UPGRADE_B ? "; A is as it was" :
-			    "; B has change, A does not");
+		if ((built[s] = keys_config_build(&c[s], k->cfg[s],
+		    KEYS_CONFIG_MAX)) == 0) {
+			warnx("session: slot %s's config is not made; nothing "
+			    "changed", slot_name[s]);
 			goto out;
 		}
 	}
+	if (configs_write(espfd, k->master[UPGRADE_A], in->user, in->nslot,
+	    (const uint8_t (*)[KEYS_CONFIG_MAX])k->cfg, built, NULL, "session",
+	    &wrote) != 0)
+		goto out;
 	rc = 0;
 	printf("session: written; it takes effect at next boot\n");
 	for (s = 0; s <= UPGRADE_SLOTS; s++)
@@ -4765,7 +4831,7 @@ early:
 
 static int	update_roots(const char *, const char *, const char *,
 		    const char *, const char *, char *, char *,
-		    struct swmdata *);
+		    struct swmdata *, struct shapes_in *);
 static int	byol_session(const char *, const char *, const char *,
 		    const char *, const char *, int);
 
@@ -4789,7 +4855,7 @@ store_opened(const char *esp, const char *efi, const char *user,
 	}
 	*mnt = hook(esp, "SWM_SWMDATA", SESSION_SWMDATA_ROOT,
 	    "swmdata mounts at");
-	if (update_roots(esp, efi, NULL, NULL, NULL, u, p, dc) == 0)
+	if (update_roots(esp, efi, NULL, NULL, NULL, u, p, dc, NULL) == 0)
 		store = store_on(esp);
 	explicit_bzero(p, strlen(p));
 	free(u);
@@ -5746,6 +5812,14 @@ struct add_root {
 	int		 fd;		/* flocked while it is mapped */
 	char		 map[PROVISION_MAPNAME_MAX];
 	char		 mnt[sizeof(PROVISION_MNT_TEMPLATE)];
+	/*
+	 * update's shape: its image made anew (shape_anew), the old one's
+	 * path in old ("" until then), its tree's root hash in pin once
+	 * laid (add_close_roots).
+	 */
+	int		 shape;
+	char		 old[ADD_CONF_MAX];
+	char		 pin[SESSION_VERITY_HEX + 1];
 };
 /*
  * swmtool place's place: a USB disk (dev, its file system's path), or a
@@ -5813,6 +5887,8 @@ struct add_in {
 	char		 ttdir[POINTS_DIR_MAX + 1];	/* the home's */
 	char		 ptname[PATH_MAX];	/* its point, in the store */
 	int		 update;	/* swmtool update: every package */
+	/* update's logins: shapes made anew with each slot's (shapes_pin) */
+	int		 shapes;
 	int		 unlock;	/* swmtool unlock: swmdata */
 	char		 fstab[KEYS_CONFIG_FSTAB_MAX + 1];	/* unlock's */
 	struct swmdata	*dc;		/* update's unlock: closed by update */
@@ -5902,6 +5978,81 @@ conf_take(const char *name, const char *sel, enum conf_asop op,
 	}
 	if (to != NULL && strlcpy(to, value, ADD_CONF_MAX) >= ADD_CONF_MAX)
 		to[0] = '\0';
+	return (0);
+}
+
+static int	root_take(struct add_in *, const uint8_t *, size_t,
+		    const char *);
+
+/*
+ * update's shapes among its roots: a shape's image is held to the root
+ * hash its tree has in each slot's config, so it is never updated where
+ * it is.  With a login for each of the world's slots (swmtool update,
+ * which then writes each slot's config) each is marked to be made anew
+ * (shape_anew); with fewer, or update-root, it is kept as it is, said.
+ */
+static void
+roots_shapes(struct add_in *in)
+{
+	size_t	k, n = 1;
+	int	ws;
+
+	/* A config with no count is one made before it: two slots. */
+	if ((ws = conf_slots(in->conf)) == 0)
+		ws = UPGRADE_SLOTS;
+	for (k = 1; k < in->nr; k++) {
+		if (conf_disposable(in->conf, in->r[k].sess)) {
+			if (in->shapes < ws) {
+				printf("DISPOSABLE %s: image kept; swmtool "
+				    "update with each slot's login makes it "
+				    "anew\n", in->r[k].sess);
+				continue;
+			}
+			in->r[k].shape = 1;
+		}
+		if (n != k)
+			in->r[n] = in->r[k];
+		n++;
+	}
+	in->nr = n;
+}
+
+/*
+ * Shape root k, mapped and mounted as every root is (root_take), made
+ * anew under a new label: an image as large as a shape's, no tree yet,
+ * the old root copied into it.  The old one let go, its path in old for
+ * shapes_pin to remove; the new one taken in its place, so update's
+ * packages update it as any root, and add_close_roots lays its tree.
+ * 0, or -1 said.
+ */
+static int
+shape_anew(struct add_in *in, const uint8_t *master, size_t k)
+{
+	struct add_root	*r = &in->r[k];
+	char		 src[sizeof(r->mnt) + 2], *label;
+	const char	*fill[] = { "cp", "-a", "--reflink=auto", src, NULL };
+
+	(void)snprintf(src, sizeof(src), "%s/.", r->mnt);
+	if ((label = label_new()) == NULL ||
+	    provision_image_make(in->sfd, master, NULL, label, 0, fill,
+	    r->sess, NULL) != 0) {
+		free(label);
+		return (-1);
+	}
+	if (provision_image_close(r->mnt, r->map, 0) != 0) {
+		(void)unlinkat(in->sfd, label, 0);
+		free(label);
+		return (-1);
+	}
+	(void)close(r->fd);
+	r->fd = -1;
+	(void)strlcpy(r->old, r->img, sizeof(r->old));
+	(void)snprintf(r->img, sizeof(r->img), "%s/%s", SESSION_IMAGE_ROOT,
+	    label);
+	free(label);
+	if (root_take(in, master, k, r->img + sizeof(SESSION_IMAGE_ROOT)) != 0)
+		return (-1);
+	printf("DISPOSABLE %s: image made anew\n", r->sess);
 	return (0);
 }
 
@@ -6084,7 +6235,7 @@ add_kernels_on(struct add_in *in, const uint8_t *master)
 	    O_CLOEXEC)) < 0 && errno == ENOENT) {
 		if (fstatvfs(in->sfd, &sv) != 0 || provision_image_make(in->sfd,
 		    master, NULL, label, (uint64_t)sv.f_blocks * sv.f_frsize,
-		    NULL) != 0)
+		    NULL, NULL, NULL) != 0)
 			return (-1);
 		in->kr.fd = openat(in->sfd, label, O_RDWR | O_NOFOLLOW |
 		    O_CLOEXEC);
@@ -6093,8 +6244,8 @@ add_kernels_on(struct add_in *in, const uint8_t *master)
 		warn("update: kernel store: not in store, or in use");
 		return (-1);
 	}
-	return (provision_image_open(in->kr.fd, master, label, in->kr.map,
-	    in->kr.mnt));
+	return (provision_image_open(in->kr.fd, master, label, 0,
+	    in->kr.map, in->kr.mnt));
 }
 
 /*
@@ -6504,21 +6655,26 @@ root_refill(struct add_in *in, const uint8_t *master,
 
 /*
  * Root k of in, label, flocked (as a session maps it: one in use is
- * refused) and mapped and mounted.  0, or -1 said.
+ * refused) and mapped and mounted.  A shape's image under its pin, the
+ * one shape_anew copies from, read-only: its bytes stay the pinned
+ * ones whatever the update does after.  0, or -1 said.
  */
 static int
 root_take(struct add_in *in, const uint8_t *master, size_t k,
     const char *label)
 {
-	if ((in->r[k].fd = openat(in->sfd, label, O_RDWR | O_NOFOLLOW |
-	    O_CLOEXEC)) < 0 || flock(in->r[k].fd, LOCK_EX | LOCK_NB) != 0) {
+	int	ro = in->r[k].shape && in->r[k].old[0] == '\0';
+
+	if ((in->r[k].fd = openat(in->sfd, label, (ro ? O_RDONLY : O_RDWR) |
+	    O_NOFOLLOW | O_CLOEXEC)) < 0 ||
+	    flock(in->r[k].fd, LOCK_EX | LOCK_NB) != 0) {
 		if (in->nr > 1)
 			warn("add: root %zu: not in store, or in use", k + 1);
 		else
 			warn("add: root: not in store, or in use");
 		return (-1);
 	}
-	return (provision_image_open(in->r[k].fd, master, label,
+	return (provision_image_open(in->r[k].fd, master, label, ro,
 	    in->r[k].map, in->r[k].mnt) != 0 ? -1 : 0);
 }
 
@@ -6602,6 +6758,26 @@ add_on(int espfd, void *arg)
 	if (in->update && (in->conf = strndup((const char *)
 	    c.f[KEYS_CONFIG_CONF], c.len[KEYS_CONFIG_CONF])) == NULL)
 		goto out;
+	if (in->update)
+		roots_shapes(in);
+	/*
+	 * A disposable's image is held to its pin: written by update alone
+	 * (shape_anew), never by add or open --rw, which would change the
+	 * bytes the pin names.
+	 */
+	if (in->sess != NULL && !in->update && (!in->open || in->rw)) {
+		char	*t = strndup((const char *)c.f[KEYS_CONFIG_CONF],
+		    c.len[KEYS_CONFIG_CONF]);
+		int	 d = t != NULL && conf_disposable(t, in->sess);
+
+		free(t);
+		if (d) {
+			warnx("%s: %s is a disposable: its image is held to "
+			    "its pin; swmtool update makes it anew",
+			    in->open ? "open --rw" : "add", in->sess);
+			goto out;
+		}
+	}
 	blob_free(&cfg);
 	explicit_bzero(in->user, strlen(in->user));
 	if (in->sess != NULL && in->img[0] == '\0') {
@@ -6699,6 +6875,9 @@ add_on(int espfd, void *arg)
 		    root_take(in, master, k, label) != 0)
 			goto out;
 	}
+	for (k = 0; k < in->nr; k++)
+		if (in->r[k].shape && shape_anew(in, master, k) != 0)
+			goto out;
 	if (in->update && (add_kernels_on(in, master) != 0 ||
 	    add_nics_on(in, master) != 0))
 		goto out;
@@ -7415,7 +7594,7 @@ share_on(int espfd, void *arg)
 	const char		*fill[] = { NULL, "fill", "share", gid, NULL };
 	size_t			 n[UPGRADE_SLOTS];
 	int			 ch[UPGRADE_SLOTS];
-	int			 s, t, sfd = -1, wrote = 0, rc = -1;
+	int			 s, t, sfd = -1, made = 0, wrote = 0, rc = -1;
 
 	memset(cfg, 0, sizeof(cfg));
 	ts[0] = ts[1] = in->stamp;
@@ -7458,21 +7637,20 @@ share_on(int espfd, void *arg)
 		warnx("share: share is not made");
 		goto out;
 	}
-	wrote = 1;
+	made = 1;
 	if (!s && blob_write(sfd, m, KEYS_BLOB_SHARE, NULL, k->pt,
-	    KEYS_SHARE_BLOB_LEN) != 0)
-		goto said;
-	for (t = UPGRADE_B; t >= UPGRADE_A; t--)
-		if (ch[t] && blob_write(espfd, m, KEYS_BLOB_CONFIG,
-		    in->user[t], k->w.cfg[t], n[t]) != 0)
-			goto said;
+	    KEYS_SHARE_BLOB_LEN) != 0) {
+		warnx("share: world is not written whole");
+		goto out;
+	}
+	if (configs_write(espfd, m, (const char *const *)in->user,
+	    UPGRADE_SLOTS, (const uint8_t (*)[KEYS_CONFIG_MAX])k->w.cfg, n, ch,
+	    "share", &wrote) != 0)
+		goto out;
 	explicit_bzero(m, KEYS_MASTER_LEN);	/* its last use */
 	rc = 0;
-said:
-	if (rc != 0)
-		warnx("share: world is not written whole");
 out:
-	if ((wrote && appliance_esp_close(espfd, ts, 0) != 0) ||
+	if (((made || wrote) && appliance_esp_close(espfd, ts, 0) != 0) ||
 	    (sfd >= 0 && session_store_stamp(sfd) != 0)) {
 		warnx("share: ESP's times, twin or store's times: "
 		    "not done");
@@ -7593,11 +7771,12 @@ add_repo_refresh(struct add_in *in, const char *mnt)
 }
 
 /*
- * Every root add_on mapped, closed: plain, else detached; the store given
- * its one time.  0, or 1 said; a root left mapped ends swmtool.
+ * Every root add_on mapped, closed: plain, else detached; with ok, each
+ * shape made anew its tree laid first; the store given its one time.  0,
+ * or 1 said; a root left mapped ends swmtool.
  */
 static int
-add_close_roots(struct add_in *in)
+add_close_roots(struct add_in *in, int ok)
 {
 	char		 dm[sizeof("/dev/mapper/") + PROVISION_MAPNAME_MAX];
 	struct add_root	*r;
@@ -7607,6 +7786,11 @@ add_close_roots(struct add_in *in)
 	/* Every root, then update's kernel store, r[nr]'s place. */
 	for (k = 0; k <= in->nr; k++) {
 		r = k < in->nr ? &in->r[k] : &in->kr;
+		/* A shape made anew: its tree laid before its mapping goes. */
+		if (ok && r->old[0] != '\0' && r->map[0] != '\0' &&
+		    provision_shape_seal(r->mnt, r->map, r->pin,
+		    sizeof(r->pin)) != 0)
+			rc = 1;
 		(void)snprintf(dm, sizeof(dm), "%s%s", r->map[0] != '\0' ?
 		    "/dev/mapper/" : "", r->map);
 		if (provision_image_close(r->mnt, r->map, 0) != 0 &&
@@ -7683,16 +7867,163 @@ add_roots(struct add_in *in, const char *esp, const char *efi)
 		if (rc != 0 && in->update)
 			step_fail("root %zu", n + 1);
 	}
-	if (add_close_roots(in) != 0)
+	if (add_close_roots(in, rc == 0) != 0)
 		rc = 1;
 	provision_release(&sig);
+	return (rc);
+}
+
+/* In pages of their own: the world's keys, a conf. */
+struct shapes_keys {
+	struct upgrade_keys	w;
+	char			conf[KEYS_CONFIG_CONF_MAX];
+};
+
+/* Slot config c with each shape of in made anew: its image, its pin. */
+static size_t
+shapes_config(const struct add_in *in, struct keys_config *c, char *conf,
+    uint8_t *out)
+{
+	const struct add_root	*r;
+	char			*t;
+	size_t			 k, n = 0;
+
+	t = strndup((const char *)c->f[KEYS_CONFIG_CONF],
+	    c->len[KEYS_CONFIG_CONF]);
+	for (k = 0; t != NULL && k < in->nr; k++) {
+		r = &in->r[k];
+		if (r->old[0] == '\0')
+			continue;
+		if ((t = conf_edit(t, "session_image", r->sess, "",
+		    r->img)) != NULL)
+			t = conf_edit(t, "session_verity", r->sess, "",
+			    r->pin);
+	}
+	if (t != NULL && (n = strlen(t)) < KEYS_CONFIG_CONF_MAX) {
+		memcpy(conf, t, n);
+		c->f[KEYS_CONFIG_CONF] = (uint8_t *)conf;
+		c->len[KEYS_CONFIG_CONF] = n;
+		n = keys_config_build(c, out, KEYS_CONFIG_MAX);
+	} else
+		n = 0;
+	if (t != NULL) {
+		explicit_bzero(t, strlen(t));
+		free(t);
+	}
+	return (n);
+}
+
+/* On the ESP, locked: each slot's config pinned (shapes_in).  0, or -1. */
+static int
+shapes_on(int espfd, void *arg)
+{
+	struct shapes_in	*si = arg;
+	struct shapes_keys	*k = NULL;
+	struct upgrade_blob	 cfg[UPGRADE_SLOTS];
+	struct keys_config	 c[UPGRADE_SLOTS];
+	struct timespec		 ts[2];
+	uint8_t			*m;
+	size_t			 n[UPGRADE_SLOTS];
+	int			 s, rc = -1;
+
+	memset(cfg, 0, sizeof(cfg));
+	ts[0] = ts[1] = si->stamp;
+	if (stamp_bad(&si->stamp) || update_lock(espfd) != 0)
+		goto early;
+	if ((k = provision_pages(sizeof(*k), "world's keys")) == NULL)
+		goto out;
+	m = k->w.master[UPGRADE_A];
+	if (world_open(espfd, si->user, si->pass, si->nslot, &k->w) != 0 ||
+	    configs_open(espfd, m, si->user, si->nslot, cfg, c) != 0) {
+		warnx("update: world: refused; shapes not pinned");
+		goto out;
+	}
+	for (s = 0; s < si->nslot; s++)
+		if ((n[s] = shapes_config(si->in, &c[s], k->conf,
+		    k->w.cfg[s])) == 0) {
+			warnx("update: slot %s's config: not made",
+			    slot_name[s]);
+			goto out;
+		}
+	if (configs_write(espfd, m, si->user, si->nslot,
+	    (const uint8_t (*)[KEYS_CONFIG_MAX])k->w.cfg, n, NULL,
+	    "update: disposables' pins", &si->wrote) != 0)
+		goto out;
+	rc = 0;
+out:
+	if (si->wrote && appliance_esp_close(espfd, ts, 0) != 0) {
+		warnx("update: ESP's times or twin: not done");
+		rc = -1;
+	}
+	for (s = 0; s < UPGRADE_SLOTS; s++)
+		blob_free(&cfg[s]);
+	explicit_bzero(c, sizeof(c));
+	if (k != NULL)
+		provision_pages_free(k, sizeof(*k));
+early:
+	update_unlock(espfd);
+	return (rc);
+}
+
+/*
+ * The shapes in made anew, after its roots: with ok, each pinned in both
+ * slots' configs (shapes_on).  The world is not running (update refuses
+ * an open swmdata), so with both written the old images go; with none
+ * written the new ones go; with B's alone both stay, each named by a
+ * slot.  0, or 1 said.
+ */
+static int
+shapes_pin(const char *esp, const char *efi, const struct add_in *in,
+    struct shapes_in *si, int ok)
+{
+	const struct add_root	*r;
+	struct prov_sig		 sig;
+	size_t			 k;
+	int			 sfd, any = 0, rc = 1;
+
+	for (k = 0; k < in->nr; k++)
+		any |= in->r[k].old[0] != '\0';
+	if (!any)
+		return (ok ? 0 : 1);
+	if ((sfd = open(in->store, O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+	    O_CLOEXEC)) < 0) {
+		warn("update: store");
+		return (1);
+	}
+	if (provision_hold(&sig) != 0) {
+		(void)close(sfd);
+		return (1);
+	}
+	si->wrote = 0;
+	if (ok) {
+		step_next("Pinning disposables' images");
+		si->in = in;
+		rc = upgrade_mounted(esp, efi, shapes_on, si) != 0;
+		si->in = NULL;
+	}
+	for (k = 0; (!rc || !si->wrote) && k < in->nr; k++) {
+		r = &in->r[k];
+		if (r->old[0] == '\0')
+			continue;
+		if (unlinkat(sfd, (rc ? r->img : r->old) +
+		    sizeof(SESSION_IMAGE_ROOT), 0) != 0)
+			warn("update: disposable %s's %s image", r->sess,
+			    rc ? "new" : "old");
+	}
+	if (session_store_stamp(sfd) != 0)
+		rc = 1;
+	provision_release(&sig);
+	(void)close(sfd);
+	if (rc && ok)
+		step_fail("disposables' images");
 	return (rc);
 }
 
 /*
  * swmtool update's roots, after its boot image: update-root's, the world
  * user and pass open (kept as cred_keep keeps them, the originals wiped),
- * with the worlds' repo own, the VM kernels kernels and repo.  With dc,
+ * with the worlds' repo own, the VM kernels kernels and repo, each shape
+ * made anew and pinned by si (NULL: none, the shapes kept).  With dc,
  * before the boot image: swmdata opened by them as swmtool unlock opens
  * it, on the ESP's disk, its mapping in *dc for update to close.  0, or
  * 1, said.
@@ -7700,7 +8031,7 @@ add_roots(struct add_in *in, const char *esp, const char *efi)
 static int
 update_roots(const char *esp, const char *efi, const char *own,
     const char *kernels, const char *repo, char *user, char *pass,
-    struct swmdata *dc)
+    struct swmdata *dc, struct shapes_in *si)
 {
 	static char *const	 none[] = { NULL };
 	struct add_in		 in;
@@ -7730,8 +8061,12 @@ update_roots(const char *esp, const char *efi, const char *own,
 	    provision_hold(&sig) == 0) {
 		rc = add_unlock(&in, esp, efi);
 		provision_release(&sig);
-	} else if (in.pass != NULL && !unlock)
+	} else if (in.pass != NULL && !unlock) {
+		in.shapes = si != NULL ? si->nslot : 0;
 		rc = add_roots(&in, esp, efi);
+		if (si != NULL)
+			rc |= shapes_pin(esp, efi, &in, si, rc == 0);
+	}
 	cred_free(in.user, ulen);
 	cred_free(in.pass, plen);
 	return (rc);
@@ -7858,20 +8193,193 @@ byol_root_xbps(const char *esp, const char *target, const char *own,
 }
 
 /*
+ * Shape nm's image at at, its tree laid (provision_shape_verity) and on
+ * the disk, then its root hash pinned in *conf's session_verity[nm], the
+ * last step: a pin never names a tree not there.  0; or -1 said, *conf
+ * as it was, or NULL when the edit had no memory.
+ */
+static int
+byol_pin(char **conf, const char *nm, const char *at)
+{
+	char	root[SESSION_VERITY_HEX + 1];
+	int	fd = -1;
+
+	if (provision_shape_verity(at, root, sizeof(root)) != 0 ||
+	    (fd = open(at, O_RDONLY | O_CLOEXEC)) < 0 || fsync(fd) != 0) {
+		warnx("DISPOSABLE %s: image not pinned", nm);
+		if (fd >= 0)
+			(void)close(fd);
+		return (-1);
+	}
+	(void)close(fd);
+	if ((*conf = conf_edit(*conf, "session_verity", nm, "", root)) ==
+	    NULL) {
+		warn("DISPOSABLE %s: pin", nm);
+		return (-1);
+	}
+	return (0);
+}
+
+/* conf as target's BYOL_CONF, its record kept (fill_byol_conf): 0, -1. */
+static int
+byol_conf_write(const char *target, const char *conf)
+{
+	int	fd, rc;
+
+	if ((fd = open(target[0] != '\0' ? target : "/", O_RDONLY |
+	    O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) {
+		warn("%s", target);
+		return (-1);
+	}
+	rc = fill_byol_conf(fd, conf);
+	(void)close(fd);
+	if (rc != 0)
+		warnx("CONFIG /" BYOL_CONF ": not written");
+	return (rc);
+}
+
+/* Each new shape in got, its image under target, pinned in *conf. */
+static int
+byol_pins(const char *target, const struct install_shape *got, char **conf)
+{
+	const struct install_shape_def	*d;
+	char				 at[PATH_MAX];
+	size_t				 j;
+
+	for (j = 0; (d = answer_shape_def(j)) != NULL; j++) {
+		if (got[j].name == NULL)
+			continue;
+		if (byol_root_at(*conf, target, d->name, 1, at) != 0) {
+			warnx("DISPOSABLE %s: image not at %s", d->name, at);
+			return (-1);
+		}
+		if (byol_pin(conf, d->name, at) != 0)
+			return (-1);
+	}
+	return (0);
+}
+
+int
+byol_pin_put(const char *target, const char *nm)
+{
+	char	 at[PATH_MAX], *conf;
+	int	 rc = -1;
+
+	if (!session_name_valid(nm)) {
+		warnx("DISPOSABLE: not a session's name");
+		return (-1);
+	}
+	if ((conf = byol_conf_read(target)) == NULL)
+		return (-1);
+	if (!conf_disposable(conf, nm))
+		warnx("DISPOSABLE %s: no disposable of the config", nm);
+	else if (byol_root_at(conf, target, nm, 1, at) != 0)
+		warnx("DISPOSABLE %s: image not at %s", nm, at);
+	else if (byol_pin(&conf, nm, at) == 0)
+		rc = byol_conf_write(target, conf);
+	free(conf);
+	return (rc);
+}
+
+/*
+ * Shape nm's image at at made anew beside it, never written where it is:
+ * copied to next, its packages updated there (byol_root_xbps), its tree
+ * laid and pinned in *conf (byol_pin).  byol_roots puts
+ * it in at's place, then writes the config with its pin.  0, 1 said, or
+ * -1 said: still mounted, or *conf lost.
+ */
+static int
+byol_shape_update(const char *esp, const char *target, const char *own,
+    const char *nm, const char *at, const char *next, char **conf)
+{
+	const char	*cp[] = { "cp", "-a", "--reflink=auto", at, next,
+			    NULL };
+	int		 r;
+
+	(void)unlink(next);	/* a run cut off before its rename */
+	if (run_tool("copy disposable's image", cp, NULL) != 0) {
+		warnx("DISPOSABLE %s: image not copied", nm);
+		(void)unlink(next);
+		return (1);
+	}
+	if ((r = byol_root_xbps(esp, target, own, nm, 1, next, NULL,
+	    0)) != 0) {
+		if (r > 0)
+			(void)unlink(next);
+		return (r);
+	}
+	if (byol_pin(conf, nm, next) != 0) {
+		(void)unlink(next);
+		return (*conf == NULL ? -1 : 1);
+	}
+	return (0);
+}
+
+/*
+ * Each image made anew, next[i], renamed over its place at[i], its
+ * directory synced, before the config with its pin is written: cut off
+ * between the two, the image is refused (its pin the old one's) until
+ * the next update, which copies, pins and writes it again.  With ok 0
+ * (no pin made) each is removed.  A disposable started on the old image
+ * keeps it: its loop holds the old file, which goes when the last such
+ * disposable is reaped.  0, or 1 said.
+ */
+static int
+byol_shapes_put(char at[][PATH_MAX], char next[][PATH_MAX], size_t n,
+    int ok)
+{
+	char	dir[PATH_MAX], *slash;
+	size_t	i;
+	int	fd, rc = ok ? 0 : 1;
+
+	for (i = 0; i < n; i++) {
+		if (!ok) {
+			(void)unlink(next[i]);
+			continue;
+		}
+		if (rename(next[i], at[i]) != 0) {
+			warn("DISPOSABLE image %s: not put in place; refused "
+			    "until swmtool update runs again", at[i]);
+			(void)unlink(next[i]);
+			rc = 1;
+			continue;
+		}
+		(void)strlcpy(dir, at[i], sizeof(dir));
+		if ((slash = strrchr(dir, '/')) != NULL)
+			*slash = '\0';
+		if ((fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0 ||
+		    fsync(fd) != 0)
+			warn("DISPOSABLE image %s: its directory", at[i]);
+		if (fd >= 0)
+			(void)close(fd);
+	}
+	return (rc);
+}
+
+/*
  * byol's sessions' roots, as update-root updates a world's: each session
  * of target's config at the place the install gives it (byol_root_at),
- * every package (byol_root_xbps).  A root elsewhere is the user's:
- * said and left.  Every root tried.  0, or 1 said.
+ * every package (byol_root_xbps); a shape's image made anew beside its
+ * place and pinned in a copy of the config (byol_shape_update), each
+ * image put in its place (byol_shapes_put), then the config written.  A
+ * root elsewhere is the user's: said and left.  Every root tried.  0, or
+ * 1 said.
  */
 static int
 byol_roots(const char *esp, const char *target, const char *own)
 {
 	char		 nm[64], iso[16], at[PATH_MAX];
-	char		*conf, *l;
+	char		 sat[INSTALL_SHAPES][PATH_MAX];
+	char		 snext[INSTALL_SHAPES][PATH_MAX];
+	char		*conf, *pins = NULL, *l;
+	size_t		 n = 0;
 	int		 r, rc = 0;
 
-	if ((conf = byol_conf_read(target)) == NULL)
+	if ((conf = byol_conf_read(target)) == NULL ||
+	    (pins = strdup(conf)) == NULL) {
+		free(conf);
 		return (1);
+	}
 	for (l = conf; *l != '\0'; l = NEXT_LINE(l)) {
 		if (sscanf(l, "session_isolation[%63[^]]] = %15s", nm, iso) !=
 		    2 || !session_name_valid(nm))
@@ -7882,13 +8390,35 @@ byol_roots(const char *esp, const char *target, const char *own)
 			    at + strlen(target));
 			continue;
 		}
-		if ((r = byol_root_xbps(esp, target, own, nm, strcmp(iso,
-		    "vm") == 0, at, NULL, 0)) != 0)
+		if (!conf_disposable(conf, nm))
+			r = byol_root_xbps(esp, target, own, nm, strcmp(iso,
+			    "vm") == 0, at, NULL, 0);
+		else if (n == INSTALL_SHAPES || snprintf(snext[n],
+		    sizeof(snext[n]), "%s.next", at) >= (int)sizeof(snext[n])) {
+			warnx("DISPOSABLE %s: not updated", nm);
+			r = 1;
+		} else if ((r = byol_shape_update(esp, target, own, nm, at,
+		    snext[n], &pins)) == 0)
+			(void)strlcpy(sat[n++], at, sizeof(sat[0]));
+		if (r != 0)
 			rc = 1;
 		if (r < 0)
 			break;
 	}
+	if (n > 0 && byol_shapes_put(sat, snext, n, pins != NULL) != 0)
+		rc = 1;
+	if (n > 0 && pins != NULL) {
+		if (byol_conf_write(target, pins) != 0) {
+			warnx("DISPOSABLE images: their pins not written; "
+			    "each refused until swmtool update runs again");
+			rc = 1;
+		} else
+			printf("DISPOSABLE images: made anew, pinned; the pins "
+			    "take effect at the compositor's next config read "
+			    "(MOD+q)\n");
+	}
 	free(conf);
+	free(pins);
 	return (rc);
 }
 
@@ -7974,7 +8504,7 @@ byol_session_add(char *conf, const struct install_session *s,
 	for (j = 0; got != NULL && (d = answer_shape_def(j)) != NULL; j++)
 		if (got[j].name != NULL) {
 			plan_byol_disk(d->name, disk, sizeof(disk));
-			appliance_shape_lines(f, d, &got[j], disk, 1);
+			appliance_shape_lines(f, d, &got[j], disk, NULL, 1);
 		}
 	if (strcmp(s->share, "yes") == 0 && strstr(conf, "\nshare_dir") ==
 	    NULL)
@@ -8151,18 +8681,9 @@ struct byol_sess {
 static int
 byol_put(struct byol_sess *b, char *conf)
 {
-	int	fd, rc;
+	int	rc;
 
-	if ((fd = open(b->root[0] != '\0' ? b->root : "/", O_RDONLY |
-	    O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)) < 0) {
-		warn("%s", b->root);
-		free(conf);
-		return (-1);
-	}
-	rc = fill_byol_conf(fd, conf);
-	(void)close(fd);
-	if (rc != 0) {
-		warnx("CONFIG /" BYOL_CONF ": not written");
+	if ((rc = byol_conf_write(b->root, conf)) != 0) {
 		free(conf);
 		return (rc);
 	}
@@ -8379,7 +8900,9 @@ byol_add(struct byol_sess *b)
 		goto out;
 	}
 	plan_free(&p);
-	if ((rc = byol_put(b, conf)) == 0)
+	if ((rc = byol_pins(b->root, got, &conf)) != 0)
+		free(conf);
+	if (rc == 0 && (rc = byol_put(b, conf)) == 0)
 		printf("SESSION %s: added\n", nm);
 	else {
 		warnx("SESSION %s: root removed", nm);
@@ -10412,7 +10935,7 @@ static void
 place_bad_files(const struct place_bad *bad, const char *d)
 {
 	bad_of = bad;
-	bad_fs0 = (uint64_t)DMCRYPT_LUKS2_OFFSET_SECTORS * 512;
+	bad_fs0 = DMCRYPT_LUKS2_OFFSET_BYTES;
 	bad_hit = 0;
 	(void)nftw(d, place_bad_file, 16, FTW_PHYS | FTW_MOUNT);
 	if (bad->n > PLACE_BAD_KEPT)
@@ -10488,7 +11011,7 @@ image_make(int sfd, const uint8_t *master, const uint8_t *key,
 		return (-1);
 	}
 	return (provision_image_make(sfd, master, key, label,
-	    (uint64_t)sv.f_blocks * sv.f_frsize, fill));
+	    (uint64_t)sv.f_blocks * sv.f_frsize, fill, NULL, NULL));
 }
 
 /* label made a home, empty, for uid (image_make), filled by fill.  0, -1. */

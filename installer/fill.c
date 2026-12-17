@@ -59,6 +59,10 @@
  *	The install's record of the config a user may edit, each file's
  *	SHA-256, after the plan wrote the last of it (swm-wl.conf).
  *
+ *   swmtool fill byol-pin <mnt> <shape>
+ *	The shape's image under mnt: its dm-verity tree laid, its root
+ *	hash pinned in mnt's swm-wl.conf (session_verity), the record kept.
+ *
  *   swmtool fill byol-lan0 <mnt>
  *	The uplink the install went out on, when wired, the bridge lan0 on
  *	the box: its MAC in /etc/sv/dhcpcd/lan0.  A Wi-Fi uplink cannot be
@@ -180,6 +184,7 @@ static const struct usage_line	fill_use[] = {
 	{ "check", "check <repo> <own> <root> <byol|root> <sets> <apps>" },
 	{ "byol-update", "byol-update <tree> <mnt>" },
 	{ "byol-generated", "byol-generated <mnt>" },
+	{ "byol-pin", "byol-pin <mnt> <shape>" },
 	{ "byol-lan0", "byol-lan0 <mnt>" },
 	{ "byol-vmnat", "byol-vmnat <mnt>" },
 	{ "byol-vm-range", "byol-vm-range <mnt>" },
@@ -2117,6 +2122,17 @@ fill_byol_generated(int argc, char **argv)
 		rc = 0;
 	(void)close(rootfd);
 	return (rc);
+}
+
+/* swmtool fill byol-pin <mnt> <shape>: byol_pin_put. */
+static int
+fill_byol_pin(int argc, char **argv)
+{
+	if (argc != 3 || argv[1][0] != '/') {
+		fill_usage(argv[0]);
+		return (2);
+	}
+	return (byol_pin_put(argv[1], argv[2]) == 0 ? 0 : 1);
 }
 
 /* Does a line beginning name set a key byol_conf_gone takes from file i? */
@@ -4575,6 +4591,8 @@ cmd_fill(int argc, char **argv)
 		return (fill_byol_update(argc - 1, argv + 1));
 	if (argc >= 2 && strcmp(argv[1], "byol-generated") == 0)
 		return (fill_byol_generated(argc - 1, argv + 1));
+	if (argc >= 2 && strcmp(argv[1], "byol-pin") == 0)
+		return (fill_byol_pin(argc - 1, argv + 1));
 	if (argc >= 2 && strcmp(argv[1], "byol-lan0") == 0)
 		return (fill_byol_lan0(argc - 1, argv + 1));
 	if (argc >= 2 && strcmp(argv[1], "byol-vmnat") == 0)

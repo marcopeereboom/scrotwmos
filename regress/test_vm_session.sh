@@ -42,19 +42,21 @@ SWM_WL="${1:?usage: $0 <swm-wl>}"
 # 5 before either leg — the session_uid collision, the missing
 # session_uid, the below-floor session_uid, session_env, and the
 # control that says the uid check does not refuse distinct uids
-# — then leg 1 (driver none) 56 and leg 2 (privsep) 64, its VMM's
+# — then leg 1 (driver none) 56 and leg 2 (privsep) 68, its VMM's
 # jail three of them (vmm_jail).  Each leg is
 # its own body plus the five per-leg cases: vm_pixels 15, vm_app 9
 # (three applications, three asserts each), vm_menu 6, vm_two 8,
 # vm_tiles 5.  Leg 2 alone: vm_load 5 and the cut 2, the disk under a
 # throttled write; vm_clip 5, the VM's clipboard; vm_disposable 10, a
 # disposable of vm1; vm_open 14, a file of vm1 opened in a disposable,
-# then saved and copied out of it into vm1; vm_shape_job 12, a shape
+# then saved and copied out of it into vm1; vm_shape_job 16, a shape
 # started for a job, what it wrote read while it runs and packed at its
-# end, its network the host's cap of its own, a networked one started,
+# end, an update while it runs, one on an image not its pin's and one
+# under another pin refused,
+# its network the host's cap of its own, a networked one started,
 # its uid's host files (vm_disp_files 2), its kernel the disposable
 # flavor, and one its session_timeout ends.
-PLAN=172
+PLAN=176
 . "$(cd "$(dirname "$0")" && pwd)/tally.sh"
 
 set -u
@@ -209,7 +211,9 @@ sweep_dead "$ROOT/build/regress/swm-vm"
 VOLDIR=$(run_dir "$ROOT/build/regress/swm-vm")
 DISK="$VOLDIR/disk.img"
 DISK2="$VOLDIR/disk2.img"
-DISK3="$VOLDIR/disk3.img"
+# The shapes' disk at its place in a byol root's layout, where
+# shape_pin pins it (below).
+DISK3=$(shape_place "$VOLDIR/byol" dsp)
 SUDO_RAN=1
 make_volume "$ROOTFS" "$DISK3" "${VM_VOLUME_GB:?}G" VOLUME_LANG="$VM_LANG" \
     > "$WORKDIR/volume3.log" 2>&1 || {
@@ -257,6 +261,24 @@ for _d in "$DISK" "$DISK2" "$DISK3"; do
 	fi
 done
 
+# The shapes' disk made a shape's image, pinned: every shape below names
+# it and its pin.
+PIN=$(shape_pin "$VOLDIR/byol" dsp 2> "$WORKDIR/pin.log")
+if [ -z "$PIN" ]; then
+	sed 's/^/    /' "$WORKDIR/pin.log"
+	echo "the shapes' disk not pinned"
+	exit 1
+fi
+# A shape whose image changed after its pin (vm_shape_job): the shapes'
+# disk with its tree kept and its first block not, a reflink copy.
+DISK4="$VOLDIR/disk4.img"
+sudo -n cp --reflink=always "$DISK3" "$DISK4" &&
+    sudo -n dd if=/dev/zero of="$DISK4" bs=4096 count=1 conv=notrunc \
+    status=none || {
+	echo "the changed shape's disk not made"
+	exit 1
+}
+
 # The VM owns workspace 2, not the one focused at startup: its window
 # must land there, unhinted.  A fat focus border in a color the guest
 # never paints, so the capture can tell the border from the window on
@@ -292,6 +314,7 @@ session_class[dsp]	= disposable
 session_isolation[dsp]	= vm
 session_daemon[dsp]	= $VMM
 session_disk[dsp]	= $DISK3
+session_verity[dsp]	= $PIN
 session_program[dsp]	= dspone
 program[dspone]		= sh -c '. ~/.config/user-dirs.dirs; printf swm-one >\$XDG_DOWNLOAD_DIR/one; exec gvim'
 session_disposable[vm1]	= dsp
@@ -306,6 +329,7 @@ session_class[dop]	= disposable
 session_isolation[dop]	= vm
 session_daemon[dop]	= $VMM
 session_disk[dop]	= $DISK3
+session_verity[dop]	= $PIN
 session_program[dop]	= openarg
 session_disposable[vm1]	= dop
 viewer[text/plain]	= dop
@@ -329,12 +353,14 @@ session_class[jb]	= disposable
 session_isolation[jb]	= vm
 session_daemon[jb]	= $VMM
 session_disk[jb]	= $DISK3
+session_verity[jb]	= $PIN
 session_jobs[jb]	= 1
 # The same with a timeout of 5 s (vm_shape_job): its job ended at it.
 session_class[jbt]	= disposable
 session_isolation[jbt]	= vm
 session_daemon[jbt]	= $VMM
 session_disk[jbt]	= $DISK3
+session_verity[jbt]	= $PIN
 session_jobs[jbt]	= 1
 session_timeout[jbt]	= 5
 # The same with session_net guest (vm_shape_job): a job's, the host's
@@ -343,8 +369,23 @@ session_class[jbn]	= disposable
 session_isolation[jbn]	= vm
 session_daemon[jbn]	= $VMM
 session_disk[jbn]	= $DISK3
+session_verity[jbn]	= $PIN
 session_jobs[jbn]	= 1
 session_net[jbn]	= guest
+# A job's shape on an image not the one its pin names (vm_shape_job).
+session_class[jbx]	= disposable
+session_isolation[jbx]	= vm
+session_daemon[jbx]	= $VMM
+session_disk[jbx]	= $DISK4
+session_verity[jbx]	= $PIN
+session_jobs[jbx]	= 1
+# A job's shape on the shapes' disk under another root hash (vm_shape_job).
+session_class[jby]	= disposable
+session_isolation[jby]	= vm
+session_daemon[jby]	= $VMM
+session_disk[jby]	= $DISK3
+session_verity[jby]	= $(printf '%064d' 0)
+session_jobs[jby]	= 1
 workspace_session[6]	= vm2
 workspace_session[2]	= vm1
 workspace_session[3]	= vm1
@@ -1099,7 +1140,7 @@ vm_shape_job() {
 		    sed 's/^/    /'
 		sed 's/^/    approver: /' "$WORKDIR/approver.err" 2>/dev/null
 		fail "a job on a shape: no client approved from the keyboard ($_leg)"
-		skip_note "no approval: the rest of the shape's jobs not run ($_leg)" 11
+		skip_note "no approval: the rest of the shape's jobs not run ($_leg)" 15
 		return
 	fi
 	wait "$_bg"
@@ -1152,7 +1193,30 @@ vm_shape_job() {
 	else
 		fail "get of job $_id in its shape: '$_got' ($_leg)"
 	fi
+	# An update while it runs, as byol's ends one (byol_shape_update): a
+	# copy renamed over the image.  The running start keeps the old
+	# image, its loop on a file no name reaches, until its reap; the
+	# starts after take the new one.
+	sudo -n cp --reflink=always --preserve=mode "$DISK3" "$DISK3.next" &&
+	    sudo -n mv "$DISK3.next" "$DISK3"
+	if losetup -l -n -O BACK-FILE | grep -qF "$DISK3 (deleted)"; then
+		pass "an update keeps the old image while its disposable runs ($_leg)"
+	else
+		losetup -l -n -O NAME,BACK-FILE | sed 's/^/    /'
+		fail "the old image not held by its running disposable ($_leg)"
+	fi
 	wait "$_bg"
+	_n=0
+	while [ $_n -lt 150 ] &&
+	    losetup -l -n -O BACK-FILE | grep -qF "$DISK3 (deleted)"; do
+		sleep 0.2
+		_n=$((_n + 1))
+	done
+	if [ $_n -lt 150 ]; then
+		pass "the old image goes with its last disposable ($_leg)"
+	else
+		fail "the old image held past its disposable's reap ($_leg)"
+	fi
 	if XDG_RUNTIME_DIR="$WORKDIR" "$_ctl" output "$_id" files \
 	    2>/dev/null | tar tf - 2>/dev/null | grep -q "/art\$"; then
 		pass "its shape's writes packed at its end, read back ($_leg)"
@@ -1172,6 +1236,28 @@ vm_shape_job() {
 		grep -E "session jbn?-[0-9]+: launching" "$LOG" | tail -3 |
 		    sed 's/^/    /'
 		fail "a job's shape's reach not its own ($_leg)"
+	fi
+	# A shape whose image is not the one its pin names: refused before
+	# its VMM runs, said.
+	XDG_RUNTIME_DIR="$WORKDIR" timeout 300 "$_ctl" spawn jbx -- true \
+	    > /dev/null 2>&1
+	_rc=$?
+	if [ "$_rc" != 0 ] && grep -qE "session jbx-[0-9]+: its image is not the one session_verity pins: refused" \
+	    "$LOG" && ! grep -qE "session jbx-[0-9]+: launched " "$LOG"; then
+		pass "a shape's image changed after its pin is refused ($_leg)"
+	else
+		grep -E "jbx-[0-9]+" "$LOG" | tail -4 | sed 's/^/    /'
+		fail "a changed shape image: rc $_rc ($_leg)"
+	fi
+	XDG_RUNTIME_DIR="$WORKDIR" timeout 300 "$_ctl" spawn jby -- true \
+	    > /dev/null 2>&1
+	_rc=$?
+	if [ "$_rc" != 0 ] && grep -qE "session jby-[0-9]+: its image is not the one session_verity pins: refused" \
+	    "$LOG" && ! grep -qE "session jby-[0-9]+: launched " "$LOG"; then
+		pass "a shape pinned to another root hash is refused ($_leg)"
+	else
+		grep -E "jby-[0-9]+" "$LOG" | tail -4 | sed 's/^/    /'
+		fail "a shape under another pin: rc $_rc ($_leg)"
 	fi
 	vm_disp_files "$_leg"
 	# Its nat /30 is its slot's, not its uid's, which is past the block:
@@ -2462,13 +2548,13 @@ else
 	# made passable, not readable: the session reaches its own disk
 	# by name and lists nothing.
 	# The uids are the config's session_uid[vm1] and [vm2]; the
-	# disposables' disk root's, as no file is a disposable uid's,
+	# disposables' disks root's, as no file is a disposable uid's,
 	# read-only to each, readable by any slot's.
 	chmod 0711 "$VOLDIR" &&
 	    sudo -n chown 500001:500001 "$DISK" &&
 	    sudo -n chown 500002:500002 "$DISK2" &&
-	    sudo -n chown 0:0 "$DISK3" &&
-	    sudo -n chmod 0644 "$DISK3" ||
+	    sudo -n chown 0:0 "$DISK3" "$DISK4" &&
+	    sudo -n chmod 0644 "$DISK3" "$DISK4" ||
 	    echo "    cannot give the disks to their sessions; the launch will say so"
 	LOG="$WORKDIR/wm-priv.log"
 	SERIAL="$WORKDIR/serial-priv.log"

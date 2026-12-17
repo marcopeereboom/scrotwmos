@@ -388,6 +388,7 @@ session_cfg_cleanup(struct swm_screen *s)
 		free(ss->kernel);
 		free(ss->initrd);
 		free(ss->disk);
+		free(ss->verity);
 		for (i = 0; i < ss->nmounts; i++) {
 			free(ss->mounts[i].src);
 			free(ss->mounts[i].dst);

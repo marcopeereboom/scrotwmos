@@ -51,6 +51,7 @@ struct dmcrypt {
  * nothing after install, and no one unlocks by it.
  */
 #define DMCRYPT_LUKS2_OFFSET_SECTORS	(16 * 1024 * 1024 / 512)	/* 32768 */
+#define DMCRYPT_LUKS2_OFFSET_BYTES	(DMCRYPT_LUKS2_OFFSET_SECTORS * 512ULL)
 
 /*
  * Map the already-open image `ifd` as a dm-crypt device, and mknod its block
@@ -74,7 +75,8 @@ struct dmcrypt {
  *
  * An `ifd` opened O_RDONLY maps read-only: the loop with LO_FLAGS_READ_ONLY,
  * the table loaded with DM_READONLY_FLAG, so no write reaches the file (a
- * home's point).
+ * home's point, a shape's image).  Its flock is LOCK_SH: many read one
+ * image, and a writer's LOCK_EX fails while one does.
  *
  * `key` is `keylen` raw bytes (64 for aes-256-xts); for a LUKS2 image it is the
  * VOLUME key.  `data_offset` is the device start sector of the plaintext data:
@@ -112,6 +114,17 @@ int	dmcrypt_open(int ifd, const uint8_t *key, size_t keylen,
  */
 int	dmcrypt_open_trim(int ifd, const uint8_t *key, size_t keylen,
 	    const char *node_path, const char *prefix, struct dmcrypt *dc);
+/*
+ * The dm-verity mapping of the read-only ifd, as dmcrypt_open's of a crypt
+ * one (its node, prefix and shared flock): its first blocks blocks of
+ * block bytes are the data, its hash tree from block blocks on, sha256
+ * with no salt, whose root is root, in hex.  A block read that does not
+ * hash to the root fails with EIO.  Takes ifd as dmcrypt_open does;
+ * dmcrypt_close removes it.  0, or -1 said.
+ */
+int	dmcrypt_verity_open(int ifd, const char *root, unsigned int block,
+	    uint64_t blocks, const char *node_path, const char *prefix,
+	    struct dmcrypt *dc);
 /*
  * prefix: the name's 4 bytes before its tag and hex, NULL the monitor's
  * "swm-".  swmtool open's, in rescue, the monitor reaps as rescue ends:

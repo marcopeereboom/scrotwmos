@@ -104,6 +104,7 @@ helper_req_serialize(const struct session_config *cfg,
 	bufsz += (cfg->kernel_path ? strlen(cfg->kernel_path) : 0) + 1;
 	bufsz += (cfg->initrd_path ? strlen(cfg->initrd_path) : 0) + 1;
 	bufsz += (cfg->disk_path ? strlen(cfg->disk_path) : 0) + 1;
+	bufsz += (cfg->verity ? strlen(cfg->verity) : 0) + 1;
 	bufsz += (cfg->share_dir ? strlen(cfg->share_dir) : 0) + 1;
 	for (i = 0; i < cfg->nmounts; i++) {
 		bufsz += (cfg->mounts[i].src ? strlen(cfg->mounts[i].src) : 0)
@@ -135,6 +136,7 @@ helper_req_serialize(const struct session_config *cfg,
 	    strtab_append(buf, bufsz, &off, cfg->kernel_path) != 0 ||
 	    strtab_append(buf, bufsz, &off, cfg->initrd_path) != 0 ||
 	    strtab_append(buf, bufsz, &off, cfg->disk_path) != 0 ||
+	    strtab_append(buf, bufsz, &off, cfg->verity) != 0 ||
 	    strtab_append(buf, bufsz, &off, cfg->share_dir) != 0)
 		goto fail;
 
@@ -355,6 +357,11 @@ helper_req_deserialize(const struct helper_req *hdr,
 	if (s == NULL)
 		goto trunc;
 	cfg->disk_path = s[0] != '\0' ? s : NULL;
+
+	s = strtab_next(strtab, strtab_len, &off);
+	if (s == NULL)
+		goto trunc;
+	cfg->verity = s[0] != '\0' ? s : NULL;
 
 	s = strtab_next(strtab, strtab_len, &off);
 	if (s == NULL)

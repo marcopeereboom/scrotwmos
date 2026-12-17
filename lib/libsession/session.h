@@ -465,6 +465,32 @@ session_image_path_valid(const char *path)
 	    0 && session_image_label_valid(path + rl + 1));
 }
 /*
+ * A shape's image: its xfs in the first SESSION_SHAPE_BYTES, then the
+ * dm-verity tree of those bytes -- sha256 over SESSION_VERITY_BLOCK
+ * blocks, no salt, no superblock -- whose root hash the config pins
+ * (session_verity).  A tree block holds 128 hashes, so the tree of n
+ * blocks is under n / 127 blocks, and SESSION_SHAPE_IMAGE_BYTES holds
+ * both.  The installer lays the tree; the monitor maps the image through
+ * it, so a block not as pinned reads as an error.
+ */
+#define SESSION_SHAPE_BYTES	(32ULL << 30)
+#define SESSION_VERITY_BLOCK	4096
+#define SESSION_SHAPE_BLOCKS	(SESSION_SHAPE_BYTES / SESSION_VERITY_BLOCK)
+#define SESSION_SHAPE_IMAGE_BYTES (SESSION_SHAPE_BYTES + \
+				    SESSION_SHAPE_BYTES / 64)
+#define SESSION_VERITY_HEX	64	/* a sha256, lowercase hex */
+static inline int
+session_verity_valid(const char *hex)
+{
+	size_t	n;
+
+	for (n = 0; hex != NULL && hex[n] != '\0'; n++)
+		if (!((hex[n] >= '0' && hex[n] <= '9') ||
+		    (hex[n] >= 'a' && hex[n] <= 'f')))
+			return (0);
+	return (n == SESSION_VERITY_HEX);
+}
+/*
  * A root's path, as a session names it (session_rootfs): store "/" and a
  * label of one part by the image label's charset, no '/'.  1 if valid.
  */
@@ -689,6 +715,12 @@ struct session_config {
 	const char		*kernel_path;
 	const char		*initrd_path;	/* rides on kernel_path */
 	const char		*disk_path;
+	/*
+	 * A disposable's disk, its image or its disk_path: the root hash
+	 * of its dm-verity tree (SESSION_SHAPE_BYTES).  The monitor hands
+	 * the VMM the disk through that tree.
+	 */
+	const char		*verity;
 	int			 kernel_fd;
 	int			 initrd_fd;
 	int			 disk_fd;
@@ -980,7 +1012,7 @@ int	session_rescue_ok(struct session_config *cfg, const char *rescue,
 
 /*
  * The sealed config's pin on each session it names: its session_image,
- * session_home, session_uid, session_share ("", 0: none),
+ * session_home, session_verity, session_uid, session_share ("", 0: none),
  * session_class (its SESSION_CLASS_*, none's when none) and
  * session_isolation (its SESSION_KIND_*, the daemon's when none; what
  * DISK_STATUS says of it stopped), read by PID 1
@@ -1000,6 +1032,7 @@ struct session_pins {
 		char	 name[SESSION_NAME_MAX];
 		char	 image[SESSION_PATH_MAX];
 		char	 home[SESSION_PATH_MAX];
+		char	 verity[SESSION_VERITY_HEX + 1];
 		uid_t	 uid;
 		int	 share;
 		int	 kind;		/* SESSION_KIND_* */
@@ -1048,6 +1081,12 @@ void	child_build_envp(const struct session_config *cfg, char **full_envp,
  */
 int	session_disk_mode(const struct session_config *cfg);
 int	session_disk_ro(const struct session_config *cfg);
+/*
+ * A mapper node the monitor made, opened with mode as a VM's disk: a
+ * block device above stdio.  Its fd, or -1 with errbuf filled.
+ */
+int	session_node_open(const char *node, int mode, char *errbuf,
+	    size_t errlen);
 /*
  * A nat client's index in the address block (net_tap_plan): its uid, or
  * a disposable's, whose uid is past the block, its slot's.

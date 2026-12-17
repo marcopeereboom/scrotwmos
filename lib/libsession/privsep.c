@@ -191,6 +191,9 @@ struct monitor_session {
 	struct dmcrypt	dc;
 	/* The world's home image, mapped the same way (session_home). */
 	int		have_dc_home;
+	/* A disposable's disk through its pinned tree, above dc if any. */
+	int		have_dv;
+	struct dmcrypt	dv;
 	/*
 	 * A session VM's quiesce socket, the monitor's end (its VMM's is
 	 * -Q): libtt's to freeze the guest before its disk's point.  0
@@ -1579,6 +1582,10 @@ monitor_session_release(struct monitor_session *ms)
 	if (ms->have_dc && ms->kind == SESSION_KIND_CONTAINER &&
 	    tt_home_gone(monitor_tt, TT_ROOT_SLOT((int)(ms - msessions))))
 		ms->have_dc = 0;
+	if (ms->have_dv) {
+		(void)dmcrypt_close(&ms->dv);
+		ms->have_dv = 0;
+	}
 	if (ms->have_dc_home) {
 		(void)dmcrypt_close(&ms->dc_home);
 		ms->have_dc_home = 0;
@@ -7980,6 +7987,79 @@ out:
 }
 
 /*
+ * A disposable's disk through the dm-verity tree its config pins: its
+ * disk_fd -- the image's mapper node, or the file as its uid opened it --
+ * mapped at the node <name>.verity, and that device in its place.  The
+ * first block is read here, which hashes up to the root: an image whose
+ * tree is not the pinned one is refused now, said and raised.  A block
+ * changed under a tree kept is an EIO when the guest reads it.  0, or -1
+ * with errbuf filled.
+ */
+static int
+monitor_verity_setup(struct monitor_session *ms, struct session_config *cfg,
+    char *errbuf, size_t errlen)
+{
+	struct stat	st;
+	char		node[SESSION_PATH_MAX], dev[sizeof("/dev/dm-") + 10];
+	uint8_t		block[SESSION_VERITY_BLOCK];
+	ssize_t		n;
+	int		fd;
+
+	if (monitor_node_dir(errbuf, errlen) != 0)
+		return (-1);
+	if (snprintf(node, sizeof(node), "%s/%s.verity",
+	    MONITOR_IMAGE_NODE_DIR, cfg->name) >= (int)sizeof(node)) {
+		(void)snprintf(errbuf, errlen, "verity node path too long");
+		return (-1);
+	}
+	fd = cfg->disk_fd;
+	cfg->disk_fd = 0;	/* dmcrypt_verity_open's, on every path */
+	if (dmcrypt_verity_open(fd, cfg->verity, SESSION_VERITY_BLOCK,
+	    SESSION_SHAPE_BLOCKS, node, NULL, &ms->dv) != 0) {
+		(void)snprintf(errbuf, errlen,
+		    "disk %s: cannot open the dm-verity mapping", cfg->name);
+		return (-1);
+	}
+	ms->have_dv = 1;
+	/*
+	 * Opened by devtmpfs's name for it, dm-<minor>: byol's /run, where
+	 * the node is, may be nodev.  Its number checked: that name is the
+	 * kernel's, not this mapping's by any lock.
+	 */
+	(void)snprintf(dev, sizeof(dev), "/dev/dm-%u", minor(ms->dv.dev));
+	if ((fd = session_node_open(dev, O_RDONLY, errbuf, errlen)) < 0)
+		return (-1);
+	if (fstat(fd, &st) != 0 || st.st_rdev != ms->dv.dev) {
+		(void)snprintf(errbuf, errlen, "disk %s: %s is not its mapping",
+		    cfg->name, dev);
+		(void)close(fd);
+		return (-1);
+	}
+	n = pread(fd, block, sizeof(block), 0);
+	if (n != (ssize_t)sizeof(block)) {
+		/* EIO is the tree's word: a block that is not as pinned. */
+		if (n < 0 && errno == EIO) {
+			warnx("session %s: its image is not the one "
+			    "session_verity pins: refused", cfg->name);
+			mon_async_raise(&monitor_alerts, ALERT_IMAGE_PIN,
+			    ALERT_OBJ_NONE, cfg->name,
+			    (uint64_t)monitor_now_ms());
+			(void)snprintf(errbuf, errlen, "disk %s: not the "
+			    "image its config pins", cfg->name);
+		} else
+			(void)snprintf(errbuf, errlen, "disk %s: first block: "
+			    "%s", cfg->name, n < 0 ? strerror(errno) :
+			    "short");
+		(void)close(fd);
+		return (-1);
+	}
+	cfg->disk_fd = fd;
+	warnx("session %s: disk through its pinned tree %s", cfg->name,
+	    cfg->verity);
+	return (0);
+}
+
+/*
  * Launch a session: a CREATE's, or the trunk the monitor starts itself.
  * SIGCHLD is blocked across session_launch(), which double-forks and
  * waitpids its intermediate child: our handler must not reap it first.
@@ -10175,6 +10255,11 @@ handle_create(int ctl_fd)
 	    session_vm_files_open(&cfg, errbuf, sizeof(errbuf)) != 0) {
 		send_error(ctl_fd, errbuf);
 		goto out_free;
+	}
+	if (cfg.verity != NULL &&
+	    monitor_verity_setup(ms, &cfg, errbuf, sizeof(errbuf)) != 0) {
+		send_error(ctl_fd, errbuf);
+		goto out_files;
 	}
 	/* Never the net VM: no CREATE asks for the trunk (helper_validate). */
 	if (cfg.kind == SESSION_KIND_VM)

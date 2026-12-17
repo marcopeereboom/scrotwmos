@@ -136,7 +136,8 @@
  *             for the boot disk, none for the USB disk's partition
  *   disposable boot 36: on vm1's workspace MOD+Shift+p lists the shapes
  *             vm1 lists, Enter starts its viewer: viewer-1, the install's
- *             shape image under the sealed config's pin, on the kernel of
+ *             shape image under the sealed config's pin, read through
+ *             the dm-verity tree whose root hash it pins, on the kernel of
  *             a disposable with no network, its root read-only, its
  *             writes in memory; its window on vm1's workspace with the
  *             mark, dashes of vm1's color over black; MOD+x closes it,
@@ -3193,14 +3194,17 @@ index_sha(const char *name, char *sha, size_t len)
 /*
  * The disposable's start: its kernel line names the kernel of a
  * disposable with no network, by the sha256 the tree's index gives it
- * (the store names a kernel by its hash), and the guest says its root
- * read-only.  Why not, or "".
+ * (the store names a kernel by its hash), the monitor reads its disk
+ * through the tree its config pins, a root hash, and the guest says its
+ * root read-only.  Why not, or "".
  */
 static void
 disp_start_why(char *why, size_t len)
 {
 	static const char	 kl[] = "session " DISP_NAME ": kernel ";
-	const char		*l, *e;
+	static const char	 pl[] = "session " DISP_NAME ": disk through "
+				    "its pinned tree ";
+	const char		*l, *e, *pin;
 	char			*t, sha[80], want[96];
 	int			 kern = 0;
 
@@ -3223,6 +3227,11 @@ disp_start_why(char *why, size_t len)
 	if (!kern)
 		(void)snprintf(why, len, "%s not on the kernel of a disposable "
 		    "with no network", DISP_NAME);
+	else if ((pin = strstr(t, pl)) == NULL ||
+	    strspn(pin + sizeof(pl) - 1, "0123456789abcdef") !=
+	    SESSION_VERITY_HEX)
+		(void)snprintf(why, len, "%s's disk not read through a pinned "
+		    "tree", DISP_NAME);
 	else if (!log_has(t, DISP_NAME " root read-only, writes in memory"))
 		(void)snprintf(why, len, "%s's root not read-only", DISP_NAME);
 	free(t);

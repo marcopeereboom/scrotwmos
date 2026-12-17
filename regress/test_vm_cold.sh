@@ -92,15 +92,16 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 
 # The owner's disk, and the shape's: a copy of it with wl_testapp in,
-# read-only to every disposable uid.
+# read-only to every disposable uid, pinned (shape_pin).
 guest_disk swm-vmcold "$VMUID"
-SHAPE_DISK="$VOLDIR/shape.img"
+SHAPE_DISK=$(shape_place "$VOLDIR/byol" cold)
 mkdir -p "$WORKDIR/mnt"
 sudo -n cp --reflink=auto "$DISK" "$SHAPE_DISK" &&
     sudo -n mount -o loop "$SHAPE_DISK" "$WORKDIR/mnt" &&
     sudo -n install -m 0755 "$TESTAPP" "$WORKDIR/mnt/usr/local/bin/" &&
     sudo -n umount "$WORKDIR/mnt" &&
-    sudo -n chown 0:0 "$SHAPE_DISK" && sudo -n chmod 0644 "$SHAPE_DISK" ||
+    sudo -n chown 0:0 "$SHAPE_DISK" && sudo -n chmod 0644 "$SHAPE_DISK" &&
+    SHAPE_PIN=$(shape_pin "$VOLDIR/byol" cold) && [ -n "$SHAPE_PIN" ] ||
     skip "the shape's disk not made"
 
 cat > "$WORKDIR/swm.conf" <<EOF
@@ -118,6 +119,7 @@ session_class[cold]	= disposable
 session_isolation[cold]	= vm
 session_daemon[cold]	= $VMM
 session_disk[cold]	= $SHAPE_DISK
+session_verity[cold]	= $SHAPE_PIN
 session_program[cold]	= testapp
 session_disposable[vm1]	= cold
 workspace_session[2]	= vm1

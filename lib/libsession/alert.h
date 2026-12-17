@@ -62,6 +62,8 @@
 #define ALERT_DISK_LINE		ALERT_CODE(0, ALERT_S_DISK, 2, 1)
 /* A hot-plug disk pulled while a VM session had it. */
 #define ALERT_HOTPLUG_PULLED	ALERT_CODE(0, ALERT_S_DISK, 3, 1)
+/* A shape's image not the one its config pins: the start refused. */
+#define ALERT_IMAGE_PIN		ALERT_CODE(0, ALERT_S_DISK, 4, 1)
 /* A session's end: all recoverable. */
 #define ALERT_END_HOSTILE	ALERT_CODE(0, ALERT_S_SESSION, 1, 2)
 #define ALERT_END_CRASH		ALERT_CODE(0, ALERT_S_SESSION, 1, 3)

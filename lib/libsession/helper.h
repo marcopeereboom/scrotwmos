@@ -53,7 +53,8 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		82	/* v82: DEVICE's devnum;
+#define HELPER_VERSION		83	/* v83: a disposable's verity;
+					 * v82: DEVICE's devnum;
 					 * v81: SOUND's MIC;
 					 * v80: a dev.vm device's cls;
 					 * v79: DEVICE's RECORD;
@@ -179,10 +180,10 @@
 					 * one async path is mon_sync.h */
 /*
  * The CREATE request's fixed strings, in wire order: name, rootfs, image,
- * home, daemon, kernel, initrd, disk, share_dir.  One count for the
+ * home, daemon, kernel, initrd, disk, verity, share_dir.  One count for the
  * serializer and the deserializer, so the two cannot drift apart together.
  */
-#define HELPER_FIXED_STRINGS	9
+#define HELPER_FIXED_STRINGS	10
 
 /* Operation codes for monitor requests. */
 #define HELPER_OP_CREATE	1
@@ -231,15 +232,15 @@
  *
  * Fixed-size header followed by nstrings NUL-terminated strings
  * in a fixed order:
- *   name, rootfs, image, daemon_path, kernel_path, initrd_path, disk_path,
- *   share_dir,
+ *   name, rootfs, image, home, daemon_path, kernel_path, initrd_path,
+ *   disk_path, verity, share_dir,
  *   mount[0].src, mount[0].dst, ..., mount[N-1].src, mount[N-1].dst,
  *   envp[0], ..., envp[N-1],
  *   argv[0], ..., argv[N-1]
  *
- * Total string count: 8 + (2 * nmounts) + nenvp + nargv.  image, a VM's
- * three paths, and share_dir, are empty strings when the config names
- * none.
+ * Total string count: HELPER_FIXED_STRINGS + (2 * nmounts) + nenvp +
+ * nargv.  image, home, a VM's three paths, verity, and share_dir are
+ * empty strings when the config names none.
  */
 struct helper_req {
 	uint32_t	magic;		/* HELPER_MAGIC_REQ */

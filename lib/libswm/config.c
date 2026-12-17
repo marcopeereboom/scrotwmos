@@ -2220,6 +2220,7 @@ struct config_option configopt[] = {
 	{ "session_disposable",			setconfsession,		SWM_S_SESSION_DISPOSABLE },
 	{ "session_swap_max",			setconfsession,		SWM_S_SESSION_SWAP_MAX },
 	{ "session_uid",			setconfsession,		SWM_S_SESSION_UID },
+	{ "session_verity",			setconfsession,		SWM_S_SESSION_VERITY },
 	{ "share_dir",				setconfvalue,		SWM_S_SHARE_DIR },
 	{ "share_gid",				setconfvalue,		SWM_S_SHARE_GID },
 	{ "snap_range",				setconfvalue,		SWM_S_SNAP_RANGE },

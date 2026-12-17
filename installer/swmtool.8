@@ -824,6 +824,12 @@ with one set of questions: the package repository, then the slots'
 usernames and passwords.
 Both slots' credentials are checked before anything is written, and
 asked for again on a terminal after a wrong one.
+Each disposable's image is made anew under a new name: the old root
+copied into it, its packages updated there, and its dm-verity tree
+laid.
+Then each slot's configuration names it and pins its root hash, and the
+old image is removed.
+An image from before pins gets its first pin the same way.
 swmdata is opened with slot A's and closed after, done or not.
 With swmdata already open, after
 .Cm unlock
@@ -847,6 +853,13 @@ the install's scripts and config, the boot stub and each kernel's
 initrd, and then each session's root as
 .Cm update\-root
 updates a world's, the stick's packages first.
+A disposable's image is not changed where it is.
+A copy is updated beside it, its dm-verity tree laid and its pin
+written in
+.Pa /etc/scrotwmos/swm-wl.conf ,
+and the copy put in its place.
+A disposable that runs keeps the old image until it ends.
+The compositor takes the new pin when it reads its config again.
 A root from before
 .Cm vm
 gets what the install lays for it: the
@@ -1077,6 +1090,12 @@ opens: the world's own root and each session's.
 A session essential the release added since the world was installed
 is brought in first.
 Then every package, the user's too, is updated.
+A disposable's image is kept as it is: its pin is in each slot's
+configuration, which
+.Cm update\-root
+alone does not write;
+.Cm update
+makes it anew.
 The kernels come from the release's
 .Pa kernels/
 beside

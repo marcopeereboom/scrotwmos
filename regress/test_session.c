@@ -1868,9 +1868,14 @@ rescue_config(struct session_config *cfg)
  * none for one not, none unarmed; a name that would split a record, a
  * session in it with no uid, or more than fit, refused.
  */
+#define PIN_ROOT	\
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+#define PIN_OTHER	\
+    "f123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 /*
  * A disposable's start, shape-N, held to its shape's pin: the shape's
- * class, image, home and share, a vm with no uid; nothing else's.
+ * class, image, verity, home and share, a vm with no uid; nothing
+ * else's.  A verity longer than a root hash makes the pins bad.
  */
 static void
 test_pin_shape(void)
@@ -1879,6 +1884,7 @@ test_pin_shape(void)
 	    { "session_class", "viewer", "disposable" },
 	    { "session_isolation", "viewer", "vm" },
 	    { "session_image", "viewer", "/swm/img/viewer" },
+	    { "session_verity", "viewer", PIN_ROOT },
 	    { "session_class", "work", "none" },
 	    { "session_isolation", "work", "vm" },
 	    { "session_image", "work", "/swm/img/work" },
@@ -1909,12 +1915,20 @@ test_pin_shape(void)
 	cfg.kind = SESSION_KIND_VM;
 	cfg.sclass = SESSION_CLASS_DISPOSABLE;
 	cfg.image = "/swm/img/viewer";
+	cfg.verity = PIN_ROOT;
 	cfg.home = NULL;
 	cfg.share = 0;
 	cfg.session_uid = SESSION_DISP_UID(7);
 	cfg.name = "viewer-12";
 	ASSERT(session_pin_ok(&cfg, &pins, errbuf, sizeof(errbuf)) == 0,
 	    "pin_shape: a start held to its shape's pin, its uid the slot's");
+	cfg.verity = PIN_OTHER;
+	ASSERT(session_pin_ok(&cfg, &pins, errbuf, sizeof(errbuf)) == -1,
+	    "pin_shape: a start with another root hash refused");
+	cfg.verity = NULL;
+	ASSERT(session_pin_ok(&cfg, &pins, errbuf, sizeof(errbuf)) == -1,
+	    "pin_shape: a start with no root hash refused");
+	cfg.verity = PIN_ROOT;
 	cfg.name = "VIEWER-3";
 	ASSERT(session_pin_ok(&cfg, &pins, errbuf, sizeof(errbuf)) == 0,
 	    "pin_shape: the shape named as session_pin_ok names any, case "
@@ -1949,6 +1963,7 @@ test_pin_shape(void)
 	    "pin_shape: a start of a session that is no shape refused");
 	cfg.name = "ct-1";
 	cfg.image = NULL;
+	cfg.verity = NULL;
 	ASSERT(session_pin_ok(&cfg, &pins, errbuf, sizeof(errbuf)) == -1,
 	    "pin_shape: a start of a shape pinned as no vm refused");
 	cfg.name = "own-1";
@@ -1970,6 +1985,11 @@ test_pin_shape(void)
 	cfg.session_uid = SESSION_DISP_UID(0);
 	ASSERT(session_pin_ok(&cfg, &pins, errbuf, sizeof(errbuf)) == -1,
 	    "pin_shape: pins gone bad start no shape");
+	memset(&pins, 0, sizeof(pins));
+	(void)session_pin_line("session_verity", "viewer", PIN_ROOT "0",
+	    &pins);
+	ASSERT(pins.bad, "pin_shape: a verity past a root hash makes the "
+	    "pins bad");
 	PASS();
 }
 
@@ -4520,6 +4540,32 @@ test_template(void)
 	cfg.share = 0;
 	cfg.share_dir = NULL;
 	cfg.share_gid = 0;
+	/* Its disk and its pin: both or neither, the pin a root hash. */
+	cfg.disk_path = "/d";
+	ASSERT(session_config_validate(&cfg, errbuf, sizeof(errbuf)) == -1 &&
+	    strstr(errbuf, "session_verity") != NULL,
+	    "disposable: a disk with no pin refused");
+	cfg.verity = PIN_ROOT "0";
+	ASSERT(session_config_validate(&cfg, errbuf, sizeof(errbuf)) == -1 &&
+	    strstr(errbuf, "session_verity") != NULL,
+	    "disposable: a pin longer than a root hash refused");
+	cfg.verity = "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789"
+	    "abcdef";
+	ASSERT(session_config_validate(&cfg, errbuf, sizeof(errbuf)) == -1,
+	    "disposable: a pin not lowercase hex refused");
+	cfg.verity = PIN_ROOT;
+	ASSERT(session_config_validate(&cfg, errbuf, sizeof(errbuf)) == 0,
+	    "disposable: a disk with its pin taken");
+	cfg.disk_path = NULL;
+	ASSERT(session_config_validate(&cfg, errbuf, sizeof(errbuf)) == -1 &&
+	    strstr(errbuf, "session_verity") != NULL,
+	    "disposable: a pin with no disk refused");
+	cfg.sclass = SESSION_CLASS_NONE;
+	ASSERT(session_config_validate(&cfg, errbuf, sizeof(errbuf)) == -1 &&
+	    strstr(errbuf, "disposable's") != NULL,
+	    "a pin on a session not disposable refused");
+	cfg.sclass = SESSION_CLASS_DISPOSABLE;
+	cfg.verity = NULL;
 	cfg.net = SESSION_NET_NONE;
 	ASSERT(strcmp(session_flavor(&cfg), "disposable-nonet") == 0,
 	    "disposable: with no network, the kernel with no IP stack");

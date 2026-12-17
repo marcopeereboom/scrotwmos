@@ -438,6 +438,27 @@ make_volume() {
 	    ROOTFS="$_mv_r" VOLUME="$_mv_v" VOLUME_SIZE="$_mv_s" "$@"
 }
 
+# shape_place <root> <shape>: where byol's root <root> keeps the shape's
+# image (plan_byol_disk), its directories made.
+shape_place() {
+	mkdir -p "$1/var/lib/scrotwmos/vm" "$1/etc/scrotwmos" \
+	    "$1/etc/swaylock" "$1/etc/sudoers.d"
+	echo "$1/var/lib/scrotwmos/vm/$2.img"
+}
+
+# shape_pin <root> <shape>: the shape's image at its place, its data no
+# more than a shape's, made a shape's: its tree laid and its root hash
+# pinned by swmtool fill byol-pin in root's config, whose record is none
+# yet; the pin on stdout, nothing on a failure, said on stderr.
+shape_pin() {
+	_sp_c="$1/etc/scrotwmos/swm-wl.conf"
+	printf 'session_class[%s]\t= disposable\nsession_disk[%s]\t= %s\n' \
+	    "$2" "$2" "/var/lib/scrotwmos/vm/$2.img" > "$_sp_c"
+	: > "$1/etc/scrotwmos/generated"
+	sudo -n "$ROOT/build/installer/swmtool" fill byol-pin "$1" "$2" >&2 &&
+	    sed -n "s/^session_verity\[$2\]	= //p" "$_sp_c"
+}
+
 # What a run killed outright (no trap fires on -9) left at $1.<pid>.*,
 # each its mount gone first, by sudo as a root run's may be root's; a
 # live run's never, another checkout's or this one's.  One named without

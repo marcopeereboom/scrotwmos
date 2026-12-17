@@ -480,23 +480,32 @@ plan_byol_share(const char *target, const char *tool, struct plan *p)
 /*
  * A byol VM's disk at at: a thin file of INSTALL_BYOL_DISK, an xfs filled
  * by swmtool fill root mounted at mnt (name's, its sets pk and packages
- * ap, no home, lang, dark or light), then given to owner with mode.
+ * ap, no home, lang, dark or light), then given to owner, 0600.  A
+ * shape's (shape) is SESSION_SHAPE_IMAGE_BYTES, its xfs the first
+ * SESSION_SHAPE_BYTES and the rest its tree's, read by all, 0444: each
+ * start runs as a uid of its own.
  */
 static void
 byol_vm_disk(struct plan *p, const struct install_answer *ans,
     const char *at, const char *mnt, const char *tool, const char *own,
     const char *kernels, const char *name, const char *pk, const char *ap,
-    const char *owner, const char *mode)
+    const char *owner, int shape)
 {
-	char	*desc;
-	size_t	 mounted;
+	const char	*mode = shape ? "0444" : "0600";
+	char		*desc, *size, *fs;
+	size_t		 mounted;
 
 	desc = xasprintf("make %s's disk (thin)", name);
-	step_cmd(p, desc, NULL, "truncate", "-s", INSTALL_BYOL_DISK, at,
+	size = shape ? xasprintf("%llu", SESSION_SHAPE_IMAGE_BYTES) :
+	    xstrdup(INSTALL_BYOL_DISK);
+	fs = shape ? xasprintf("size=%llu", SESSION_SHAPE_BYTES) :
+	    xasprintf("size=%s", INSTALL_BYOL_DISK);
+	step_cmd(p, desc, NULL, "truncate", "-s", size, at, (char *)NULL);
+	step_cmd(p, "format it (xfs)", NULL, "mkfs.xfs", "-q", "-d", fs, at,
 	    (char *)NULL);
+	free(size);
+	free(fs);
 	free(desc);
-	step_cmd(p, "format it (xfs)", NULL, "mkfs.xfs", "-q", at,
-	    (char *)NULL);
 	step_cmd(p, "mount it", NULL, "mount", "-o", "loop", at, mnt,
 	    (char *)NULL);
 	mounted = p->n;
@@ -527,9 +536,9 @@ byol_vm_disk(struct plan *p, const struct install_answer *ans,
  * own, the worlds' repo, which brings the agent -- a container's a
  * directory, a VM's an xfs on a thin disk file (byol_vm_disk), its uid's
  * alone; a container's home from skel; the share when a session is in
- * it; then each shape a session lists, its disk root's and read by all,
- * as each start runs as a uid of its own (design-disposable rule 15).
- * uid by place past base, as a world's sessions are.
+ * it; then each shape a session lists, its disk root's (byol_vm_disk),
+ * for the caller to pin.  uid by place past base, as a world's sessions
+ * are.
  */
 void
 plan_byol_sessions(const struct install_answer *ans, size_t base,
@@ -565,7 +574,7 @@ plan_byol_sessions(const struct install_answer *ans, size_t base,
 		ugid = xasprintf("%s:%s", uid, uid);
 		if (strcmp(s->kind, "vm") == 0)
 			byol_vm_disk(p, ans, at, mnt, tool, own, kernels,
-			    s->name, s->packages, s->apps, ugid, "0600");
+			    s->name, s->packages, s->apps, ugid, 0);
 		else {
 			desc = xasprintf("make %s's root", s->name);
 			step_cmd(p, desc, NULL, "mkdir", "-p", at,
@@ -603,7 +612,7 @@ plan_byol_sessions(const struct install_answer *ans, size_t base,
 		plan_byol_disk(d->name, root, sizeof(root));
 		at = xasprintf("%s%s", target, root);
 		byol_vm_disk(p, ans, at, mnt, tool, own, kernels, d->name,
-		    sh->packages, sh->apps, "0:0", "0444");
+		    sh->packages, sh->apps, "0:0", 1);
 		free(at);
 	}
 	if (shared)
@@ -915,13 +924,17 @@ step_head(struct plan *p, char *heading)
 /*
  * An install's root filled, a restore's not: the kernel pinned, the root
  * filled as a world root is, the compositor's config and its record,
- * the sessions.
+ * the sessions, each shape's image pinned in that config.
  */
 static void
 plan_byol_fill(const struct install_answer *ans, const char *target,
     const char *tool, const char *tree, const char *conf, const char *own,
     const char *kernels, const char *xbpsd, struct plan *p)
 {
+	const struct install_shape_def	*d;
+	char				*desc;
+	size_t				 i;
+
 	/*
 	 * The KERNEL SERIES: Void's `linux` metapackage tracks the LTS series
 	 * (currently linux6.18), but byol runs the 7.3 series, as the guest
@@ -962,6 +975,16 @@ plan_byol_fill(const struct install_answer *ans, const char *target,
 	    "byol-generated)", NULL, tool, "fill", "byol-generated", target,
 	    (char *)NULL);
 	plan_byol_sessions(ans, 0, target, tool, own, kernels, p);
+	/* Each shape's tree's root hash, in the config written above. */
+	for (i = 0; (d = answer_shape_def(i)) != NULL; i++) {
+		if (!answer_shape_listed(ans, d->name))
+			continue;
+		desc = xasprintf("pin %s's image (swmtool fill byol-pin)",
+		    d->name);
+		step_cmd(p, desc, NULL, tool, "fill", "byol-pin", target,
+		    d->name, (char *)NULL);
+		free(desc);
+	}
 }
 
 int

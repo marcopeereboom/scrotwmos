@@ -2867,6 +2867,7 @@ MEDIA_PKGS = base-files glibc libxcrypt bash coreutils sed grep util-linux \
 # and gzip: swmtool keyboard's console maps, each a .map.gz.
 LIVE_TOOLS = sh setsid chvt stty sed tee dmesg udevd udevadm ip dhcpcd \
 	sfdisk blockdev blkdiscard wipefs mkfs.vfat mkfs.xfs cryptsetup \
+	veritysetup \
 	xbps-install xbps-reconfigure chroot vim scp ssh strings readelf less \
 	lspci mandoc wpa_supplicant wpa_cli pgrep pkill nl readlink \
 	mount umount mkdir qrencode loadkeys gzip

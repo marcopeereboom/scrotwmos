@@ -419,10 +419,13 @@ appliance_session_lines(FILE *f, const char *s, const char *iso,
 
 void
 appliance_shape_lines(FILE *f, const struct install_shape_def *d,
-    const struct install_shape *sh, const char *root, int net)
+    const struct install_shape *sh, const char *root, const char *verity,
+    int net)
 {
 	fprintf(f, "session_class[%s]\t= disposable\n", d->name);
 	root_lines(f, d->name, "vm", root);
+	if (verity != NULL)
+		provision_pin_line(f, d->name, verity);
 	fprintf(f, "session_net[%s]\t= %s\n", d->name, net ? d->net : "none");
 	vmm_line(f, d->name, root);
 	if (d->gpu != NULL)
@@ -682,7 +685,7 @@ slot_conf(const struct install_answer *ans, const struct install_world *w,
 	for (i = 0; (d = answer_shape_def(i)) != NULL; i++)
 		if (answer_world_shape(ans, w, d->name))
 			appliance_shape_lines(f, d, answer_shape(ans, d->name),
-			    *vms++, strcmp(ans->network, "dhcp") == 0);
+			    *vms++, NULL, strcmp(ans->network, "dhcp") == 0);
 	if (share)
 		appliance_share_lines(f, NULL);
 	if (fclose(f) != 0) {
@@ -773,7 +776,7 @@ appliance_byol_conf(const struct install_answer *ans)
 			continue;
 		plan_byol_disk(d->name, root, sizeof(root));
 		appliance_shape_lines(f, d, answer_shape(ans, d->name), root,
-		    strcmp(ans->network, "dhcp") == 0);
+		    NULL, strcmp(ans->network, "dhcp") == 0);
 	}
 	if (share)
 		appliance_share_lines(f, NULL);
@@ -1090,6 +1093,8 @@ appliance_worlds(const struct install_answer *ans, const char *fill,
 				free(home);
 				return (-1);
 			}
+			a->image[a->in.nimage - 1].shape = d->name;
+			a->image[a->in.nimage - 1].tree = 1;
 		}
 		for (i = 0; *u != '\0'; i++) {
 			size_t		 ulen = strcspn(u, ",");

@@ -24,7 +24,9 @@
 
 #include "installer/install.h"	/* INSTALL_SESSIONS_MAX, _SHAPES */
 #include "lib/libkeys/keys.h"	/* struct keys_config, KEYS_MAX_SLOTS */
+#include "lib/libsession/dmcrypt.h"	/* DMCRYPT_LUKS2_OFFSET_BYTES */
 #include "lib/libsession/gpu_rom.h"	/* struct gpu_rom_id */
+#include "lib/libsession/session.h"	/* SESSION_SHAPE_IMAGE_BYTES */
 
 
 /*
@@ -106,8 +108,12 @@
 #define PROVISION_SECTOR_BYTES		4096
 /* 1 GiB, sparse. */
 #define PROVISION_IMAGE_DEFAULT_BYTES	(1ULL << 30)
-/* The LUKS2 header (16 MiB) and the smallest xfs mkfs.xfs makes (300 MiB). */
-#define PROVISION_IMAGE_MIN_BYTES	((16ULL + 300) << 20)
+/* A shape's image: the LUKS2 header, its data and its tree. */
+#define PROVISION_SHAPE_BYTES		(DMCRYPT_LUKS2_OFFSET_BYTES + \
+    SESSION_SHAPE_IMAGE_BYTES)
+/* The LUKS2 header and the smallest xfs mkfs.xfs makes (300 MiB). */
+#define PROVISION_IMAGE_MIN_BYTES	(DMCRYPT_LUKS2_OFFSET_BYTES + \
+    (300ULL << 20))
 /* Where swmdata and each image mount while provision fills them (mkdtemp). */
 #define PROVISION_MNT_TEMPLATE		"/tmp/.swmmntXXXXXX"
 /* The words of a fill command, before the mount path is added. */
@@ -149,6 +155,14 @@ struct prov_image {
 	 * made the master, and keyed keys_data_key(master, that name).
 	 */
 	int			 kernels;
+	/*
+	 * A shape's, by name: PROVISION_SHAPE_BYTES, its xfs the first
+	 * SESSION_SHAPE_BYTES; with tree, its tree laid past them after the
+	 * fill and its root hash pinned in each of its world's configs.
+	 * NULL none.
+	 */
+	const char		*shape;
+	int			 tree;
 };
 struct prov_install {
 	const uint8_t		*release_pk;	/* KEYS_SIGN_PK_LEN */
@@ -466,15 +480,43 @@ int	provision_tree_times(int dirfd, time_t t);
  * An image made in the store storefd, as the install makes one: thin, bytes
  * large, LUKS2 and xfs under keys_data_key(master, label), or under home, a
  * world's home key, when not NULL; filled by fill (argv, its mount path
- * added last; NULL: empty).  Its keys wiped; a failure removes it.  0, or
- * -1 said.
+ * added last; NULL: empty).  With shape, a shape's (prov_image), bytes
+ * not used: with verity its tree laid and its root hash into verity
+ * (SESSION_VERITY_HEX + 1), without none yet (provision_shape_seal).
+ * Its keys wiped; a failure removes it.  0, or -1 said.
  */
 int	provision_image_make(int storefd, const uint8_t master[KEYS_MASTER_LEN],
 	    const uint8_t *home, const char *label, uint64_t bytes,
-	    const char *const *fill);
+	    const char *const *fill, const char *shape, char *verity);
+/* A shape's pin as a config line: session_verity[shape] = root. */
+void	provision_pin_line(FILE *f, const char *shape, const char *root);
+/*
+ * Image label in fd opened under master's key: mapped as map, its xfs
+ * mounted at mnt; with ro, read-only both (a shape's image under its
+ * pin, copied from: its bytes as the pin has them; a dirty log refuses
+ * the mount, never a copy of half a tree).
+ * 0, or -1 said.
+ */
 int	provision_image_open(int fd, const uint8_t master[KEYS_MASTER_LEN],
-	    const char *label, char *map, char *mnt);
+	    const char *label, int ro, char *map, char *mnt);
 int	provision_image_close(char *mnt, char *map, int detach);
+/*
+ * A shape's image at dev, a file or its mapper node, its xfs in the first
+ * SESSION_SHAPE_BYTES (session.h): the dm-verity tree of those bytes laid
+ * past them, as the monitor maps it, and its root hash, hex, into root
+ * (cap at least SESSION_VERITY_HEX + 1).  A file of no more than the
+ * data grows to SESSION_SHAPE_IMAGE_BYTES first; one of another size is
+ * refused.  0, or -1 said.
+ */
+int	provision_shape_verity(const char *dev, char *root, size_t cap);
+/*
+ * A shape's image open as provision_image_open opens one, at mnt on map:
+ * unmounted, and its tree laid on the mapping (provision_shape_verity),
+ * its root hash into root.  The mapping stays for provision_image_close.
+ * 0, or -1 said.
+ */
+int	provision_shape_seal(char *mnt, const char *map, char *root,
+	    size_t cap);
 /*
  * The share label made in the store storefd as provision makes it, bytes
  * thin, under pt's key, label put after it (its blob's).  0, or -1, gone.

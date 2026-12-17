@@ -5057,6 +5057,7 @@ session_bus_launch_as(struct swm_session *ss, const char *name,
 	bs->cfg.kernel_path = ss->kernel;
 	bs->cfg.initrd_path = ss->initrd;
 	bs->cfg.disk_path = ss->disk;
+	bs->cfg.verity = ss->verity;
 	/*
 	 * The class, translated explicitly like net and kind: a template
 	 * updates its disk under the monitor's one-writer lock; resume

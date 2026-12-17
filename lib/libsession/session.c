@@ -1317,7 +1317,7 @@ session_pin_line(const char *key, const char *sel, const char *val,
 	struct session_pins	*p = arg;
 	char			*dst = NULL, *end;
 	unsigned long		 u;
-	size_t			 i;
+	size_t			 i, cap = SESSION_PATH_MAX;
 
 	if (strncasecmp(key, "session_", 8) != 0 || sel == NULL)
 		return (0);
@@ -1332,7 +1332,10 @@ session_pin_line(const char *key, const char *sel, const char *val,
 		dst = p->pin[i].image;
 	else if (strcasecmp(key, "session_home") == 0)
 		dst = p->pin[i].home;
-	else if (strcasecmp(key, "session_uid") == 0) {
+	else if (strcasecmp(key, "session_verity") == 0) {
+		dst = p->pin[i].verity;
+		cap = sizeof(p->pin[i].verity);
+	} else if (strcasecmp(key, "session_uid") == 0) {
 		/* strtoul's ERANGE is ULONG_MAX: no uid. */
 		u = strtoul(val, &end, 10);
 		if (end == val || *end != '\0' || u >= (uid_t)-1)
@@ -1348,8 +1351,7 @@ session_pin_line(const char *key, const char *sel, const char *val,
 		p->pin[i].sclass = strcasecmp(val, "template") == 0 ?
 		    SESSION_CLASS_TEMPLATE : strcasecmp(val, "disposable") ==
 		    0 ? SESSION_CLASS_DISPOSABLE : SESSION_CLASS_NONE;
-	if (dst != NULL && strlcpy(dst, val, SESSION_PATH_MAX) >=
-	    SESSION_PATH_MAX)
+	if (dst != NULL && strlcpy(dst, val, cap) >= cap)
 		p->bad = 1;
 	return (0);
 }
@@ -1376,31 +1378,46 @@ pin_name_len(const struct session_config *cfg)
 	return ((size_t)(dash - cfg->name));
 }
 
+/* A pin's string, "" for none, as cfg's s (NULL for none): 1 if one. */
+static int
+pin_same(const char *pin, const char *s)
+{
+	return (strcmp(pin, s != NULL ? s : "") == 0);
+}
+
+/* Whether pin q, named for len bytes, names cfg's launch.  1 or 0. */
+static int
+pin_matches(const struct session_config *cfg, size_t len,
+    const struct session_pins *p, size_t q)
+{
+	int	disp = cfg->sclass == SESSION_CLASS_DISPOSABLE;
+
+	return (strncasecmp(p->pin[q].name, cfg->name, len) == 0 &&
+	    p->pin[q].name[len] == '\0' && p->pin[q].sclass == cfg->sclass &&
+	    pin_same(p->pin[q].image, cfg->image) &&
+	    pin_same(p->pin[q].home, cfg->home) &&
+	    pin_same(p->pin[q].verity, cfg->verity) &&
+	    (disp ? p->pin[q].uid == 0 && p->pin[q].kind == SESSION_KIND_VM :
+	    p->pin[q].uid == cfg->session_uid) &&
+	    p->pin[q].share == (cfg->share != 0));
+}
+
 int
 session_pin_ok(const struct session_config *cfg,
     const struct session_pins *p, char *errbuf, size_t errlen)
 {
 	size_t	i, len;
-	int	disp;
 
 	if (!p->armed)
 		return (0);
-	disp = cfg->sclass == SESSION_CLASS_DISPOSABLE;
 	len = cfg->name != NULL ? pin_name_len(cfg) : 0;
 	for (i = 0; !p->bad && len > 0 && i < p->n; i++)
-		if (strncasecmp(p->pin[i].name, cfg->name, len) == 0 &&
-		    p->pin[i].name[len] == '\0' &&
-		    p->pin[i].sclass == cfg->sclass &&
-		    strcmp(p->pin[i].image, cfg->image != NULL ? cfg->image :
-		    "") == 0 && strcmp(p->pin[i].home, cfg->home != NULL ?
-		    cfg->home : "") == 0 && (disp ? p->pin[i].uid == 0 &&
-		    p->pin[i].kind == SESSION_KIND_VM : p->pin[i].uid ==
-		    cfg->session_uid) && p->pin[i].share == (cfg->share != 0))
+		if (pin_matches(cfg, len, p, i))
 			return (0);
 	if (errbuf != NULL)
 		(void)snprintf(errbuf, errlen, "a session only as the sealed "
-		    "config names it: its class, image, home, uid and share; "
-		    "a disposable as its shape");
+		    "config names it: its class, image, home, verity, uid and "
+		    "share; a disposable as its shape");
 	return (-1);
 }
 
@@ -2044,6 +2061,16 @@ session_config_validate(const struct session_config *cfg,
 				    "sees its owner's files: no session_share");
 			return (-1);
 		}
+		/* Its disk only through the tree its config pins. */
+		if ((cfg->disk_path != NULL || cfg->image != NULL) !=
+		    (cfg->verity != NULL) || (cfg->verity != NULL &&
+		    !session_verity_valid(cfg->verity))) {
+			if (errbuf != NULL)
+				snprintf(errbuf, errlen, "a disposable's disk "
+				    "and its session_verity, %d hex digits: "
+				    "both or neither", SESSION_VERITY_HEX);
+			return (-1);
+		}
 	} else if (SESSION_DISP_UID_IS(cfg->session_uid)) {
 		/* The monitor gives these, to a disposable alone. */
 		if (errbuf != NULL)
@@ -2061,6 +2088,12 @@ session_config_validate(const struct session_config *cfg,
 		if (errbuf != NULL)
 			snprintf(errbuf, errlen, "unsupported session class %d",
 			    cfg->sclass);
+		return (-1);
+	}
+	if (cfg->verity != NULL && cfg->sclass != SESSION_CLASS_DISPOSABLE) {
+		if (errbuf != NULL)
+			snprintf(errbuf, errlen,
+			    "session_verity is a disposable's");
 		return (-1);
 	}
 	/*
@@ -2515,6 +2548,26 @@ session_disk_mode(const struct session_config *cfg)
 {
 	return (cfg->sclass == SESSION_CLASS_DISPOSABLE ? O_RDONLY :
 	    O_RDWR | O_DSYNC);
+}
+
+int
+session_node_open(const char *node, int mode, char *errbuf, size_t errlen)
+{
+	struct stat	st;
+	int		fd;
+
+	if ((fd = open(node, mode | O_CLOEXEC | O_NOCTTY)) < 0) {
+		snprintf(errbuf, errlen, "vm image %s: %s", node,
+		    strerror(errno));
+		return (-1);
+	}
+	if (fd < 3 || fstat(fd, &st) != 0 || !S_ISBLK(st.st_mode)) {
+		snprintf(errbuf, errlen, "vm image %s: not a block device above "
+		    "stdio", node);
+		(void)close(fd);
+		return (-1);
+	}
+	return (fd);
 }
 
 /* The disk as it was opened: read-only, the VMM's -r, or not. */
@@ -2987,31 +3040,18 @@ session_vm_files_open(struct session_config *cfg, char *errbuf, size_t errlen)
 	 * serves it exactly as it serves a regular-file disk.
 	 */
 	if (cfg->image != NULL) {
-		struct stat	st;
-		int		dfd;
-
 		if (cfg->image_node[0] == '\0') {
 			snprintf(errbuf, errlen, "vm image %s: no mapper node",
 			    name);
 			session_vm_files_close(cfg);
 			return (-1);
 		}
-		dfd = open(cfg->image_node, session_disk_mode(cfg) | O_CLOEXEC |
-		    O_NOCTTY);
-		if (dfd < 0) {
-			snprintf(errbuf, errlen, "vm image %s: %s",
-			    cfg->image_node, strerror(errno));
+		if ((cfg->disk_fd = session_node_open(cfg->image_node,
+		    session_disk_mode(cfg), errbuf, errlen)) < 0) {
+			cfg->disk_fd = 0;
 			session_vm_files_close(cfg);
 			return (-1);
 		}
-		if (dfd < 3 || fstat(dfd, &st) != 0 || !S_ISBLK(st.st_mode)) {
-			snprintf(errbuf, errlen,
-			    "vm image %s: not a block device", cfg->image_node);
-			(void)close(dfd);
-			session_vm_files_close(cfg);
-			return (-1);
-		}
-		cfg->disk_fd = dfd;
 		warnx("session %s: disk (encrypted image) %s", name,
 		    cfg->image_node);
 	}

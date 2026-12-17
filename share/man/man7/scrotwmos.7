@@ -148,6 +148,9 @@ fix world fstab; rest of world runs
 .It Li #01030001
 hot-plug disk pulled while its session had it
 writes not synced are lost; plug in again, check it there
+.It Li #01040001
+disposable's image not as its config pins; not started
+treat image as changed; rescue world
 .It Li #02010002
 VM lied to its device; VM stopped
 treat world as compromised; do not restart

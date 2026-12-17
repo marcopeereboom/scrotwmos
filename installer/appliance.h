@@ -557,11 +557,13 @@ void	appliance_session_lines(FILE *f, const char *s, const char *iso,
 	    const char *gpu);
 /*
  * Shape d's lines: a disposable's VM on root (a label, or byol's path),
- * its network d's (net: the box has one) or none, its GPU, and its
- * program sh's, the program[] line of its name.
+ * its tree's root hash verity when known (NULL: provision's, or byol's
+ * fill byol-pin, pins it after), its network d's (net: the box has one)
+ * or none, its GPU, and its program sh's, the program[] line of its name.
  */
 void	appliance_shape_lines(FILE *f, const struct install_shape_def *d,
-	    const struct install_shape *sh, const char *root, int net);
+	    const struct install_shape *sh, const char *root,
+	    const char *verity, int net);
 /* Session s's session_disposable lines, one for each shape it lists. */
 void	appliance_disposable_lines(FILE *f, const char *s,
 	    const char *disposables);
@@ -662,6 +664,12 @@ int	fill_dir_gone(const char *path);
  * or -1 said.
  */
 int	fill_byol_conf(int rootfd, const char *conf);
+/*
+ * swmtool fill byol-pin: shape nm's image at its place under target
+ * (plan_byol_disk), its tree laid and its root hash pinned in target's
+ * config as session_verity[nm] (fill_byol_conf).  0, or -1 said.
+ */
+int	byol_pin_put(const char *target, const char *nm);
 /*
  * The root rootfd's keyboard, its compositor's service's, in buf (cap
  * bytes): a byol session's language (answer_lang), never asked; "us"

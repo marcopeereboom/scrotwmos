@@ -627,18 +627,93 @@ image_probe(int ifd, uint64_t data_offset, int luks, dev_t *blkdev)
 #define DMCRYPT_LOCK_TRIES	100		/* 10ms each: one second */
 
 static int
-image_lock(int fd)
+image_lock(int fd, int op)
 {
 	const struct timespec	 step = { 0, 10 * 1000 * 1000 };
 	int			 i;
 
 	for (i = 0; ; i++) {
-		if (flock(fd, LOCK_EX | LOCK_NB) == 0)
+		if (flock(fd, op | LOCK_NB) == 0)
 			return (0);
 		if (errno != EWOULDBLOCK || i + 1 >= DMCRYPT_LOCK_TRIES)
 			return (-1);
 		(void)nanosleep(&step, NULL);
 	}
+}
+
+/*
+ * What a mapping sits on, from ifd, into dc: ifd locked, probed past
+ * data_offset (LUKS2's: its magic checked), and named in loopdev --
+ * a block device as itself, a file through a loop.  An fd open read-only
+ * maps read-only and locks shared, so many map one image and none writes
+ * it; any other locks alone, the one writer.  Its sectors in *sectors,
+ * its mode in *ro.  The node the mapping will have, node_path, must fit
+ * dc.  0; or -1, ifd closed and dc holding nothing.
+ */
+static int
+under_open(int ifd, uint64_t data_offset, int discard,
+    const char *node_path, struct dmcrypt *dc,
+    char loopdev[DMCRYPT_DEVPATH_MAX], uint64_t *sectors, int *ro)
+{
+	dev_t	blkdev;
+	int	fl;
+
+	memset(dc, 0, sizeof(*dc));
+	dc->img_fd = -1;
+	dc->loop_fd = -1;
+	dc->loop_nr = -1;
+	if (strlen(node_path) >= sizeof(dc->node)) {
+		warnx("dmcrypt: node path too long");
+		(void)close(ifd);
+		return (-1);
+	}
+	if ((fl = fcntl(ifd, F_GETFL)) < 0) {
+		warn("dmcrypt: F_GETFL image");
+		(void)close(ifd);
+		return (-1);
+	}
+	*ro = (fl & O_ACCMODE) == O_RDONLY;
+	if (image_lock(ifd, *ro ? LOCK_SH : LOCK_EX) != 0) {
+		warn("dmcrypt: image is already mapped (flock)");
+		(void)close(ifd);
+		return (-1);
+	}
+	*sectors = image_probe(ifd, data_offset,
+	    data_offset == DMCRYPT_LUKS2_OFFSET_SECTORS, &blkdev);
+	if (*sectors == 0 || (discard && blkdev == 0)) {
+		(void)close(ifd);
+		return (-1);
+	}
+	if (blkdev != 0) {
+		(void)snprintf(loopdev, DMCRYPT_DEVPATH_MAX, "%u:%u",
+		    major(blkdev), minor(blkdev));
+	} else {
+		if (dmcrypt_loop_attach(ifd, *ro, &dc->loop_nr,
+		    &dc->loop_fd) != 0) {
+			(void)close(ifd);
+			return (-1);
+		}
+		(void)snprintf(loopdev, DMCRYPT_DEVPATH_MAX, "/dev/loop%d",
+		    dc->loop_nr);
+	}
+	dc->img_fd = ifd;			/* keep open: holds the flock */
+	return (0);
+}
+
+/* under_open's undone: the loop let go, then the fd and its flock. */
+static void
+under_close(struct dmcrypt *dc)
+{
+	if (dc->loop_fd >= 0) {
+		(void)ioctl(dc->loop_fd, LOOP_CLR_FD, 0);
+		(void)close(dc->loop_fd);
+	}
+	if (dc->img_fd >= 0)
+		(void)close(dc->img_fd);
+	memset(dc, 0, sizeof(*dc));
+	dc->img_fd = -1;
+	dc->loop_fd = -1;
+	dc->loop_nr = -1;
 }
 
 static int
@@ -648,72 +723,15 @@ crypt_open(int ifd, const uint8_t *key, size_t keylen,
 {
 	char		loopdev[DMCRYPT_DEVPATH_MAX];
 	uint64_t	sectors;
-	dev_t		blkdev;
-	int		fl, ro;
+	int		ro;
 
-	memset(dc, 0, sizeof(*dc));
-	dc->img_fd = -1;
-	dc->loop_fd = -1;
-	dc->loop_nr = -1;
-
-	if (strlen(node_path) >= sizeof(dc->node)) {
-		warnx("dmcrypt: node path too long");
-		(void)close(ifd);
+	if (under_open(ifd, data_offset, discard, node_path, dc, loopdev,
+	    &sectors, &ro) != 0)
 		return (-1);
-	}
-	/*
-	 * One writer per image.  Take an exclusive flock on the caller's
-	 * validated fd and hold it (dc->img_fd) for the mapping's whole life:
-	 * a second dmcrypt_open of the same backing inode fails here rather
-	 * than standing up a second loop+crypt over the same bytes.  The fd is
-	 * also the loop's backing; we keep it open past dmcrypt_loop_attach
-	 * so the flock lives -- the loop's own ref is separate.
-	 */
-	/* An fd opened read-only maps read-only: the loop and the table. */
-	if ((fl = fcntl(ifd, F_GETFL)) < 0) {
-		warn("dmcrypt: F_GETFL image");
-		(void)close(ifd);
-		return (-1);
-	}
-	ro = (fl & O_ACCMODE) == O_RDONLY;
-	if (image_lock(ifd) != 0) {
-		warn("dmcrypt: image is already mapped (flock)");
-		(void)close(ifd);
-		return (-1);
-	}
-	sectors = image_probe(ifd, data_offset,
-	    data_offset == DMCRYPT_LUKS2_OFFSET_SECTORS, &blkdev);
-	if (sectors == 0 || (discard && blkdev == 0)) {
-		(void)close(ifd);
-		return (-1);
-	}
-	if (blkdev != 0) {
-		/* A block device is mapped directly: no loop. */
-		(void)snprintf(loopdev, sizeof(loopdev), "%u:%u",
-		    major(blkdev), minor(blkdev));
-	} else {
-		if (dmcrypt_loop_attach(ifd, ro, &dc->loop_nr,
-		    &dc->loop_fd) != 0) {
-			(void)close(ifd);
-			return (-1);
-		}
-		(void)snprintf(loopdev, sizeof(loopdev), "/dev/loop%d",
-		    dc->loop_nr);
-	}
-	dc->img_fd = ifd;			/* keep open: holds the flock */
 	if (crypt_up(dc, prefix, node_path, sectors, data_offset, loopdev,
 	    key, keylen, ro, discard) == 0)
 		return (0);
-	if (dc->loop_fd >= 0) {
-		(void)ioctl(dc->loop_fd, LOOP_CLR_FD, 0);
-		(void)close(dc->loop_fd);
-	}
-	if (dc->img_fd >= 0)		/* drops the flock */
-		(void)close(dc->img_fd);
-	memset(dc, 0, sizeof(*dc));
-	dc->img_fd = -1;
-	dc->loop_fd = -1;
-	dc->loop_nr = -1;
+	under_close(dc);
 	return (-1);
 }
 
@@ -731,6 +749,59 @@ dmcrypt_open_trim(int ifd, const uint8_t *key, size_t keylen,
     const char *node_path, const char *prefix, struct dmcrypt *dc)
 {
 	return (crypt_open(ifd, key, keylen, 0, node_path, prefix, 1, dc));
+}
+
+/*
+ * A verity table's params: two devices, four numbers of a uint64_t's 20
+ * digits and a space each, a root hash in hex with room, and the words
+ * around them.
+ */
+#define DMCRYPT_NUM_MAX		21
+#define DMCRYPT_ROOT_MAX	128
+#define DMCRYPT_VERITY_PARAMS	(2 * DMCRYPT_DEVPATH_MAX + \
+				    4 * DMCRYPT_NUM_MAX + DMCRYPT_ROOT_MAX + 32)
+
+int
+dmcrypt_verity_open(int ifd, const char *root, unsigned int block,
+    uint64_t blocks, const char *node_path, const char *prefix,
+    struct dmcrypt *dc)
+{
+	char		params[DMCRYPT_VERITY_PARAMS];
+	char		loopdev[DMCRYPT_DEVPATH_MAX];
+	struct dm_tgt	t;
+	uint64_t	sectors;
+	int		fl, ro, n;
+
+	/* Never the one-writer lock: a shape's readers share theirs. */
+	if ((fl = fcntl(ifd, F_GETFL)) < 0 || (fl & O_ACCMODE) != O_RDONLY) {
+		warnx("dmcrypt: verity: disk not open read-only");
+		(void)close(ifd);
+		return (-1);
+	}
+	if (under_open(ifd, 0, 0, node_path, dc, loopdev, &sectors,
+	    &ro) != 0)
+		return (-1);
+	t.start = 0;
+	t.len = blocks * (block / DMCRYPT_SECTOR);
+	t.type = "verity";
+	t.params = params;
+	/*
+	 * Version 1, data and tree on one device, the tree from block
+	 * blocks on, no salt.  The tree lies past the data, so a device of
+	 * no more than the data has none.
+	 */
+	n = snprintf(params, sizeof(params),
+	    "1 %s %s %u %u %llu %llu sha256 %s -", loopdev, loopdev, block,
+	    block, (unsigned long long)blocks, (unsigned long long)blocks,
+	    root);
+	if (n < 0 || (size_t)n >= sizeof(params))
+		warnx("dmcrypt: verity: root hash too long");
+	else if (t.len >= sectors)
+		warnx("dmcrypt: verity: no tree past the data");
+	else if (dm_up(dc, prefix, node_path, &t, 1, 1) == 0)
+		return (0);
+	under_close(dc);
+	return (-1);
 }
 
 /* A join's params, one segment each: "major:minor offset". */
@@ -756,7 +827,7 @@ join_table(const struct dmcrypt_seg *seg, size_t n,
 		return (0);
 	}
 	for (i = 0; i < n; i++) {
-		if (image_lock(seg[i].fd) != 0) {
+		if (image_lock(seg[i].fd, LOCK_EX) != 0) {
 			warn("dmcrypt: join: segment %zu is mapped (flock)", i);
 			return (0);
 		}

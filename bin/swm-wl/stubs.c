@@ -469,6 +469,11 @@ setconfsession(uint8_t asop, const char *selector, const char *value,
 			free(ss->disk);
 			ss->disk = expand_tilde(value);
 			break;
+		case SWM_S_SESSION_VERITY:
+			free(ss->verity);
+			if ((ss->verity = strdup(value)) == NULL)
+				err(1, "setconfsession: strdup verity");
+			break;
 		case SWM_S_SESSION_SHARE:
 			ss->share = (atoi(value) != 0);
 			break;
