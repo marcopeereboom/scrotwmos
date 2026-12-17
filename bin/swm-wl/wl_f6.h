@@ -124,15 +124,18 @@ void		 f6_said(struct f6_add *, const char *);
 bool		 f6_add_shown(const struct f6_add *);
 
 /*
- * A disk's row in DISK_STATUS's devs, NULL none; the use word of disk
- * name on the list, from its row d (NULL: none): "adding" while its add
- * runs, "system"; hot-plug, the session that has it, "safe to remove"
- * or "yours" (this world's); else "new", "no" (may not be added), "".
+ * f6_dev_of: disk name's row in DISK_STATUS's devs, NULL none.
+ * f6_use: the word disk name's row shows: "adding" or "preparing" while
+ * its add runs, else f6_use_of its row d.
+ * f6_use_of: the use of row d (NULL: none): "system"; hot-plug, the
+ * session that has it, "safe to remove", "yours" (this world's) or
+ * "backups"; else "new", "no" (may not be added), "" (not known).
  */
 const struct helper_disk_dev *f6_dev_of(const struct helper_disk_status *,
 		    const char *);
 const char	*f6_use(const struct helper_disk_dev *, const struct f6_add *,
 		    const char *);
+const char	*f6_use_of(const struct helper_disk_dev *);
 
 /*
  * F6's question as the F screens' popup (wl_fscreen.h), F11's way: ADD

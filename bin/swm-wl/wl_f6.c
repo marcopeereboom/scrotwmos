@@ -273,6 +273,12 @@ f6_use(const struct helper_disk_dev *d, const struct f6_add *a,
 {
 	if (a->st.state == HELPER_ADD_RUNNING && strcmp(a->st.name, name) == 0)
 		return (a->st.kind == HELPER_ADD_HOT ? "preparing" : "adding");
+	return (f6_use_of(d));
+}
+
+const char *
+f6_use_of(const struct helper_disk_dev *d)
+{
 	if (d == NULL)
 		return ("");
 	switch (d->hot) {

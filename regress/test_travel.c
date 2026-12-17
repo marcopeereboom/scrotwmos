@@ -389,7 +389,7 @@ static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
 #define UNTIL_SDA	"--within", "120", "--until", \
 			"[sda] Attached SCSI removable disk"
 #define UNTIL_F6_SDA	"--within", "120", "--until", \
-			"panel 6: sda: its use known"
+			"panel 6: sda: its use known: new\r"
 /*
  * The session's spawn of MOD+Shift+F6's program (the hour added to
  * travel.log) and MOD+Shift+F5's (the mounted point's travel.log copied

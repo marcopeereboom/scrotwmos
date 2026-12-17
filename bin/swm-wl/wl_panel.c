@@ -1033,6 +1033,7 @@ f6_images_done(int rc, const char *err, void *arg)
 	struct f6_img				 old[F6_IMAGES], *im;
 	const struct helper_disk_session	*s;
 	const struct helper_disk_dev		*d;
+	const char				*use;
 	char					 path[PATH_MAX];
 	uint64_t				 now, was;
 	uint32_t				 i;
@@ -1053,17 +1054,21 @@ f6_images_done(int rc, const char *err, void *arg)
 	else
 		f6_add_status(&f6a, &f6ds.add);
 	/*
-	 * Each disk's row of it, drawn and used from here; said when it
-	 * first comes, as a's add needs it.
+	 * Each disk's row of it, drawn and used from here; its use said
+	 * each time it is known anew, as a's add needs it.
 	 */
 	for (j = 0; j < f6_n; j++) {
 		d = f6_dev_of(&f6ds, f6[j].name);
-		if (d != NULL && f6[j].dev.name[0] == '\0')
-			warnx("panel 6: %s: its use known", f6[j].name);
-		if (d != NULL)
+		if (d != NULL) {
+			use = f6_use_of(d);
+			if (use[0] != '\0' && (d->seq != f6[j].dev.seq ||
+			    strcmp(use, f6_use_of(&f6[j].dev)) != 0))
+				warnx("panel 6: %s: its use known: %s",
+				    f6[j].name, use);
 			f6[j].dev = *d;
-		else
+		} else {
 			memset(&f6[j].dev, 0, sizeof(f6[j].dev));
+		}
 	}
 	for (i = 0; i < f6ds.n; i++) {
 		s = &f6ds.s[i];
