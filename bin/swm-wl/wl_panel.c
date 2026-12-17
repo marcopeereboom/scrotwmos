@@ -58,6 +58,7 @@
 #include "lib/libsession/session.h"
 #include "lib/libsession/sysfs.h"	/* sys_block_name, sys_usb_port_ok */
 #include "lib/libsession/tb.h"
+#include "lib/libsession/usb_floor.h"	/* usb_rec_ident */
 #include "lib/libswm/safe_text.h"
 
 #include <sys/socket.h>
@@ -1636,6 +1637,7 @@ f7_sample(void)
 	struct f7_in			 t;
 	const struct devvm_usbs		*vm;
 	struct f7_usb			 u, *r;
+	struct usb_ident		 vmid;
 	struct dirent			*de;
 	DIR				*d;
 	char				 path[PATH_MAX], v[16], w[4];
@@ -1710,6 +1712,12 @@ f7_sample(void)
 		r->rec = vm->d[k];
 		r->vid = sys_usb_id(&r->rec) >> 16;
 		r->pid = sys_usb_id(&r->rec) & 0xffff;
+		/* No plug number: its record's identity keys its answer. */
+		usb_rec_ident(&r->rec, "devvm", &vmid);
+		r->devnum = (unsigned int)vmid.id[0] |
+		    (unsigned int)vmid.id[1] << 8 |
+		    (unsigned int)vmid.id[2] << 16 |
+		    (unsigned int)vmid.id[3] << 24;
 		/*
 		 * dev.vm's first, so a cut takes classes, not it; its
 		 * classes as dev.vm read them, what its record keeps.  One

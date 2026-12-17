@@ -49,6 +49,14 @@ void	usb_ident(const struct bus_dev_usb *u, const char *tag,
 	    const char *where, struct usb_ident *r);
 
 /*
+ * A record's identity of u (tag "usb", the dom0's, or "devvm"): its port
+ * in it only when it has no serial, so one with a serial is itself in
+ * any port.  F7 keys dev.vm's answers on it too: one device, one answer.
+ */
+void	usb_rec_ident(const struct bus_dev_usb *u, const char *tag,
+	    struct usb_ident *r);
+
+/*
  * The monitor's read of the USB device at port (sys_usb_dev), its
  * strings only while they read without its lock waiting
  * (sys_usb_strings_safe): a BadUSB that stretches a probe never stops

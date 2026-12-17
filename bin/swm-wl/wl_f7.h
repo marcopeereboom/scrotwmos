@@ -132,8 +132,9 @@ void	f7_class_words(const uint8_t [SYS_USB_SET],
 /*
  * The monitor's records of the waiting devices, the dom0's and dev.vm's,
  * as F7 asked them (DEVICE RECORD), one ask out at a time.  A device is
- * whose it is (vm), its port, its devnum (each plug's own; dev.vm's 0,
- * its DEV_USB has none) and the classes drawn: a replug, or other
+ * whose it is (vm), its port, its devnum (each plug's own; dev.vm's, whose
+ * DEV_USB has none, its record's identity folded: usb_rec_ident) and the
+ * classes drawn: a replug, another device, or other
  * classes, is a device not yet asked.  An answer that did not come (the
  * monitor busy or gone), or a device not read (its probe holding it), is
  * dropped, so the device is asked again.

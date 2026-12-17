@@ -67,6 +67,14 @@ usb_why_words(enum usb_why w)
 	    "held");
 }
 
+void
+usb_rec_ident(const struct bus_dev_usb *u, const char *tag,
+    struct usb_ident *r)
+{
+	usb_ident(u, tag, u->str[BUS_DEV_SERIAL][0] == '\0' ? u->port : "",
+	    r);
+}
+
 int
 usb_dev_read(const char *sysroot, const char *port, struct bus_dev_usb *u)
 {

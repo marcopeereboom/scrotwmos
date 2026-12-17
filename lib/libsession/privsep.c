@@ -2529,19 +2529,6 @@ static struct usb_rec		device_recs[MONITOR_USB_RECS];
 static size_t			device_nrecs;
 static const uint8_t		device_no_cls[SYS_USB_SET];
 
-/*
- * A record's identity of u (tag "usb", the dom0's, or "devvm"): its port
- * in it only when it has no serial, so one with a serial is itself in
- * any port.
- */
-static void
-device_rec_id(const struct bus_dev_usb *u, const char *tag,
-    struct usb_ident *r)
-{
-	usb_ident(u, tag, u->str[BUS_DEV_SERIAL][0] == '\0' ? u->port : "",
-	    r);
-}
-
 /* r's record's index in device_recs, or -1 for none. */
 static int
 device_rec_find(const struct usb_ident *r)
@@ -2638,7 +2625,7 @@ device_rec_set(const struct usb_ident *r, const uint8_t cls[SYS_USB_SET],
 }
 
 /*
- * u's record (tag as device_rec_id's), with the classes cls, put or
+ * u's record (tag as usb_rec_ident's), with the classes cls, put or
  * taken out: device_rec_set.
  */
 static int
@@ -2648,7 +2635,7 @@ device_rec_put(const struct bus_dev_usb *u, const char *tag,
 	struct usb_ident	r;
 	char			who[64];
 
-	device_rec_id(u, tag, &r);
+	usb_rec_ident(u, tag, &r);
 	(void)snprintf(who, sizeof(who), "usb %s", u->port);
 	return (device_rec_set(&r, cls, who, on));
 }
@@ -2665,7 +2652,7 @@ device_rec_has(const char *sysroot, const char *port,
 	if (usb_dev_listed(sysroot, port, &device_recs[0].id, device_nrecs,
 	    sizeof(device_recs[0]), &u) != 0)
 		return (1);
-	device_rec_id(&u, "usb", &r);
+	usb_rec_ident(&u, "usb", &r);
 	if ((k = device_rec_find(&r)) < 0)
 		return (1);
 	memcpy(cls, device_recs[k].cls, SYS_USB_SET);
@@ -3013,7 +3000,7 @@ device_vm_rec(const struct bus_dev_usb *u)
 
 	if (bus_msg_validate_dev_usb(u) != 0 || !sys_usb_port_ok(u->port))
 		return (-1);
-	device_rec_id(u, "devvm", &r);
+	usb_rec_ident(u, "devvm", &r);
 	return (device_rec_find(&r));
 }
 
@@ -3137,7 +3124,7 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
 	    bus_msg_validate_dev_usb(&u) != 0)
 		return (1);
 	part = sys_usb_part(sysroot, port);
-	device_rec_id(&u, "usb", &r);
+	usb_rec_ident(&u, "usb", &r);
 	if (id == 0 || sys_usb_id(&u) != id ||
 	    (on && u.authorized && !part) || (!on && !u.authorized &&
 	    device_rec_find(&r) < 0))
