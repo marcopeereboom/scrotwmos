@@ -3292,11 +3292,12 @@ devvm_set(const struct bus_dev_usb *u, int on)
 }
 
 /*
- * While devices wait, the monitor asked of each that
- * came, once and one at a time, whether it is kept (DEVICE CHECK): a yes,
- * while it is still that device, its AUTH on.  The monitor says yes for
- * one with a record (an F7 accept's) at any time, for one stamped only
- * inside a scan's window, as the dom0's.  One CHECK out at most: dev.vm
+ * The monitor asked of each device that came, once and one at a time,
+ * whether it is kept (DEVICE CHECK): one dev.vm says is authorized too,
+ * as after the compositor's restart, as its word lets in none.  A yes,
+ * while it is still that device, its AUTH on; a no for one dev.vm says
+ * is authorized, its AUTH off.  The monitor says yes for one with a
+ * record (an F7 accept's) at any time.  One CHECK out at most: dev.vm
  * cannot fill the helper's queue F7's acts share.
  */
 static struct bus_dev_usb	devvm_asked;	/* the CHECK out's record */
@@ -3310,7 +3311,7 @@ devvm_check(void)
 	if (devvm.fd == -1 || privsep_async_pending(devvm_check_done))
 		return;
 	for (i = 0; i < devvm.usbs.n; i++)
-		if (!devvm.usbs.asked[i] && !devvm.usbs.d[i].authorized) {
+		if (!devvm.usbs.asked[i] && !devvm.usbs.granted[i]) {
 			devvm.usbs.asked[i] = true;
 			devvm_asked = devvm.usbs.d[i];
 			privsep_async_device("", &devvm_asked, NULL, NULL,
@@ -3327,6 +3328,11 @@ devvm_check_done(int rc, const char *err, void *arg)
 	(void)arg;
 	if (rc == 0 && devvm_set(&devvm_asked, 1) == 0)
 		warnx("dev.vm: usb %s %s:%s kept: let in",
+		    devvm_asked.port, devvm_asked.attr[BUS_DEV_VENDOR],
+		    devvm_asked.attr[BUS_DEV_PRODUCT]);
+	else if (rc == 1 && devvm_asked.authorized &&
+	    devvm_set(&devvm_asked, 0) == 0)
+		warnx("dev.vm: usb %s %s:%s authorized, not kept: put out",
 		    devvm_asked.port, devvm_asked.attr[BUS_DEV_VENDOR],
 		    devvm_asked.attr[BUS_DEV_PRODUCT]);
 	devvm_check();
@@ -3531,10 +3537,12 @@ devvm_uplink_act(uint32_t mode, const struct bus_dev_usb *dev,
 }
 
 /*
- * Whether dev.vm's input is dropped: none let in; the monitor not told
- * what is, or not answered, or a word to it out that may move the gate;
- * its port on the switch as it last said; or the one let in has the
- * consent's adapter's ids, so its port may be on the switch since.
+ * Whether dev.vm's input is dropped: none let in, or none let in with a
+ * HID class (dev.vm's word that a device is authorized lets in none);
+ * the monitor not told what is, or not answered, or a word to it out
+ * that may move the gate; its port on the switch as it last said; or
+ * the one let in has the consent's adapter's ids, so its port may be on
+ * the switch since.
  */
 static bool
 devvm_mute(void)
@@ -3543,7 +3551,8 @@ devvm_mute(void)
 	size_t			n;
 
 	n = devvm_let_in(&devvm.usbs, &one);
-	return (n == 0 || !devvm_told(n, &one) ||
+	return (n == 0 || !devvm_hid_in(&devvm.usbs) ||
+	    !devvm_told(n, &one) ||
 	    privsep_async_pending(devvm_report_done) ||
 	    privsep_async_pending(devvm_act_done) || devvm.up_open ||
 	    devvm_adapter_alone());

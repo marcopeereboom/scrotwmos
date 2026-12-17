@@ -175,7 +175,7 @@ devvm_let_in(const struct devvm_usbs *t, struct bus_dev_usb *one)
 	size_t	i, n = 0, at = 0;
 
 	for (i = 0; i < t->n; i++) {
-		if (!t->d[i].authorized && !t->granted[i])
+		if (!t->granted[i])
 			continue;
 		if (n++ == 0)
 			at = i;
@@ -187,6 +187,17 @@ devvm_let_in(const struct devvm_usbs *t, struct bus_dev_usb *one)
 			memset(one, 0, sizeof(*one));
 	}
 	return (n);
+}
+
+bool
+devvm_hid_in(const struct devvm_usbs *t)
+{
+	size_t	i;
+
+	for (i = 0; i < t->n; i++)
+		if (t->granted[i] && SYS_USB_HAS(t->d[i].cls, SYS_USB_HID))
+			return (true);
+	return (false);
 }
 
 void

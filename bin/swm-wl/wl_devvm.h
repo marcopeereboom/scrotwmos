@@ -79,11 +79,15 @@ const struct bus_dev_usb	*devvm_same(const struct devvm_usbs *t,
 				    const struct bus_dev_usb *u);
 
 /*
- * The devices in t let in, ones the dom0 granted or dev.vm says are
- * authorized: their count, and with one not NULL the device when it is
- * the one, zeros else.  devvm_grant: u's device in t granted (on) or not.
+ * The devices in t let in, ones the dom0 granted (the monitor kept, or
+ * F7 accepted), never by dev.vm's word that one is authorized: their
+ * count, and with one not NULL the device when it is the one, zeros
+ * else.  devvm_hid_in: whether one granted has a HID class, so its
+ * input is a device's the dom0 let in.  devvm_grant: u's device in t
+ * granted (on) or not.
  */
 size_t	devvm_let_in(const struct devvm_usbs *t, struct bus_dev_usb *one);
+bool	devvm_hid_in(const struct devvm_usbs *t);
 void	devvm_grant(struct devvm_usbs *t, const struct bus_dev_usb *u, bool on);
 
 /*

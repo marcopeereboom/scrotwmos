@@ -1728,8 +1728,8 @@ f7_sample(void)
 	}
 	vm = devvm_devices();
 	for (k = 0; k < vm->n; k++) {
-		if ((r = f7_row(vm->d[k].port, true,
-		    !vm->d[k].authorized)) == NULL)
+		/* In by the dom0's grant, never by dev.vm's word alone. */
+		if ((r = f7_row(vm->d[k].port, true, !vm->granted[k])) == NULL)
 			continue;
 		r->rec = vm->d[k];
 		r->vid = (unsigned int)strtoul(r->rec.attr[BUS_DEV_VENDOR], NULL,

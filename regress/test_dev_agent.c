@@ -330,9 +330,15 @@ test_table(void)
 	    strcmp(line, "usb 1-4 0627:0001 class 00, not authorized") == 0;
 	ok = ok && devvm_take(&t, &m, line, sizeof(line)) == 1 && t.n == 1;
 	m.u.dev_usb.authorized = 1;
+	/* dev.vm's word that it is authorized lets in none: the grant does. */
 	ok = ok && devvm_take(&t, &m, line, sizeof(line)) == 1 && t.n == 1 &&
-	    t.d[0].authorized == 1 && devvm_let_in(&t, NULL) == 1 &&
+	    t.d[0].authorized == 1 && devvm_let_in(&t, NULL) == 0 &&
 	    strstr(line, ", authorized") != NULL;
+	devvm_grant(&t, &t.d[0], true);
+	ok = ok && devvm_let_in(&t, NULL) == 1 && !devvm_hid_in(&t);
+	SYS_USB_ADD(t.d[0].cls, SYS_USB_HID);
+	ok = ok && devvm_hid_in(&t);
+	memset(t.d[0].cls, 0, sizeof(t.d[0].cls));
 	devvm_auth(&t.d[0], 0, &a);
 	ok = ok && a.hdr.type == BUS_MSG_DEV_AUTH &&
 	    a.hdr.len == sizeof(a.u.dev_auth) &&
@@ -384,12 +390,17 @@ test_table(void)
 	tally_check(ok, "table: %d devices held, one more refused and said",
 	    DEVVM_USBS);
 
-	ok = devvm_let_in(&t, &one) == DEVVM_USBS && one.port[0] == '\0';
+	/* Authorized by dev.vm's word alone: none let in. */
+	ok = t.d[0].authorized == 1 && devvm_let_in(&t, &one) == 0 &&
+	    one.port[0] == '\0';
+	for (i = 0; i < DEVVM_USBS; i++)
+		devvm_grant(&t, &t.d[i], true);
+	ok = ok && devvm_let_in(&t, &one) == DEVVM_USBS && one.port[0] == '\0';
 	t.n = 2;
-	t.d[1].authorized = 0;
+	devvm_grant(&t, &t.d[1], false);
 	ok = ok && devvm_let_in(&t, &one) == 1 &&
 	    strcmp(one.port, "2-1") == 0 && one.authorized == 1;
-	t.d[0].authorized = 0;
+	devvm_grant(&t, &t.d[0], false);
 	ok = ok && devvm_let_in(&t, &one) == 0 && one.port[0] == '\0';
 	devvm_grant(&t, &t.d[0], true);
 	ok = ok && devvm_let_in(&t, &one) == 1 && strcmp(one.port, "2-1") == 0;
