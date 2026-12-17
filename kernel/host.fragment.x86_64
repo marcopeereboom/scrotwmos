@@ -392,9 +392,10 @@ CONFIG_SND_SOC_DMIC=y
 # CONFIG_SND_SOC_SDW_MOCKUP is not set
 # Not the parts before Tiger Lake or after Panther Lake, nor the Atom DSPs
 # (ACPI, Merrifield), nor Intel's other DSP stacks (AVS; catpt and the
-# Atom SST under SST_TOPLEVEL): one DSP stack.  XXX: SOF's probes client
-# (HDA_PROBES, DEBUG_PROBES), a debug tap on the DSP, stays: HDA_COMMON
-# selects it.
+# Atom SST under SST_TOPLEVEL): one DSP stack.  Not SOF's probes client,
+# a debug tap on the DSP's pipeline (kernel/patches/0025).
+# CONFIG_SND_SOC_SOF_HDA_PROBES is not set
+# CONFIG_SND_SOC_SOF_DEBUG_PROBES is not set
 # CONFIG_SND_SOC_SOF_ACPI is not set
 # CONFIG_SND_SOC_SOF_MERRIFIELD is not set
 # CONFIG_SND_SOC_SOF_SKYLAKE is not set

@@ -1,0 +1,25 @@
+ASoC: SOF: Intel: the probes client with SOF debug alone
+
+SND_SOC_SOF_HDA_COMMON selects SND_SOC_SOF_HDA_PROBES, so every kernel
+with SOF for Intel has the probes client: a tap that reads data from
+points in the DSP's audio pipeline into a compressed stream.  It is a
+tool to debug the DSP's firmware, and the option it selects is named
+SND_SOC_SOF_DEBUG_PROBES.  hda.h gives hda_probes_register a stub when
+the client is not built.
+
+SND_SOC_SOF_HDA_COMMON now selects the probes client only with
+SND_SOC_SOF_DEBUG.
+
+Check: sound/soc/sof/intel/Kconfig select SND_SOC_SOF_HDA_PROBES if SND_SOC_SOF_DEBUG
+
+--- a/sound/soc/sof/intel/Kconfig
++++ b/sound/soc/sof/intel/Kconfig
+@@ -326,7 +326,7 @@
+ 	select SND_SOC_SOF_PCI_DEV
+ 	select SND_INTEL_DSP_CONFIG
+ 	select SND_SOC_SOF_HDA_LINK_BASELINE
+-	select SND_SOC_SOF_HDA_PROBES
++	select SND_SOC_SOF_HDA_PROBES if SND_SOC_SOF_DEBUG
+ 	select SND_SOC_SDW_UTILS if SND_SOC_SOF_INTEL_SOUNDWIRE !=n
+ 	select SND_SOC_SOF_HDA_MLINK if SND_SOC_SOF_HDA_LINK
+ 	select SND_SOF_SOF_HDA_SDW_BPT if SND_SOC_SOF_INTEL_LNL != n && \
