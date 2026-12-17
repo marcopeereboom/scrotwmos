@@ -311,6 +311,7 @@
 #define DISP_NAME	"viewer-1"
 #define DISP_OPEN	"viewer-2"	/* the start the open makes */
 #define DISP_TEXT	"disp open"	/* the file the owner opens: its text */
+#define DISP_TAIL	10		/* the steps after the list, its NULL */
 #define DISP_RUN	64
 /*
  * The session the disposable leg drives, which lists the viewer: its
@@ -1615,9 +1616,14 @@ boot(int k, const char *user, const char *pass, const char *done,
 		av[n++] = "esc";
 	}
 	for (; *extra != NULL &&
-	    n < (int)(sizeof(av) / sizeof(av[0])) - 2; extra++)
+	    n < (int)(sizeof(av) / sizeof(av[0])) - 1; extra++)
 		av[n++] = *extra;
 	av[n] = NULL;
+	/* A step left out is a boot that tests less: it fails. */
+	if (*extra != NULL) {
+		say(b, "its steps do not fit: %s left out", *extra);
+		return;
+	}
 	(void)snprintf(penv, sizeof(penv), "SWM_TEST_PASS=%s", pass);
 	printf("  boot %d: %s at %s\n", k, user, hours[k]);
 	fflush(stdout);
@@ -3246,7 +3252,7 @@ disp_record_why(char *why, size_t len)
 static void
 disp_legs(void)
 {
-	const char	*was = bplace, *o = downer->name, *steps[96];
+	const char	*was = bplace, *o = downer->name, *steps[128];
 	const char	**p;
 	char		 shot[PATH_MAX + 32], blank[PATH_MAX + 32], why[512];
 	char		 keys[PATH_MAX + 32], done[64], up[64], open[64];
@@ -3312,8 +3318,15 @@ disp_legs(void)
 	    "--wait", "15", "--key", "meta_l x",
 	    "--within", "120", "--until", "session " DISP_OPEN ": destroying",
 	    "--key", "meta_l shift end", "--wait", "5", NULL }; *p != NULL;
-	    p++)
+	    p++) {
+		if (n >= (int)(sizeof(steps) / sizeof(steps[0])) - DISP_TAIL) {
+			tally_fail("disposable: its steps do not fit: %s left "
+			    "out", *p);
+			tally_skip_note(DISP_PLAN - 1, "no boot");
+			return;
+		}
 		steps[n++] = *p;
+	}
 	/* A dom0's probe is on the share: ab's MOD+Shift+F2 takes it home. */
 	if (!byol) {
 		steps[n++] = "--key";
