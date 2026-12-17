@@ -110,6 +110,14 @@
  *             again: on the NIC; the NIC's cable out, the lease on
  *             dev.vm's link; the adapter pulled, the gate shut; the
  *             cable in, the lease on the NIC
+ *   slotb     boot 38, the world's slot B (marcob, a rollback's), the
+ *             place in: the record slot A's F7 wrote at boot 0 lets it
+ *             in, no F7 asked
+ *   badrec    boot 39, the world's record table written over with bytes
+ *             that do not open (the host opens swmdata): the monitor
+ *             says so, the place is held, F7's accept lets it in for
+ *             this boot only, and the bad table is not written over;
+ *             the good one put back after
  *   hotdisk   boot 33, a blank USB disk plugged past the boot's settle,
  *             let in by F7's accept (a, the password); F6 (MOD+F6),
  *             the disk, a (no how: it cannot be more space), the
@@ -249,14 +257,16 @@
 #include <time.h>
 #include <unistd.h>
 
-#define LOCAL_PLAN	16		/* TRAVEL_ONLY=local: its checks */
+#define LOCAL_PLAN	18		/* TRAVEL_ONLY=local: its checks */
 #define NFS_PLAN	6		/* TRAVEL_ONLY=nfs: its checks */
 #define HOT_PLAN	4		/* TRAVEL_ONLY=hotdisk: its checks */
 #define DEVVM_PLAN	2		/* TRAVEL_ONLY=devvm: its checks */
 #define DISP_PLAN	6		/* TRAVEL_ONLY=disposable: its checks */
 #define SND_PLAN	5		/* TRAVEL_ONLY=sound: its checks */
 #define PLAN		(LOCAL_PLAN + NFS_PLAN + HOT_PLAN + DISP_PLAN + SND_PLAN)
-#define BOOTS		38
+#define BOOTS		40
+#define SLOTB_BOOT	38		/* slotb: slot B, the place recorded */
+#define BADREC_BOOT	39		/* badrec: the record table bad */
 #define QZ_BOOT		27		/* the quiesce's: an hour passes in it */
 #define ROOT_BOOT	28		/* the root's copy to the place */
 #define DR_BOOT		29		/* dr: the dead box's world, restored */
@@ -1486,6 +1496,11 @@ hour_of(int k)
 		return (t0 + 31 * 3600);
 	if (k == ESP_BOOT)
 		return (t0 + 32 * 3600);
+	/* Slot B's and badrec's after devnet's, before hotdisk's hour. */
+	if (k == SLOTB_BOOT)
+		return (hour_of(DEVNET_BOOT) + 1200);
+	if (k == BADREC_BOOT)
+		return (hour_of(DEVNET_BOOT) + 2400);
 	if (k >= DEVVM_BOOT)
 		return (t0 + (time_t)(33 + k - DEVVM_BOOT) * 3600);
 	/* An hour past sameback's (25), the last on the NFS place. */
@@ -1948,6 +1963,71 @@ devvm_why(char *why, size_t len)
 		(void)snprintf(why, len, "dev.vm authorized the mouse "
 		    "before F7's accept");
 	free(t);
+}
+
+/*
+ * The world's sealed table of USB records, /swmdata/usb's one file:
+ * how = 'b' kept in <outdir>/usb-table.bak and written over with four
+ * bytes, a table that does not open; 'k' whether it is still those four
+ * bytes (the monitor never wrote it over); 'r' put back from the copy.
+ * 0, or -1 (said).
+ */
+#define BAD_TABLE	"SWUT"
+static int
+usb_table(int how)
+{
+	struct disk	 d;
+	struct dirent	*e;
+	DIR		*dir;
+	char		 out[PATH_MAX + 32], p[PATH_MAX + 32];
+	char		 bak[PATH_MAX + 32], buf[16384];
+	ssize_t		 n = -1;
+	int		 fd, rc = -1;
+
+	(void)snprintf(out, sizeof(out), "%s/usb-table-%c.out", outdir, how);
+	(void)snprintf(bak, sizeof(bak), "%s/usb-table.bak", outdir);
+	if (disk_open(&d, how != 'k', 0, out) != 0)
+		return (-1);
+	(void)snprintf(p, sizeof(p), "%s/sd/usb", w);
+	if ((dir = opendir(p)) == NULL) {
+		printf("    %s: %s\n", p, strerror(errno));
+		goto out;
+	}
+	while ((e = readdir(dir)) != NULL && e->d_name[0] == '.')
+		;
+	if (e == NULL || snprintf(p, sizeof(p), "%s/sd/usb/%s", w,
+	    e->d_name) >= (int)sizeof(p)) {
+		(void)closedir(dir);
+		printf("    no table in /swmdata/usb\n");
+		goto out;
+	}
+	(void)closedir(dir);
+	if (how == 'k') {
+		if ((fd = open(p, O_RDONLY | O_CLOEXEC)) >= 0) {
+			n = read(fd, buf, sizeof(buf));
+			(void)close(fd);
+		}
+		rc = n == 4 && memcmp(buf, BAD_TABLE, 4) == 0 ? 0 : -1;
+		goto out;
+	}
+	if ((fd = open(how == 'b' ? p : bak, O_RDONLY | O_CLOEXEC)) < 0 ||
+	    (n = read(fd, buf, sizeof(buf))) <= 0 || close(fd) != 0)
+		goto out;
+	if (how == 'b' && ((fd = open(bak, O_WRONLY | O_CREAT | O_TRUNC |
+	    O_CLOEXEC, 0600)) < 0 || write(fd, buf, (size_t)n) != n ||
+	    close(fd) != 0))
+		goto out;
+	if ((fd = open(p, O_WRONLY | O_TRUNC | O_CLOEXEC)) < 0 ||
+	    (how == 'b' ? write(fd, BAD_TABLE, 4) != 4 :
+	    write(fd, buf, (size_t)n) != n) || fsync(fd) != 0 ||
+	    close(fd) != 0)
+		goto out;
+	rc = 0;
+out:
+	disk_close(&d);
+	if (rc != 0)
+		printf("    the USB table (%c) failed (see %s)\n", how, out);
+	return (rc);
 }
 
 /*
@@ -4228,8 +4308,52 @@ devvm_leg:
 	    "the gate shut, the cable in, the lease on the NIC%s%s",
 	    boot_why(DEVNET_BOOT)[0] != '\0' ? ": " : "",
 	    boot_why(DEVNET_BOOT));
+	if (only_devvm)
+		goto done;
 
-	if (only_local || only_devvm)
+	/*
+	 * slotb: the world's slot B, as a rollback boots it, the place in:
+	 * the record slot A's F7 wrote is the world's, in swmdata.
+	 */
+	bplace = place;
+	if (pass2 == NULL)
+		say(&boots[SLOTB_BOOT], "no slot B password (SWM_WPASS2)");
+	else
+		boot(SLOTB_BOOT, WORLD "b", pass2, "session ab: launched", 0,
+		    (const char *[]){ "--until", "session vm3: launched",
+		    "--powerdown", NULL }, (const char *[]){
+		    ": recorded: let in", NULL }, (const char *[]){
+		    "panel 7: asking to accept usb", ": record: no", NULL });
+	tally_check(boot_why(SLOTB_BOOT)[0] == '\0', "slotb: the world's "
+	    "slot B booted, the place in: slot A's record lets it in, no F7 "
+	    "asked%s%s", boot_why(SLOTB_BOOT)[0] != '\0' ? ": " : "",
+	    boot_why(SLOTB_BOOT));
+
+	/*
+	 * badrec: the table written over with bytes that do not open: the
+	 * place held, F7's accept lets it in for this boot only, and the
+	 * bad table is never written over; the good one put back after.
+	 */
+	if (usb_table('b') != 0)
+		say(&boots[BADREC_BOOT], "the bad table not written");
+	else {
+		boot(BADREC_BOOT, WORLD, pass1, "session ab: launched", 0,
+		    (const char *[]){ "--until", "session vm3: launched",
+		    F7_ACCEPT, "--until", "accepted for this boot only",
+		    "--key", "esc", "--powerdown", NULL }, (const char *[]){
+		    "the devices' records do not open", ": record: no",
+		    NULL }, (const char *[]){ ": recorded: let in", NULL });
+		if (usb_table('k') != 0)
+			say(&boots[BADREC_BOOT], "the bad table written over");
+		if (usb_table('r') != 0)
+			say(&boots[BADREC_BOOT], "the good table not put back");
+	}
+	tally_check(boot_why(BADREC_BOOT)[0] == '\0', "badrec: a table that "
+	    "does not open: the place held, F7's accept for this boot only, "
+	    "the table not written over%s%s", boot_why(BADREC_BOOT)[0] !=
+	    '\0' ? ": " : "", boot_why(BADREC_BOOT));
+
+	if (only_local)
 		goto done;
 hot_leg:
 	hot_legs();
