@@ -823,6 +823,14 @@ sys_usb_dev(const char *sysroot, const char *port, struct bus_dev_usb *u)
 	return (0);
 }
 
+uint32_t
+sys_usb_id(const struct bus_dev_usb *u)
+{
+	return ((uint32_t)(strtoul(u->attr[BUS_DEV_VENDOR], NULL, 16) &
+	    0xffff) << 16 | (uint32_t)(strtoul(u->attr[BUS_DEV_PRODUCT],
+	    NULL, 16) & 0xffff));
+}
+
 int
 sys_usb_ifaces_held(const char *sysroot, const char *port)
 {
@@ -842,6 +850,17 @@ sys_usb_ifaces_held(const char *sysroot, const char *port)
 			n++;
 	(void)closedir(d);
 	return (n);
+}
+
+int
+sys_usb_part(const char *sysroot, const char *port)
+{
+	char	dir[PATH_MAX], v[4];
+
+	return (sys_usb_port_ok(port) && snprintf(dir, sizeof(dir),
+	    "%s/bus/usb/devices/%s", sysroot, port) < (int)sizeof(dir) &&
+	    sys_line(dir, "authorized", v, sizeof(v)) == 0 &&
+	    strcmp(v, "0") != 0 && sys_usb_ifaces_held(sysroot, port) > 0);
 }
 
 int

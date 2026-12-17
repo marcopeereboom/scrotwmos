@@ -169,6 +169,13 @@ int	sys_usb_dev(const char *sysroot, const char *port,
 	    struct bus_dev_usb *u);
 
 /*
+ * A record's id, vendor << 16 | product, as F7 draws it and an ACCEPT
+ * and an AUTH carry it: its attributes' hex (bus_msg_validate_dev_usb
+ * holds them to four digits each).
+ */
+uint32_t	sys_usb_id(const struct bus_dev_usb *u);
+
+/*
  * A USB device's classes, a bit a class: its own (none for 00 and ef,
  * which say "see each interface") and each interface's,
  * of every configuration, from the descriptors the kernel read at its
@@ -194,6 +201,12 @@ int	sys_usb_ifaces_hold(const char *sysroot, const char *port,
 
 /* The interfaces of the USB device at port that are held: n, or -1. */
 int	sys_usb_ifaces_held(const char *sysroot, const char *port);
+
+/*
+ * Whether the USB device at port is let in in part: authorized, an
+ * interface of it held (one class let in, another not).  1 or 0.
+ */
+int	sys_usb_part(const char *sysroot, const char *port);
 
 /*
  * Whether the strings of the USB device at port read without its lock

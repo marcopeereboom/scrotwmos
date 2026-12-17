@@ -3099,6 +3099,23 @@ fake_auth(const char *r, const char *port)
 }
 
 /*
+ * port's device's driver bound, as the kernel's generic usb driver binds
+ * each device it authorizes: its probe done, its strings read without
+ * its lock waiting (sys_usb_strings_safe).  0, or -1.
+ */
+static int
+fake_bound(const char *r, const char *port)
+{
+	char	lnk[PATH_MAX], tgt[PATH_MAX];
+
+	(void)snprintf(lnk, sizeof(lnk), "%s/devices/pci0/usb1/%s/driver", r,
+	    port);
+	(void)snprintf(tgt, sizeof(tgt), "%s/bus/usb/drivers/usb", r);
+	return (fake_sys(r, "bus/usb/drivers/usb/.keep", "") != 0 ||
+	    (symlink(tgt, lnk) != 0 && errno != EEXIST) ? -1 : 0);
+}
+
+/*
  * eventN's input on bus (its id/bustype: "0003" USB's, "0005"
  * Bluetooth's), under port's device, as fake_usb leaves it.
  */
@@ -3181,9 +3198,10 @@ record_cases(const char *r)
 	    (n = usb_add(ev, sizeof(ev), "3-1")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 && fake_auth(r, "3-1") == '1',
 	    "plugged again outside a window: its record authorizes it");
-	ASSERT((n = input_add(ev, sizeof(ev), 200)) > 0 &&
+	ASSERT(fake_bound(r, "3-1") == 0 &&
+	    (n = input_add(ev, sizeof(ev), 200)) > 0 &&
 	    device_uevent(r, ev, n, 0) == 1,
-	    "and its input node goes through");
+	    "and its input node goes through, its driver bound");
 	ASSERT(fake_sys(r, "devices/pci0/usb1/3-1/3-1:1.0/input/input201/"
 	    "event201/device/id/bustype", "0005") == 0 &&
 	    symlink("../../devices/pci0/usb1/3-1/3-1:1.0/input/input201/"
@@ -3435,7 +3453,8 @@ floor_cases(const char *r)
 	    "the settle: the network adapter held");
 	ASSERT(fake_is(r, "devices/pci0/usb1/1-5/1-5:1.0/authorized", "1"),
 	    "inside: its interfaces let in");
-	ASSERT((n = input_add(ev, sizeof(ev), 12)) > 0 &&
+	ASSERT(fake_bound(r, "1-2") == 0 &&
+	    (n = input_add(ev, sizeof(ev), 12)) > 0 &&
 	    device_uevent(r, ev, n, 0) == 1 &&
 	    (n = input_add(ev, sizeof(ev), 1)) > 0 &&
 	    device_uevent(r, ev, n, 0) == 1 &&
@@ -3472,6 +3491,7 @@ floor_cases(const char *r)
 	    (n = usb_add(ev, sizeof(ev), "1-6")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 &&
 	    fake_is(r, "devices/pci0/usb1/1-6/1-6:1.0/authorized", "1") &&
+	    fake_bound(r, "1-6") == 0 &&
 	    (n = input_add(ev, sizeof(ev), 16)) > 0 &&
 	    device_uevent(r, ev, n, 0) == 1 && fake_types(r, "1-6", 16) == 0,
 	    "the floor's keyboard gone, none kept: the first that comes let "
@@ -3498,6 +3518,7 @@ floor_cases(const char *r)
 	    "held");
 	privsep_allow_hotplug = 0;
 	ASSERT(fake_usb(r, "1-10", "c536", "KB3", 20, "1") == 0 &&
+	    fake_bound(r, "1-10") == 0 &&
 	    device_accept(r, "1-10", 0x046dc536, HELPER_DEVICE_ACCEPT,
 	    drawn(r, "1-10")) == HELPER_DEVICE_UNRECORDED &&
 	    fake_is(r, "devices/pci0/usb1/1-10/1-10:1.0/authorized", "1"),

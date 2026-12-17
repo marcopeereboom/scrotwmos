@@ -2565,7 +2565,7 @@ device_recs_open(int dirfd)
 	 * an ACCEPT's table of one would lose every other record.
 	 */
 	device_recs_bad = (rc = monitor_keys_usb(dirfd, device_recs,
-	    &device_nrecs)) < 0;
+	    &device_nrecs)) < 0 && dirfd >= 0;
 	if (device_recs_bad)
 		warnx("monitor: usb: the devices' records do not open: none; "
 		    "an accept is for this boot only");
@@ -2660,21 +2660,10 @@ device_rec_has(const char *sysroot, const char *port,
 {
 	struct usb_ident	r;
 	struct bus_dev_usb	u;
-	char			dir[PATH_MAX], v[2][USB_ID_HEX];
-	size_t			i;
 	int			k;
 
-	if (device_nrecs == 0 || !sys_usb_port_ok(port) ||
-	    snprintf(dir, sizeof(dir),
-	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dir) ||
-	    sys_line(dir, "idVendor", v[0], sizeof(v[0])) != 0 ||
-	    sys_line(dir, "idProduct", v[1], sizeof(v[1])) != 0)
-		return (1);
-	for (i = 0; i < device_nrecs; i++)
-		if (strcmp(device_recs[i].id.vendor, v[0]) == 0 &&
-		    strcmp(device_recs[i].id.product, v[1]) == 0)
-			break;
-	if (i == device_nrecs || sys_usb_dev(sysroot, port, &u) != 0)
+	if (usb_dev_listed(sysroot, port, &device_recs[0].id, device_nrecs,
+	    sizeof(device_recs[0]), &u) != 0)
 		return (1);
 	device_rec_id(&u, "usb", &r);
 	if ((k = device_rec_find(&r)) < 0)
@@ -2685,10 +2674,18 @@ device_rec_has(const char *sysroot, const char *port,
 
 /*
  * The dom0's floor (usb_floor.h): its settle the boot's, its records
- * the world's, allow_hotplug's late keyboards.
+ * the world's, allow_hotplug's late keyboards.  Each judge of it takes
+ * them as they are now (device_floor_now): the settle in or over, the
+ * conf's allow_hotplug.
  */
-static struct usb_floor	monitor_floor = { .settle = 1,
-				    .recorded = device_rec_has };
+static struct usb_floor	monitor_floor = { .recorded = device_rec_has };
+
+static void
+device_floor_now(int settle)
+{
+	monitor_floor.late = privsep_allow_hotplug;
+	monitor_floor.settle = settle;
+}
 
 /*
  * The boot disk looked for (dom0_boot_disk, by the partition the stub
@@ -2749,8 +2746,7 @@ device_floor_step(void)
 int
 device_floor_scan(const char *sysroot)
 {
-	monitor_floor.late = privsep_allow_hotplug;
-	monitor_floor.settle = monitor_boot_until != 0;
+	device_floor_now(monitor_boot_until != 0);
 	return (usb_floor_scan(&monitor_floor, sysroot, "monitor") < 0 ||
 	    monitor_boot_unheld ? -1 : 0);
 }
@@ -3093,16 +3089,13 @@ monitor_uplink_id(const struct bus_dev_usb *u, uint8_t id[SHA256_LEN])
 int
 device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode)
 {
-	uint32_t	have;
-	int		on = mode == HELPER_DEVICE_ACCEPT;
+	int	on = mode == HELPER_DEVICE_ACCEPT;
 
 	if (bus_msg_validate_dev_usb(u) != 0 || (mode != HELPER_DEVICE_ACCEPT &&
 	    mode != HELPER_DEVICE_REMOVE) || (on && u->authorized) ||
 	    (!on && !u->authorized && device_vm_rec(u) < 0))
 		return (1);
-	have = (uint32_t)strtoul(u->attr[BUS_DEV_VENDOR], NULL, 16) << 16 |
-	    (uint32_t)strtoul(u->attr[BUS_DEV_PRODUCT], NULL, 16);
-	if (id == 0 || id != have)
+	if (id == 0 || id != sys_usb_id(u))
 		return (1);
 	if (!on)
 		return (device_rec_put(u, "devvm", device_no_cls, 0) != 0);
@@ -3136,19 +3129,16 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
 {
 	struct bus_dev_usb	u;
 	struct usb_ident	r;
-	unsigned long		vid, pid;
 	int			on = mode == HELPER_DEVICE_ACCEPT, part;
 
 	if ((mode != HELPER_DEVICE_ACCEPT && mode != HELPER_DEVICE_REMOVE) ||
 	    (want == NULL) != (mode == HELPER_DEVICE_REMOVE) ||
-	    sys_usb_dev(sysroot, port, &u) != 0 ||
+	    usb_dev_read(sysroot, port, &u) != 0 ||
 	    bus_msg_validate_dev_usb(&u) != 0)
 		return (1);
-	vid = strtoul(u.attr[BUS_DEV_VENDOR], NULL, 16);
-	pid = strtoul(u.attr[BUS_DEV_PRODUCT], NULL, 16);
-	part = u.authorized && sys_usb_ifaces_held(sysroot, port) > 0;
+	part = sys_usb_part(sysroot, port);
 	device_rec_id(&u, "usb", &r);
-	if (id == 0 || vid != id >> 16 || pid != (id & 0xffff) ||
+	if (id == 0 || sys_usb_id(&u) != id ||
 	    (on && u.authorized && !part) || (!on && !u.authorized &&
 	    device_rec_find(&r) < 0))
 		return (1);
@@ -3228,8 +3218,7 @@ device_uevent(const char *sysroot, const char *buf, size_t len, int boot)
 			return (0);
 		if (strncmp(p + 1, "usb", 3) == 0 && sys_usb_hold(sysroot) != 0)
 			warnx("monitor: %s: its devices not held", p + 1);
-		monitor_floor.late = privsep_allow_hotplug;
-		monitor_floor.settle = boot;
+		device_floor_now(boot);
 		if ((why = usb_floor_admit(&monitor_floor, sysroot,
 		    p + 1)) != USB_HELD)
 			warnx("monitor: usb %s: %s: let in", p + 1,

@@ -1510,21 +1510,6 @@ static char		f7_err[96];	/* the last act's error, "" */
 static struct f7_ask	f7_pop;		/* d's or a's popup */
 static struct f7_usb	f7_pop_u;	/* the row the question is on */
 
-/* The first line of path into buf, its newline cut; "" if none. */
-static void
-f7_read(const char *path, char *buf, size_t len)
-{
-	FILE	*f;
-
-	buf[0] = '\0';
-	if ((f = fopen(path, "re")) == NULL)
-		return;
-	if (fgets(buf, (int)len, f) == NULL)
-		buf[0] = '\0';
-	buf[strcspn(buf, "\n")] = '\0';
-	(void)fclose(f);
-}
-
 /* Whether k names u: its port, the dom0's, dev.vm's or Thunderbolt's. */
 static bool
 f7_is(const struct f7_key *k, const struct f7_usb *u)
@@ -1692,32 +1677,23 @@ f7_sample(void)
 			if (!sys_usb_port_ok(de->d_name))
 				continue;
 			(void)snprintf(path, sizeof(path),
-			    "/sys/bus/usb/devices/%s/bDeviceClass", de->d_name);
-			f7_read(path, v, sizeof(v));
-			(void)snprintf(path, sizeof(path),
-			    "/sys/bus/usb/devices/%s/authorized", de->d_name);
-			f7_read(path, w, sizeof(w));
+			    "/sys/bus/usb/devices/%s", de->d_name);
+			(void)sys_line(path, "bDeviceClass", v, sizeof(v));
+			(void)sys_line(path, "authorized", w, sizeof(w));
 			/* A waiting hub is listed: behind it, nothing comes. */
 			if (v[0] == '\0' || (strtoul(v, NULL, 16) == 0x09 &&
 			    w[0] != '0'))
 				continue;
-			part = w[0] != '0' &&
-			    sys_usb_ifaces_held("/sys", de->d_name) > 0;
+			part = sys_usb_part("/sys", de->d_name);
 			if ((r = f7_row(de->d_name, false, w[0] == '0' ||
 			    part)) == NULL)
 				continue;
 			r->part = part;
-			(void)snprintf(path, sizeof(path),
-			    "/sys/bus/usb/devices/%s/idVendor", de->d_name);
-			f7_read(path, v, sizeof(v));
+			(void)sys_line(path, "idVendor", v, sizeof(v));
 			r->vid = (unsigned int)strtoul(v, NULL, 16);
-			(void)snprintf(path, sizeof(path),
-			    "/sys/bus/usb/devices/%s/idProduct", de->d_name);
-			f7_read(path, v, sizeof(v));
+			(void)sys_line(path, "idProduct", v, sizeof(v));
 			r->pid = (unsigned int)strtoul(v, NULL, 16);
-			(void)snprintf(path, sizeof(path),
-			    "/sys/bus/usb/devices/%s/devnum", de->d_name);
-			f7_read(path, v, sizeof(v));
+			(void)sys_line(path, "devnum", v, sizeof(v));
 			r->devnum = (unsigned int)strtoul(v, NULL, 10);
 			f7_classes("/sys", de->d_name, r->what,
 			    sizeof(r->what), r->set);
@@ -1732,10 +1708,8 @@ f7_sample(void)
 		if ((r = f7_row(vm->d[k].port, true, !vm->granted[k])) == NULL)
 			continue;
 		r->rec = vm->d[k];
-		r->vid = (unsigned int)strtoul(r->rec.attr[BUS_DEV_VENDOR], NULL,
-		    16);
-		r->pid = (unsigned int)strtoul(r->rec.attr[BUS_DEV_PRODUCT],
-		    NULL, 16);
+		r->vid = sys_usb_id(&r->rec) >> 16;
+		r->pid = sys_usb_id(&r->rec) & 0xffff;
 		/*
 		 * dev.vm's first, so a cut takes classes, not it; its
 		 * classes as dev.vm read them, what its record keeps.  One
@@ -3766,9 +3740,9 @@ f9_gpu_preempt(const char *addr)
 	for (i = 0; i < n; i++) {
 		if (e[i]->d_name[0] != '.') {
 			(void)snprintf(path, sizeof(path), "/sys/class/drm/%s/"
-			    "engine/%s/preempt_timeout_ms", card,
-			    e[i]->d_name);
-			f7_read(path, v, sizeof(v));
+			    "engine/%s", card, e[i]->d_name);
+			(void)sys_line(path, "preempt_timeout_ms", v,
+			    sizeof(v));
 			if (v[0] != '\0')
 				f9_cat(f9_preempt, sizeof(f9_preempt),
 				    "%s%.12s %sms", f9_preempt[0] != '\0' ?
@@ -3968,16 +3942,13 @@ f9_sample(void)
 			(void)strlcpy(f9u[f9u_n].name, de->d_name,
 			    sizeof(f9u[f9u_n].name));
 			(void)snprintf(path, sizeof(path),
-			    "/sys/class/iommu/%s/%s",
-			    de->d_name, de->d_name[0] == 'd' ?
-			    "intel-iommu/cap" : "amd-iommu/cap");
-			f7_read(path, v, sizeof(v));
+			    "/sys/class/iommu/%s", de->d_name);
+			(void)sys_line(path, de->d_name[0] == 'd' ?
+			    "intel-iommu/cap" : "amd-iommu/cap", v, sizeof(v));
 			f9u[f9u_n].cap = strtoull(v, NULL, 16);
-			(void)snprintf(path, sizeof(path),
-			    "/sys/class/iommu/%s/%s",
-			    de->d_name, de->d_name[0] == 'd' ?
-			    "intel-iommu/ecap" : "amd-iommu/features");
-			f7_read(path, v, sizeof(v));
+			(void)sys_line(path, de->d_name[0] == 'd' ?
+			    "intel-iommu/ecap" : "amd-iommu/features", v,
+			    sizeof(v));
 			f9u[f9u_n].ecap = strtoull(v, NULL, 16);
 			f9u_n++;
 		}
@@ -3994,8 +3965,8 @@ f9_sample(void)
 				continue;
 			f9_ngroups++;
 			(void)snprintf(path, sizeof(path),
-			    "/sys/kernel/iommu_groups/%s/type", de->d_name);
-			f7_read(path, v, sizeof(v));
+			    "/sys/kernel/iommu_groups/%s", de->d_name);
+			(void)sys_line(path, "type", v, sizeof(v));
 			for (k = 0; k < 4 && strcmp(v, dtype[k]) != 0; k++)
 				;
 			f9_types[k]++;

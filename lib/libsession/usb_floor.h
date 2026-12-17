@@ -49,6 +49,21 @@ void	usb_ident(const struct bus_dev_usb *u, const char *tag,
 	    const char *where, struct usb_ident *r);
 
 /*
+ * The monitor's read of the USB device at port (sys_usb_dev), its
+ * strings only while they read without its lock waiting
+ * (sys_usb_strings_safe): a BadUSB that stretches a probe never stops
+ * the monitor.  0, 1 not read now (asked again), -1 none.
+ * usb_dev_listed: the same, only when a list of n identities (the
+ * first at first, each stride bytes on) has its vendor and product, so
+ * a stranger's strings are never read: -1 too when none has.
+ */
+int	usb_dev_read(const char *sysroot, const char *port,
+	    struct bus_dev_usb *u);
+int	usb_dev_listed(const char *sysroot, const char *port,
+	    const struct usb_ident *first, size_t n, size_t stride,
+	    struct bus_dev_usb *u);
+
+/*
  * The floor: the keyboards and pointers the box let in by the floor's
  * rule, by their identity with no port in it, so each is let in again
  * when it comes again in any port -- a replug, a wake that lost its

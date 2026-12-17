@@ -86,9 +86,9 @@ dev_agent_msg(const char *sysroot, const struct bus_msg *in,
 		say(line);
 		return (0);
 	}
-	vid = strtoul(out->u.dev_usb.attr[BUS_DEV_VENDOR], NULL, 16);
-	pid = strtoul(out->u.dev_usb.attr[BUS_DEV_PRODUCT], NULL, 16);
-	if (vid != a->id >> 16 || pid != (a->id & 0xffff)) {
+	vid = sys_usb_id(&out->u.dev_usb) >> 16;
+	pid = sys_usb_id(&out->u.dev_usb) & 0xffff;
+	if (sys_usb_id(&out->u.dev_usb) != a->id) {
 		(void)snprintf(line, sizeof(line), "dev: %s: %04lx:%04lx, not "
 		    "the device to authorize\n", a->port, vid, pid);
 		say(line);

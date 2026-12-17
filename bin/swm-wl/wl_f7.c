@@ -107,23 +107,6 @@ f7_detail_open(struct f7_detail *d, const char *port)
 	return (0);
 }
 
-/* The first line of dir/rel into buf, its newline cut; "" if none. */
-static void
-f7_dread(const char *dir, const char *rel, char *buf, size_t len)
-{
-	char	path[PATH_MAX];
-	FILE	*f;
-
-	buf[0] = '\0';
-	if (snprintf(path, sizeof(path), "%s/%s", dir, rel) >=
-	    (int)sizeof(path) || (f = fopen(path, "re")) == NULL)
-		return;
-	if (fgets(buf, (int)len, f) == NULL)
-		buf[0] = '\0';
-	buf[strcspn(buf, "\n")] = '\0';
-	(void)fclose(f);
-}
-
 /* dir/driver's last part into buf; "" if none bound. */
 static void
 f7_driver(const char *dir, char *buf, size_t len)
@@ -299,7 +282,7 @@ f7_ifaces(struct f7_detail *d, const char *dev, const struct f7_take *take,
 		if (snprintf(path, sizeof(path), "%s/%s", dev, name[i]) >=
 		    (int)sizeof(path))
 			path[0] = '\0';
-		f7_dread(path, "bInterfaceClass", v, sizeof(v));
+		(void)sys_line(path,"bInterfaceClass", v, sizeof(v));
 		f7_driver(path, drv, sizeof(drv));
 		nodes[0] = '\0';
 		f7_nodes(path, F7_DEPTH, take, ntake, nodes, sizeof(nodes));
@@ -464,24 +447,24 @@ f7_detail_fill(struct f7_detail *d, const char *sysroot,
 		f7_dadd(d, "port", "%s  gone", d->port);
 		return;
 	}
-	f7_dread(dev, "authorized", v, sizeof(v));
+	(void)sys_line(dev,"authorized", v, sizeof(v));
 	waiting = strcmp(v, "0") == 0;
 	safe = sys_usb_strings_safe(sysroot, d->port);
 	for (k = 0; k < sizeof(str) / sizeof(str[0]); k++) {
 		s[k][0] = '\0';
 		if (safe)
-			f7_dread(dev, str[k], s[k], sizeof(s[k]));
+			(void)sys_line(dev,str[k], s[k], sizeof(s[k]));
 		sp[k] = s[k];
 	}
-	f7_dread(dev, "idVendor", id[0], sizeof(id[0]));
-	f7_dread(dev, "idProduct", id[1], sizeof(id[1]));
-	f7_dread(dev, "bcdDevice", id[2], sizeof(id[2]));
-	f7_dread(dev, "bDeviceClass", id[3], sizeof(id[3]));
+	(void)sys_line(dev,"idVendor", id[0], sizeof(id[0]));
+	(void)sys_line(dev,"idProduct", id[1], sizeof(id[1]));
+	(void)sys_line(dev,"bcdDevice", id[2], sizeof(id[2]));
+	(void)sys_line(dev,"bDeviceClass", id[3], sizeof(id[3]));
 	for (k = 0; k < 4; k++)
 		ip[k] = id[k];
 	f7_detail_id(d, "", ip, safe ? sp : NULL);
-	f7_dread(dev, "speed", v, sizeof(v));
-	f7_dread(dev, "version", w, sizeof(w));
+	(void)sys_line(dev,"speed", v, sizeof(v));
+	(void)sys_line(dev,"version", w, sizeof(w));
 	ss = strtoul(v, NULL, 10) >= 5000;
 	ver = w + strspn(w, " ");
 	f7_dadd(d, "speed", "%s%s  USB %s", v[0] != '\0' ? v : "-",
@@ -498,7 +481,7 @@ f7_detail_fill(struct f7_detail *d, const char *sysroot,
 	f7_dadd(d, "used by", "%s%s%s", hold[0] != '\0' || drv[0] != '\0' ?
 	    "dom0" : "none", hold[0] != '\0' ? ": " : "", hold);
 	f7_detail_state(d, waiting, removed, kept);
-	f7_dread(dev, "power/connected_duration", v, sizeof(v));
+	(void)sys_line(dev,"power/connected_duration", v, sizeof(v));
 	ms = strtoul(v, NULL, 10) / 1000;
 	if (v[0] == '\0')
 		f7_dadd(d, "plugged in", "-");
@@ -812,8 +795,8 @@ f7_ask_fill(struct f7_ask *a, const char *sysroot, const char *port,
 	/* Its own words, a BadUSB's choice: only with no probe holding it. */
 	maker[0] = product[0] = '\0';
 	if (sys_usb_strings_safe(sysroot, port)) {
-		f7_dread(dev, "manufacturer", maker, sizeof(maker));
-		f7_dread(dev, "product", product, sizeof(product));
+		(void)sys_line(dev,"manufacturer", maker, sizeof(maker));
+		(void)sys_line(dev,"product", product, sizeof(product));
 		if (strlen(maker) > F7_DSTR)
 			f7_cut(maker, F7_DSTR + 1);
 		if (strlen(product) > F7_DSTR)

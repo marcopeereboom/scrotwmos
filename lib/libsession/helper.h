@@ -192,7 +192,7 @@
 #define HELPER_OP_NET_STATUS	5	/* the network, as the monitor holds it */
 #define HELPER_OP_DISK_STATUS	6	/* the sessions' images, their du */
 #define HELPER_OP_SLEEP		7	/* the machine to sleep, "mem" */
-#define HELPER_OP_DEVICE	8	/* the devices: stamps, the scan */
+#define HELPER_OP_DEVICE	8	/* a device: kept, its record, F7's acts */
 #define HELPER_OP_SENSOR_STATUS	9	/* the sensors, as the monitor read them */
 #define HELPER_OP_FW_STATUS	10	/* the firmware's versions */
 #define HELPER_OP_GPU_STATUS	11	/* the GPUs, their rows and gate */

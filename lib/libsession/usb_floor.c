@@ -67,26 +67,49 @@ usb_why_words(enum usb_why w)
 	    "held");
 }
 
+int
+usb_dev_read(const char *sysroot, const char *port, struct bus_dev_usb *u)
+{
+	if (!sys_usb_strings_safe(sysroot, port))
+		return (1);
+	return (sys_usb_dev(sysroot, port, u) == 0 ? 0 : -1);
+}
+
+int
+usb_dev_listed(const char *sysroot, const char *port,
+    const struct usb_ident *first, size_t n, size_t stride,
+    struct bus_dev_usb *u)
+{
+	const struct usb_ident	*id;
+	char			 dir[PATH_MAX], v[2][USB_ID_HEX];
+	size_t			 i;
+
+	if (n == 0 || !sys_usb_port_ok(port) || snprintf(dir, sizeof(dir),
+	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dir) ||
+	    sys_line(dir, "idVendor", v[0], sizeof(v[0])) != 0 ||
+	    sys_line(dir, "idProduct", v[1], sizeof(v[1])) != 0)
+		return (-1);
+	/* Its strings read only when the list has its ids: no lock else. */
+	for (i = 0; i < n; i++) {
+		id = (const struct usb_ident *)(const void *)
+		    ((const char *)first + i * stride);
+		if (strcmp(id->vendor, v[0]) == 0 &&
+		    strcmp(id->product, v[1]) == 0)
+			return (usb_dev_read(sysroot, port, u));
+	}
+	return (-1);
+}
+
 /* The floor's index of the device at port, or -1 for none. */
 static int
 floor_find(const struct usb_floor *f, const char *sysroot, const char *port)
 {
 	struct bus_dev_usb	u;
 	struct usb_ident	r;
-	char			dir[PATH_MAX], v[2][USB_ID_HEX];
 	size_t			i;
 
-	if (f->n == 0 || snprintf(dir, sizeof(dir), "%s/bus/usb/devices/%s",
-	    sysroot, port) >= (int)sizeof(dir) ||
-	    sys_line(dir, "idVendor", v[0], sizeof(v[0])) != 0 ||
-	    sys_line(dir, "idProduct", v[1], sizeof(v[1])) != 0)
-		return (-1);
-	/* Its strings read only when the floor has its ids: no lock else. */
-	for (i = 0; i < f->n; i++)
-		if (strcmp(f->kb[i].vendor, v[0]) == 0 &&
-		    strcmp(f->kb[i].product, v[1]) == 0)
-			break;
-	if (i == f->n || sys_usb_dev(sysroot, port, &u) != 0)
+	if (usb_dev_listed(sysroot, port, f->kb, f->n, sizeof(f->kb[0]),
+	    &u) != 0)
 		return (-1);
 	usb_ident(&u, "floor", "", &r);
 	for (i = 0; i < f->n; i++)
@@ -95,20 +118,25 @@ floor_find(const struct usb_floor *f, const char *sysroot, const char *port)
 	return (-1);
 }
 
-/* The device at port onto the floor, said when it has no room. */
+/*
+ * The device at port, u as read before it was let in, onto the floor
+ * once, said when it has no room.
+ */
 static void
-floor_add(struct usb_floor *f, const char *sysroot, const char *port)
+floor_add(struct usb_floor *f, const char *port, const struct bus_dev_usb *u)
 {
-	struct bus_dev_usb	u;
+	struct usb_ident	r;
+	size_t			i;
 
-	if (floor_find(f, sysroot, port) >= 0 ||
-	    sys_usb_dev(sysroot, port, &u) != 0)
-		return;
+	usb_ident(u, "floor", "", &r);
+	for (i = 0; i < f->n; i++)
+		if (memcmp(f->kb[i].id, r.id, USB_ID_LEN) == 0)
+			return;
 	if (f->n == USB_FLOOR_MAX) {
 		warnx("usb %s: the floor has no room", port);
 		return;
 	}
-	usb_ident(&u, "floor", "", &f->kb[f->n++]);
+	f->kb[f->n++] = r;
 }
 
 void
@@ -364,9 +392,10 @@ usb_floor_boot(struct usb_floor *f, const char *sysroot, const char *dir)
 enum usb_why
 usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 {
-	uint8_t		have[SYS_USB_SET], want[SYS_USB_SET];
-	enum usb_why	why;
-	int		recd, disk;
+	struct bus_dev_usb	u;
+	uint8_t			have[SYS_USB_SET], want[SYS_USB_SET];
+	enum usb_why		why;
+	int			recd, disk, onto;
 
 	if (!sys_usb_port_ok(port) || sys_usb_classes(sysroot, port,
 	    have) != 0)
@@ -411,14 +440,19 @@ usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 		why = USB_LATE;
 	} else
 		return (USB_HELD);
+	/*
+	 * A keyboard onto the floor read before it is let in: its strings
+	 * read now, its probe not begun (usb_dev_read).
+	 */
+	onto = SYS_USB_HAS(have, SYS_USB_HID) && (f->settle ||
+	    why == USB_FIRST) && usb_dev_read(sysroot, port, &u) == 0;
 	/* Held or not, before it is let in; not held, it binds whole. */
 	f->held = usb_hold(sysroot) == 0;
 	if ((!f->held && !usb_within(have, want)) ||
 	    usb_let(sysroot, port, want) != 0)
 		return (USB_HELD);
-	if (SYS_USB_HAS(have, SYS_USB_HID) && (f->settle ||
-	    why == USB_FIRST))
-		floor_add(f, sysroot, port);
+	if (onto)
+		floor_add(f, port, &u);
 	if (why == USB_SETTLE && SYS_USB_HAS(have, SYS_USB_DISK) &&
 	    SYS_USB_HAS(want, SYS_USB_DISK) &&
 	    f->boot == USB_BOOT_UNKNOWN && usb_disk_find(f, port) < 0)
@@ -451,8 +485,7 @@ usb_floor_scan(struct usb_floor *f, const char *sysroot, const char *who)
 		 * opened since an interface of it was held (usb_floor_boot).
 		 */
 		if (strcmp(v, "0") != 0 && !usb_inside(sysroot, de->d_name) &&
-		    (!f->again ||
-		    sys_usb_ifaces_held(sysroot, de->d_name) <= 0))
+		    (!f->again || !sys_usb_part(sysroot, de->d_name)))
 			continue;
 		if ((why = usb_floor_admit(f, sysroot, de->d_name)) !=
 		    USB_HELD && strcmp(v, "0") == 0) {
@@ -573,6 +606,11 @@ int
 usb_floor_let(struct usb_floor *f, const char *sysroot, const char *port,
     const uint8_t cls[SYS_USB_SET])
 {
-	f->held = usb_hold(sysroot) == 0;
+	(void)f;
+	/*
+	 * An ACCEPT's classes are all the device has (device_accept), so
+	 * one that binds whole, its hub not held, binds those alone.
+	 */
+	(void)usb_hold(sysroot);
 	return (usb_let(sysroot, port, cls));
 }

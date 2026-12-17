@@ -99,8 +99,7 @@ devvm_auth(const struct bus_dev_usb *u, int on, struct bus_msg *out)
 	memset(out, 0, sizeof(*out));
 	(void)strlcpy(out->u.dev_auth.port, u->port,
 	    sizeof(out->u.dev_auth.port));
-	out->u.dev_auth.id = strtoul(u->attr[BUS_DEV_VENDOR], NULL, 16) << 16 |
-	    strtoul(u->attr[BUS_DEV_PRODUCT], NULL, 16);
+	out->u.dev_auth.id = sys_usb_id(u);
 	out->u.dev_auth.on = on != 0;
 	if (on)
 		memcpy(out->u.dev_auth.cls, u->cls, sizeof(u->cls));
