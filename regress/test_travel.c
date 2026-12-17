@@ -360,6 +360,7 @@ static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
 #define SND_MIC_OFF	"monitor: sound: microphone off"
 #define SMB_END		24		/* past its last */
 #define BOOT_S		900	/* a boot's deadline: qemu_console's own is 300 */
+#define ARGS_MAX	192	/* a command's arguments, its NULL too */
 #define CMD_S		600	/* a host tool's: a restore reads the copy */
 #define PLACE_SIZE	(4LL * 1024 * 1024 * 1024)
 #define HOT_SIZE	(1LL * 1024 * 1024 * 1024)
@@ -374,6 +375,14 @@ static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
 #define COPY_SECS	"600"
 #define UNTIL_COPIED	"--within", COPY_SECS, "--until", \
 			"monitor: place: copied"
+/* The boot's settle over: a device plugged now is one plugged late. */
+#define UNTIL_SETTLED	"--within", "120", "--until", \
+			"monitor: the boot's devices are in"
+/* The USB disk's sda there, then its use known to F6 (a needs it). */
+#define UNTIL_SDA	"--within", "120", "--until", \
+			"[sda] Attached SCSI removable disk"
+#define UNTIL_F6_SDA	"--within", "120", "--until", \
+			"panel 6: sda: its use known"
 /*
  * The session's spawn of MOD+Shift+F6's program (the hour added to
  * travel.log) and MOD+Shift+F5's (the mounted point's travel.log copied
@@ -529,12 +538,14 @@ cmd_typed(const char *const *argv, const char *const *env, const char *out,
 {
 	struct e2e_tty	 t;
 	char		 path[512], *envp[16], exe[PATH_MAX];
-	const char	*av[160];
+	const char	*av[ARGS_MAX];
 	int		 fd = -1, st, n = 0;
 
 	for (st = 0; argv[st] != NULL &&
 	    st < (int)(sizeof(av) / sizeof(av[0])) - 1; st++)
 		av[st] = argv[st];
+	if (argv[st] != NULL)
+		return (-1);
 	av[st] = NULL;
 	if (on_path(argv[0], exe, sizeof(exe)) != 0)
 		return (-1);
@@ -1486,7 +1497,7 @@ boot(int k, const char *user, const char *pass, const char *done,
     const char *const *never)
 {
 	struct boot	*b = &boots[k];
-	const char	*av[160];
+	const char	*av[ARGS_MAX];
 	char		 vars[PATH_MAX + 32], rtc[32], penv[160], nogo[64], *t;
 	time_t		 h = hour_of(k) + 300;
 	struct tm	 tm;
@@ -2925,11 +2936,11 @@ hot_legs(void)
 	else {
 		boot(HOT_BOOT, WORLD, pass1, "session ab: launched", 1,
 		    (const char *[]){ "--until", "session vm3: launched",
-		    "--wait", "10", "--plug", "--wait", "5", "--key",
+		    UNTIL_SETTLED, "--plug", "--wait", "5", "--key",
 		    "meta_l f7", "--wait", "3", "--key", "a", "--wait", "2",
 		    "--type-env", "SWM_TEST_PASS", "--until",
-		    ": accept: yes", "--key", "esc", "--wait", "10", "--key",
-		    "meta_l f6", "--wait", "3", "--key", "down", "--wait", "2",
+		    ": accept: yes", "--key", "esc", UNTIL_SDA, "--key",
+		    "meta_l f6", UNTIL_F6_SDA, "--key", "down", "--wait", "2",
 		    "--keyshot", shot[0], "--key", "a", "--wait", "2",
 		    "--keyshot", shot[1], "--type-env", "SWM_TEST_PASS",
 		    "--within", "60", "--until", "made a hot-plug disk",
@@ -2977,8 +2988,8 @@ hot_legs(void)
 	else {
 		boot(FAT_BOOT, WORLD, pass1, "session ab: launched", 1,
 		    (const char *[]){ "--until", "session vm3: launched",
-		    "--wait", "10", "--plug", "--wait", "10", "--key",
-		    "meta_l f6", "--wait", "3", "--key", "down", "--wait", "2",
+		    UNTIL_SETTLED, "--plug", UNTIL_SDA, "--key",
+		    "meta_l f6", UNTIL_F6_SDA, "--key", "down", "--wait", "2",
 		    "--key", "g", "--wait", "2", "--key", "1", "--within",
 		    "120", "--until", "given to vm1 as it is, mounted there",
 		    "--key", "esc", "--key", "meta_l 2", "--wait", "3",
@@ -3014,8 +3025,8 @@ hot_legs(void)
 	else {
 		boot(CT_BOOT, WORLD, pass1, "session ab: launched", 1,
 		    (const char *[]){ "--until", "session vm3: launched",
-		    "--wait", "10", "--plug", "--wait", "10", "--key",
-		    "meta_l f6", "--wait", "3", "--key", "down", "--wait", "2",
+		    UNTIL_SETTLED, "--plug", UNTIL_SDA, "--key",
+		    "meta_l f6", UNTIL_F6_SDA, "--key", "down", "--wait", "2",
 		    "--key", "a", "--wait", "2", "--type-env", "SWM_TEST_PASS",
 		    "--within", "60", "--until", "made a hot-plug disk",
 		    "--wait", "3", "--key", "g", "--wait", "2", "--key", "4",
@@ -3712,7 +3723,7 @@ main(int argc, char *argv[])
 	 */
 	boot(4, WORLD, pass1, "session ab: launched", 1, (const char *[]){
 	    "--until", "session vm3: launched", "--key", "meta_l shift f6",
-	    "--wait", "10", "--plug", UNTIL_COPIED, "--powerdown", NULL },
+	    UNTIL_SETTLED, "--plug", UNTIL_COPIED, "--powerdown", NULL },
 	    (const char *[]){ "monitor: points: a point taken",
 	    "runtime hotplug allowed (allow_hotplug=1)",
 	    "qemu_console: the place plugged", ": recorded: let in",
@@ -4050,7 +4061,7 @@ main(int argc, char *argv[])
 	else
 		boot(14, WORLD, pass1, "session ab: launched", 1,
 		    (const char *[]){ "--until", "session vm3: launched",
-		    "--wait", "10", "--plug",
+		    UNTIL_SETTLED, "--plug",
 		    UNTIL_COPIED, "--powerdown",
 		    NULL },
 		    (const char *[]){ "monitor: points: a point taken",
