@@ -3407,13 +3407,15 @@ $(REL)/repo/$(WORLD_ARCH)-repodata: mk/world-repo.mk \
 	$(call world_repo,$(@D),$(word 2,$^),$(word 3,$^),$(word 4,$^))
 
 # A machine slot: $(1) run holding one of the box's PROOF_SLOTS, a lock
-# file each, by default as many as its memory holds machines of 6 GiB
-# (6.5 with qemu's own) beside 2 GiB of its own.  A command waits,
-# said once, until one is free; the lock goes with the command.
+# file each, by default as many as its free memory holds machines of
+# 6 GiB (6.5 with qemu's own) beside 2 GiB of its own: memory another
+# VM on the box holds is not the proof's.  A command waits, said once,
+# until one is free; the lock goes with the command.
 # A slot is the box's, not a run's: runs from other checkouts share them.
 ifeq ($(origin PROOF_SLOTS),undefined)
-PROOF_SLOTS := $(shell awk '/^MemTotal:/ { k = int(($$2 / 1048576 - 2) / \
-	6.5); print (k < 1 ? 1 : k) }' /proc/meminfo)
+PROOF_SLOTS := $(shell awk '/^MemAvailable:/ { \
+	k = int(($$2 / 1048576 - 2) / 6.5); print (k < 1 ? 1 : k) }' \
+	/proc/meminfo)
 endif
 export PROOF_SLOTS
 PROOF_SLOT_DIR = /var/tmp/swm-proof-slots
