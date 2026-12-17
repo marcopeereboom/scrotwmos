@@ -135,7 +135,8 @@
  *             and the start ends.  Then vm1's MOD+Shift+F1 opens a file
  *             of its home through its MIME handler: viewer-2 starts
  *             with it; its text copied in gvim, MOD+Shift+c copies it
- *             out to vm1 and MOD+Shift+g saves it into vm1's
+ *             out to vm1; MOD+Shift+g lists its one file, and Down,
+ *             Enter saves it into vm1's
  *             ~/Downloads; vm1's MOD+Shift+End puts its clipboard and
  *             ~/Downloads on the share, ab's MOD+Shift+F2 into ab's
  *             home; the world's job record on swmdata holds the open,
@@ -3299,7 +3300,14 @@ disp_legs(void)
 	    "--wait", "3",
 	    "--key", "meta_l shift c",
 	    "--within", "60", "--until", copy,
+	    /*
+	     * save_out's list selects no row: Down to the one file, a
+	     * real Enter saves it.
+	     */
 	    "--wait", "10", "--key", "meta_l shift g",
+	    "--within", "60", "--until", "save_out: " DISP_OPEN " offers 1 "
+	    "file", "--wait", "3", "--key", "down", "--wait", "2",
+	    "--key", "ret",
 	    "--within", "60", "--until", save,
 	    "--wait", "15", "--key", "meta_l x",
 	    "--within", "120", "--until", "session " DISP_OPEN ": destroying",
