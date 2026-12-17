@@ -132,6 +132,14 @@ usb_inside(const char *sysroot, const char *port)
 	    strcmp(v, "hardwired") == 0);
 }
 
+int
+usb_floor_fixed(const struct usb_floor *f, const char *sysroot,
+    const char *port)
+{
+	return (usb_inside(sysroot, port) || (f->boot == USB_BOOT_FOUND &&
+	    f->boot_port[0] != '\0' && strcmp(f->boot_port, port) == 0));
+}
+
 /*
  * Each root hub's interfaces held at their coming, and usbcore's default
  * the inside devices alone, as the command line set it: 0, or -1.
@@ -251,8 +259,7 @@ usb_up(char *dev, size_t toplen, int self)
 	return (0);
 }
 
-/* port's device's number on its bus, each plug's own: 0 when unread. */
-static unsigned long long
+unsigned long long
 usb_devnum(const char *sysroot, const char *port)
 {
 	char	dir[PATH_MAX];

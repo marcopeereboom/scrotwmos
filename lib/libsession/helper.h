@@ -53,7 +53,8 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		81	/* v81: SOUND's MIC;
+#define HELPER_VERSION		82	/* v82: DEVICE's devnum;
+					 * v81: SOUND's MIC;
 					 * v80: a dev.vm device's cls;
 					 * v79: DEVICE's RECORD;
 					 * v78: SOUND, F12's sessions;
@@ -784,7 +785,10 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
  * those classes exactly, let in with them and recorded with them in the
  * world's table in swmdata, at any time.
  * REMOVE, the same: that one authorized, or held with a record, its
- * record dropped and its authorization off.  KEPT, a port: whether it is
+ * record dropped and its authorization off.  A dom0 USB device's ACCEPT
+ * and REMOVE carry its plug's devnum as F7 drew it: another plug at the
+ * port since is a no; neither a device inside the machine nor the boot
+ * disk's is put out.  KEPT, a port: whether it is
  * kept, at any time, nothing taken (F7's detail).  RECORD, a port: the
  * classes the dom0's device there is recorded with, HELPER_DEVICE_CLS
  * bytes after a status 0, 1 for no record, at any time, nothing taken
@@ -1176,6 +1180,7 @@ struct helper_wifi {
 struct helper_device {
 	uint32_t		mode;	/* HELPER_DEVICE_* */
 	uint32_t		id;	/* ACCEPT's vendor << 16 | product */
+	uint64_t		devnum;	/* a dom0 USB one's plug, as F7 drew */
 	char			name[HELPER_DEVICE_NAME];	/* NUL-terminated */
 	struct bus_dev_usb	vm;	/* dev.vm's device; port "": none */
 	uint8_t			tb[HELPER_DEVICE_TB];	/* TB_ modes' */
@@ -1183,7 +1188,7 @@ struct helper_device {
 	char			pass[HELPER_PASS];	/* ACCEPT's */
 };
 _Static_assert(sizeof(struct helper_device) ==
-    8 + HELPER_DEVICE_NAME + sizeof(struct bus_dev_usb) + HELPER_DEVICE_TB +
+    16 + HELPER_DEVICE_NAME + sizeof(struct bus_dev_usb) + HELPER_DEVICE_TB +
     HELPER_DEVICE_CLS + HELPER_PASS,
     "helper_device is packed");
 

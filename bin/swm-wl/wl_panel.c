@@ -7151,7 +7151,7 @@ f7_detail_sample(void)
 		return;
 	f7_key_of(&f7_kept, &f7d_u);
 	(void)privsep_async_device(f7d_u.vm ? "" : f7d.port, f7d_u.vm ?
-	    &f7d_u.rec : NULL, NULL, NULL, HELPER_DEVICE_KEPT, 0, NULL,
+	    &f7d_u.rec : NULL, NULL, NULL, HELPER_DEVICE_KEPT, 0, 0, NULL,
 	    f7_kept_done, NULL);
 }
 
@@ -7264,7 +7264,8 @@ f7_act(uint32_t mode, const struct f7_usb *u, uint32_t id,
 		f7_act_ctx.u = *u;
 	privsep_async_device(f7_act_ctx.u.vm ? "" : f7_act_ctx.u.port,
 	    f7_act_ctx.u.vm ? &f7_act_ctx.u.rec : NULL,
-	    f7_act_ctx.u.tb ? f7_act_ctx.u.tbid : NULL, cls, mode, id, pass,
+	    f7_act_ctx.u.tb ? f7_act_ctx.u.tbid : NULL, cls, mode, id,
+	    f7_act_ctx.u.vm || f7_act_ctx.u.tb ? 0 : f7_act_ctx.u.devnum, pass,
 	    f7_act_done, NULL);
 }
 

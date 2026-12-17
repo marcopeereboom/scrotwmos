@@ -2794,11 +2794,19 @@ int
 device_body_bad(struct helper_device *b)
 {
 	static const uint8_t	no_tb[HELPER_DEVICE_TB];
+	const char		*p;
 	int			vm;
 
 	b->name[sizeof(b->name) - 1] = '\0';
 	b->vm.port[sizeof(b->vm.port) - 1] = '\0';
 	vm = b->vm.port[0] != '\0';
+	/* A port's, an event node's or a Thunderbolt device's name alone. */
+	for (p = b->name; *p != '\0'; p++)
+		if (!isalnum((unsigned char)*p) && strchr(".-:_", *p) == NULL)
+			return (1);
+	if (b->devnum != 0 && (vm || (b->mode != HELPER_DEVICE_ACCEPT &&
+	    b->mode != HELPER_DEVICE_REMOVE)))
+		return (1);
 	if (vm && (b->name[0] != '\0' ||
 	    bus_msg_validate_dev_usb(&b->vm) != 0 ||
 	    !sys_usb_port_ok(b->vm.port)))
@@ -3119,7 +3127,8 @@ device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode)
  * drivers unbind, and neither a replug nor a reboot takes it back.  0;
  * HELPER_DEVICE_UNRECORDED, accepted but its record not written: in for
  * this boot; 1 when port is not a USB device, is another id or already
- * so, or a step fails (a REMOVE's record kept when its drop does).
+ * so, a REMOVE's is the machine's own (usb_floor_fixed), or a step fails
+ * (a REMOVE's record kept when its drop does).
  */
 int
 device_accept(const char *sysroot, const char *port, uint32_t id,
@@ -3144,6 +3153,11 @@ device_accept(const char *sysroot, const char *port, uint32_t id,
 	    device_rec_find(&r) < 0))
 		return (1);
 	if (!on) {
+		if (usb_floor_fixed(&monitor_floor, sysroot, port)) {
+			warnx("monitor: usb %s: inside, or the boot disk: not "
+			    "removed", port);
+			return (1);
+		}
 		if (device_rec_put(&u, "usb", device_no_cls, 0) != 0)
 			return (1);
 		usb_floor_drop(&monitor_floor, sysroot, port);
@@ -3338,6 +3352,12 @@ handle_device(int ctl_fd)
 		no = device_tb_accept("/sys", body.name, body.id, body.tb,
 		    body.mode);
 	else if ((accept || device_mode_remove(body.mode)) &&
+	    monitor_time_init && !vm && (body.devnum == 0 ||
+	    usb_devnum("/sys", body.name) != body.devnum)) {
+		/* Not the plug F7 drew: another device there since. */
+		warnx("monitor: usb %s: not the plug F7 showed", body.name);
+		no = 1;
+	} else if ((accept || device_mode_remove(body.mode)) &&
 	    monitor_time_init)
 		no = vm ? device_vm_accept(&body.vm, body.id, body.mode) :
 		    device_accept("/sys", body.name, body.id, body.mode,

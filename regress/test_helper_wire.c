@@ -2545,6 +2545,7 @@ test_device_wire(void)
 	struct helper_resp	 resp;
 	struct helper_cmd	 cmd;
 	struct pollfd		 pfd;
+	struct bus_dev_usb	 vmu;
 	uint8_t			 cls[HELPER_DEVICE_CLS];
 	uint8_t			 got[2][HELPER_DEVICE_CLS];
 	static const uint8_t	 none[HELPER_DEVICE_CLS];
@@ -2625,7 +2626,8 @@ test_device_wire(void)
 		    cmd.op != HELPER_OP_DEVICE ||
 		    fake_readn(sv[1], &body, sizeof(body)) != 0 ||
 		    body.mode != HELPER_DEVICE_ACCEPT ||
-		    body.id != 0x09511666 || strcmp(body.name, "1-1") != 0 ||
+		    body.id != 0x09511666 || body.devnum != 7 ||
+		    strcmp(body.name, "1-1") != 0 ||
 		    strcmp(body.pass, "hunter2") != 0 ||
 		    memcmp(body.cls, cls, sizeof(cls)) != 0 ||
 		    recv(sv[1], &c, 1, MSG_DONTWAIT) != -1)
@@ -2641,7 +2643,7 @@ test_device_wire(void)
 	privsep_async_test_revive();	/* the bad magic killed it */
 	device_rc = -2;
 	privsep_async_device("1-1", NULL, NULL, cls, HELPER_DEVICE_ACCEPT,
-	    0x09511666, "hunter2", device_done, NULL);
+	    0x09511666, 7, "hunter2", device_done, NULL);
 	pfd.fd = sv[0];
 	pfd.events = POLLIN;
 	for (i = 0; device_rc == -2 && i < 50; i++) {
@@ -2701,6 +2703,43 @@ test_device_wire(void)
 	    rv[1] == 0 && memcmp(got[0], cls, sizeof(cls)) == 0 &&
 	    rv[2] == 1 && memcmp(got[1], none, sizeof(none)) == 0,
 	    "RECORD: its port alone asked; the classes on a 0, zeros on a 1");
+	/* A dev.vm device's RECORD: its record as dev.vm said it, no name. */
+	memset(&vmu, 0, sizeof(vmu));
+	(void)strlcpy(vmu.port, "1-1", sizeof(vmu.port));
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
+		ASSERT(0, "socketpair");
+	if ((pid = fork()) == 0) {
+		(void)close(sv[0]);
+		memset(&resp, 0, sizeof(resp));
+		resp.magic = HELPER_MAGIC_RESP;
+		resp.pid = -1;
+		_exit(fake_readn(sv[1], &cmd, sizeof(cmd)) != 0 ||
+		    cmd.op != HELPER_OP_DEVICE ||
+		    fake_readn(sv[1], &body, sizeof(body)) != 0 ||
+		    body.mode != HELPER_DEVICE_RECORD || body.name[0] != '\0' ||
+		    strcmp(body.vm.port, "1-1") != 0 ||
+		    write(sv[1], &resp, sizeof(resp)) != (ssize_t)sizeof(resp) ||
+		    write(sv[1], cls, sizeof(cls)) != (ssize_t)sizeof(cls));
+	}
+	(void)close(sv[1]);
+	privsep_monitor_fd = sv[0];
+	pfd.fd = sv[0];
+	pfd.events = POLLIN;
+	memset(got[0], 0xee, sizeof(got[0]));
+	device_rc = -2;
+	privsep_async_device_record("", &vmu, got[0], device_done, NULL);
+	for (i = 0; device_rc == -2 && i < 50; i++) {
+		pfd.revents = 0;
+		if (poll(&pfd, 1, 100) == 1)
+			(void)privsep_async_take();
+	}
+	privsep_monitor_fd = -1;
+	(void)close(sv[0]);
+	while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+		;
+	ASSERT(WIFEXITED(status) && WEXITSTATUS(status) == 0 &&
+	    device_rc == 0 && memcmp(got[0], cls, sizeof(cls)) == 0,
+	    "dev.vm's RECORD: its record sent, no name; its classes on a 0");
 	PASS("test_device_wire");
 }
 
@@ -2747,8 +2786,24 @@ test_device_body(void)
 	ok = ok && device_body_bad(&b) == 0;
 	SYS_USB_ADD(b.cls, SYS_USB_HID);
 	ok = ok && device_body_bad(&b) == 1;
+	/* A plug's devnum on a dom0 ACCEPT or REMOVE alone. */
+	memset(&b, 0, sizeof(b));
+	b.mode = HELPER_DEVICE_REMOVE;
+	(void)strlcpy(b.name, "1-1.2", sizeof(b.name));
+	b.devnum = 5;
+	ok = ok && device_body_bad(&b) == 0;
+	b.mode = HELPER_DEVICE_CHECK;
+	ok = ok && device_body_bad(&b) == 1;
+	b.devnum = 0;
+	ok = ok && device_body_bad(&b) == 0;
+	/* A name with a byte no port or node has: bad, never logged. */
+	(void)strlcpy(b.name, "1-1\033[2J", sizeof(b.name));
+	ok = ok && device_body_bad(&b) == 1;
+	(void)strlcpy(b.name, "event3", sizeof(b.name));
+	ok = ok && device_body_bad(&b) == 0;
 	tally_check(ok, "DEVICE body: classes on a dom0 ACCEPT alone, an "
-	    "identity on a Thunderbolt mode alone, dev.vm's nameless");
+	    "identity on a Thunderbolt mode alone, dev.vm's nameless, a "
+	    "devnum on a dom0 ACCEPT or REMOVE alone, a name a port's");
 }
 
 /* --- SCREEN_SCENE (when the screen ends) ------------------ */
@@ -3365,6 +3420,9 @@ floor_cases(const char *r)
 	ASSERT(device_floor_scan(r) == 0 && fake_is(r,
 	    "devices/pci0/usb1/interface_authorized_default", "0"),
 	    "the scan: interfaces held at their coming");
+	ASSERT(device_accept(r, "1-5", 0x046d0b05, HELPER_DEVICE_REMOVE,
+	    NULL) == 1 && fake_is(r, "devices/pci0/usb1/1-5/authorized", "1"),
+	    "a REMOVE of a device inside: refused, it stays in");
 	ASSERT(fake_is(r, "devices/pci0/usb1/1-1/authorized", "1") &&
 	    fake_is(r, "devices/pci0/usb1/1-1/1-1:1.0/authorized", "1") &&
 	    fake_is(r, "devices/pci0/usb1/1-2/authorized", "1") &&
@@ -5265,7 +5323,7 @@ async_session_cases(void)
 	privsep_async_create(&cfg, &c, async_done,
 	    (void *)(uintptr_t)HELPER_OP_CREATE);
 	privsep_async_device("1-1", NULL, NULL, NULL, HELPER_DEVICE_CHECK, 0,
-	    NULL, async_done, (void *)(uintptr_t)HELPER_OP_DEVICE);
+	    0, NULL, async_done, (void *)(uintptr_t)HELPER_OP_DEVICE);
 	privsep_async_end(async_done, (void *)(uintptr_t)HELPER_OP_END);
 	took = sense_now() - t0;
 	printf("  a monitor 1 s slow: a session's start and a device's check "

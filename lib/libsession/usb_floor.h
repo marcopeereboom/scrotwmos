@@ -104,6 +104,9 @@ struct usb_floor {
 int	usb_floor_boot(struct usb_floor *, const char *sysroot,
 	    const char *dir);
 
+/* port's device's number on its bus, each plug's own: 0 when unread. */
+unsigned long long	usb_devnum(const char *sysroot, const char *port);
+
 /* The device at port put out whole: authorized 0.  0, or -1. */
 int	usb_floor_out(const char *sysroot, const char *port);
 
@@ -165,6 +168,13 @@ int	usb_floor_scan(struct usb_floor *, const char *sysroot,
  */
 int	usb_floor_let(struct usb_floor *, const char *sysroot,
 	    const char *port, const uint8_t cls[SYS_USB_SET]);
+
+/*
+ * Whether port's device is the machine's own, never put out by an
+ * owner's REMOVE: on a port inside, or the boot disk's USB device.
+ */
+int	usb_floor_fixed(const struct usb_floor *, const char *sysroot,
+	    const char *port);
 
 /* port's device taken off the floor (an owner's REMOVE). */
 void	usb_floor_drop(struct usb_floor *, const char *sysroot,

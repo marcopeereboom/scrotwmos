@@ -408,12 +408,13 @@ void	privsep_sleep_line(char *msg, size_t len, const char *err);
  * DEVICE of name, or with vm not NULL of that dev.vm device (name ""); tb
  * a Thunderbolt device's identity as read (tb_ident's id), NULL for
  * none; cls a dom0 USB device's ACCEPT's classes, as F7 drew them
- * (HELPER_DEVICE_CLS bytes), NULL for none; an ACCEPT's pass the world's
- * password, NULL for every other mode.
+ * (HELPER_DEVICE_CLS bytes), NULL for none; devnum a dom0 USB device's
+ * ACCEPT's or REMOVE's plug as F7 drew it, 0 for every other; an
+ * ACCEPT's pass the world's password, NULL for every other mode.
  */
 void	privsep_async_device(const char *name, const struct bus_dev_usb *vm,
 	    const uint8_t *tb, const uint8_t *cls, uint32_t mode, uint32_t id,
-	    const char *pass, privsep_done_fn, void *);
+	    uint32_t devnum, const char *pass, privsep_done_fn, void *);
 /*
  * DEVICE RECORD of the dom0's USB device at port, or with vm not NULL of
  * that dev.vm device (port ""): done's 0 with cls (HELPER_DEVICE_CLS
@@ -652,9 +653,12 @@ void	device_gpu_gate(const char *sysroot);
 void	device_devvm_hold(const char *sysroot, int on);
 /*
  * A DEVICE body judged before any of it is used, its strings NUL'd: 1
- * bad, 0 not.  dev.vm's device (vm.port not "") has name "" and a valid
+ * bad, 0 not.  name has a port's, an event node's or a Thunderbolt
+ * device's bytes alone (letters, digits, ".-:_"), so the log says it
+ * as it is.  dev.vm's device (vm.port not "") has name "" and a valid
  * record; tb is a Thunderbolt mode's alone, cls a dom0 device's ACCEPT's
- * alone, zeros in every other.
+ * alone, devnum a dom0 device's ACCEPT's or REMOVE's alone, zeros in
+ * every other.
  */
 struct helper_device;
 int	device_body_bad(struct helper_device *);
