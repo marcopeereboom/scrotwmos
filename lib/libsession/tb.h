@@ -46,6 +46,15 @@ int	tb_name_ok(const char *name);
 int	tb_parent(const char *name, char *parent, size_t len);
 
 /*
+ * The index of record r's entry that names a unit of role (monitor_keys.h
+ * enum tb_role, gpu_tb_role's), vendor and device, its ids exact; or -1:
+ * none, and storage and other never.
+ */
+struct tb_rec;
+int	tb_unit_find(const struct tb_rec *r, int role, uint16_t vendor,
+	    uint16_t device);
+
+/*
  * A device as read: its ids, its names and its unique_id, each NUL'd, ""
  * or 0 absent; known when its ids and unique_id all read, its identity
  * then whole; whether it is authorized; and its directory, held open

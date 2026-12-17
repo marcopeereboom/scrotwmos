@@ -38,6 +38,7 @@
 
 #include "bin/swm-wl/wl_f7.h"
 #include "lib/libsession/helper.h"	/* HELPER_DEVICE_NOT_READ */
+#include "lib/libsession/monitor_keys.h"	/* enum tb_role */
 #include "regress/tally.h"
 
 #include <sys/stat.h>
@@ -325,7 +326,7 @@ main(void)
 	bool			ok;
 	int			i;
 
-	tally_plan(19);
+	tally_plan(20);
 	(void)snprintf(root, sizeof(root), "%s/test_f7_detail.XXXXXX",
 	    tmp != NULL && tmp[0] != '\0' ? tmp : "/var/tmp");
 	if (mkdtemp(root) == NULL) {
@@ -644,6 +645,38 @@ main(void)
 	f7_ask_end(&a);
 	tally_check(ok, "thunderbolt: asked as one, an accept warns of a "
 	    "card's unmarked screens, a remove does not");
+
+	/*
+	 * A unit behind it: its role and device, where an accept sends it,
+	 * what a remove stops; no CAUTION, its device's accept said it.
+	 */
+	f7_ask_fill_unit(&a, "0000:52:00.0", 0x10de28b0, TB_ROLE_GPU, "0-1",
+	    true);
+	ok = a.accept && a.p.caution == NULL &&
+	    strcmp(a.p.ask, "Accept graphics card 0000:52:00.0?") == 0 &&
+	    strcmp(a.p.body[0],
+	    "10de:28b0  graphics card, in thunderbolt 0-1") == 0 &&
+	    strcmp(a.p.body[1], "Goes to: the egpu VM alone") == 0 &&
+	    strcmp(a.p.body[2], "Type your password to accept it.") == 0 &&
+	    a.p.body[3] == NULL && strcmp(a.p.label, "accept") == 0 &&
+	    a.p.field != NULL;
+	f7_ask_end(&a);
+	f7_ask_fill_unit(&a, "0000:53:00.0", 0x808615f2, TB_ROLE_NIC, "0-1",
+	    false);
+	ok = ok && !a.accept && strcmp(a.p.ask,
+	    "Remove network card 0000:53:00.0?") == 0 &&
+	    strcmp(a.p.body[1], "Stops: the net VM, when it has it") == 0 &&
+	    strcmp(a.p.body[2], "Type your password to remove it.") == 0 &&
+	    strcmp(a.p.label, "remove") == 0;
+	f7_ask_end(&a);
+	f7_ask_fill_unit(&a, "0000:54:00.0", 0x80861138, TB_ROLE_XHCI, "",
+	    true);
+	ok = ok && strcmp(a.p.body[0],
+	    "8086:1138  USB controller, its device gone") == 0 &&
+	    strcmp(a.p.body[1], "Goes to: dev.vm alone") == 0;
+	f7_ask_end(&a);
+	tally_check(ok, "a unit: its role and device, where it goes, what "
+	    "a remove stops");
 
 	f7_input_port(root, "event5", raw, sizeof(raw));
 	ok = strcmp(raw, "1-2") == 0;

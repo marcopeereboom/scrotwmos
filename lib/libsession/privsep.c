@@ -2474,7 +2474,7 @@ static void		monitor_scratch_gone(struct mon_log *, const char *);
 static int		monitor_scratch_stop(struct mon_scratch *);
 static void		monitor_scratch_pulled(struct mon_scratch *,
 		    const char *, const char *);
-static void		device_pci_named(const char *);
+static void		device_units_judge(const char *);
 static void		device_pci_gone(const char *);
 static int		monitor_pci_held;	/* device_pci_hold took */
 static long long	monitor_boot_until = MONITOR_BOOT_WAIT;	/* 0: in */
@@ -2594,14 +2594,14 @@ device_recs_open(int dirfd)
 	return (rc < 0 ? -1 : 0);
 }
 
-/* r's record's index in device_tbrecs, or -1 for none. */
+/* The record's index in device_tbrecs of identity id, or -1 for none. */
 static int
-device_tbrec_find(const struct usb_ident *r)
+device_tbrec_find(const uint8_t id[USB_ID_LEN])
 {
 	size_t	i;
 
 	for (i = 0; i < device_ntbrecs; i++)
-		if (memcmp(device_tbrecs[i].id.id, r->id, USB_ID_LEN) == 0)
+		if (memcmp(device_tbrecs[i].id.id, id, USB_ID_LEN) == 0)
 			return ((int)i);
 	return (-1);
 }
@@ -2629,7 +2629,7 @@ device_tb_move(int dirfd)
 			continue;
 		}
 		moved++;
-		if (device_tbrec_find(&device_recs[i].id) >= 0)
+		if (device_tbrec_find(device_recs[i].id.id) >= 0)
 			continue;
 		if (nt == MONITOR_TB_RECS) {
 			warnx("monitor: thunderbolt: no room to move an older "
@@ -2656,6 +2656,27 @@ device_tb_move(int dirfd)
 }
 
 /*
+ * The Thunderbolt table t (MONITOR_TB_RECS records, n of them used)
+ * written whole, then held: NULL; or why not (no swmdata, the table not
+ * opened, no master, the write), none changed.
+ */
+static const char *
+device_tbrecs_write(const struct tb_rec t[MONITOR_TB_RECS], size_t n)
+{
+	if (monitor_usb_dir < 0)
+		return ("no swmdata");
+	if (device_tbrecs_bad)
+		return ("its table did not open");
+	if (!monitor_keys_have())
+		return ("no world's key");
+	if (monitor_keys_tb_put(monitor_usb_dir, t, n) != 0)
+		return ("not written");
+	memcpy(device_tbrecs, t, sizeof(device_tbrecs));
+	device_ntbrecs = n;
+	return (NULL);
+}
+
+/*
  * The record of the Thunderbolt device who names ("thunderbolt 0-1"),
  * its identity r, put in its table with no unit (on) or taken out, the
  * table written whole, then held: as device_rec_set.  0, or 1 (said).
@@ -2668,7 +2689,7 @@ device_tbrec_set(const struct usb_ident *r, const char *who, int on)
 	size_t			 n = device_ntbrecs;
 	int			 i;
 
-	i = device_tbrec_find(r);
+	i = device_tbrec_find(r->id);
 	if ((on && i >= 0) || (!on && i < 0))
 		return (0);
 	memcpy(t, device_tbrecs, sizeof(t));
@@ -2679,22 +2700,13 @@ device_tbrec_set(const struct usb_ident *r, const char *who, int on)
 		t[n++].id = *r;
 	} else
 		why = "no room";
-	if (why == NULL && monitor_usb_dir < 0)
-		why = "no swmdata";
-	else if (why == NULL && device_tbrecs_bad)
-		why = "its table did not open";
-	else if (why == NULL && !monitor_keys_have())
-		why = "no world's key";
-	else if (why == NULL && monitor_keys_tb_put(monitor_usb_dir, t,
-	    n) != 0)
-		why = "not written";
+	if (why == NULL)
+		why = device_tbrecs_write(t, n);
 	if (why != NULL) {
 		warnx("monitor: %s %s:%s: its record not %s: %s", who,
 		    r->vendor, r->product, on ? "kept" : "removed", why);
 		return (1);
 	}
-	memcpy(device_tbrecs, t, sizeof(t));
-	device_ntbrecs = n;
 	warnx("monitor: %s %s:%s: its record %s", who, r->vendor, r->product,
 	    on ? "written" : "removed");
 	return (0);
@@ -2889,14 +2901,16 @@ static int
 device_mode_accept(uint32_t mode)
 {
 	return (mode == HELPER_DEVICE_ACCEPT ||
-	    mode == HELPER_DEVICE_TB_ACCEPT);
+	    mode == HELPER_DEVICE_TB_ACCEPT ||
+	    mode == HELPER_DEVICE_UNIT_ACCEPT);
 }
 
 static int
 device_mode_remove(uint32_t mode)
 {
 	return (mode == HELPER_DEVICE_REMOVE ||
-	    mode == HELPER_DEVICE_TB_REMOVE);
+	    mode == HELPER_DEVICE_TB_REMOVE ||
+	    mode == HELPER_DEVICE_UNIT_REMOVE);
 }
 
 static int
@@ -2904,6 +2918,14 @@ device_mode_tb(uint32_t mode)
 {
 	return (mode == HELPER_DEVICE_TB_ACCEPT ||
 	    mode == HELPER_DEVICE_TB_REMOVE);
+}
+
+/* A unit's behind a Thunderbolt device. */
+static int
+device_mode_unit(uint32_t mode)
+{
+	return (mode == HELPER_DEVICE_UNIT_ACCEPT ||
+	    mode == HELPER_DEVICE_UNIT_REMOVE);
 }
 
 int
@@ -2927,7 +2949,7 @@ device_body_bad(struct helper_device *b)
 	    bus_msg_validate_dev_usb(&b->vm) != 0 ||
 	    !sys_usb_port_ok(b->vm.port)))
 		return (1);
-	if (!device_mode_tb(b->mode) &&
+	if (!device_mode_tb(b->mode) && !device_mode_unit(b->mode) &&
 	    memcmp(b->tb, no_tb, sizeof(no_tb)) != 0)
 		return (1);
 	return ((vm || b->mode != HELPER_DEVICE_ACCEPT) &&
@@ -3080,7 +3102,7 @@ device_tb_rec(const struct tb_dev *d)
 	if (device_ntbrecs == 0 || !d->known)
 		return (0);
 	tb_ident(d, &r);
-	return (device_tbrec_find(&r) >= 0);
+	return (device_tbrec_find(r.id) >= 0);
 }
 
 /*
@@ -3155,7 +3177,7 @@ device_tb_tick(const char *sysroot, long long now)
  * neither -- a tunnel the firmware built before the boot -- has its link
  * taken down; one whose link does not come down leaves Thunderbolt not
  * safe for the boot (ALERT_TB_UNSAFE), and no unit named
- * (device_pci_named).
+ * (device_units_judge).
  */
 static void
 device_tb_come(struct tb_dev *d, void *arg)
@@ -3180,32 +3202,7 @@ device_tb_come(struct tb_dev *d, void *arg)
 	monitor_tb_safe = 1;
 	mon_async_raise(&monitor_alerts, ALERT_TB_UNSAFE, ALERT_OBJ_NONE, NULL,
 	    (uint64_t)monitor_now_ms());
-	device_pci_named(sysroot);
-}
-
-/* Counts each device in that is not on the list at *arg. */
-static void
-device_tb_foreign(struct tb_dev *d, void *arg)
-{
-	if (d->authorized && device_tb_in(d) < 0)
-		(*(int *)arg)++;
-}
-
-/*
- * Whether a PCI function on a Thunderbolt path is an approved device's:
- * Thunderbolt on, and each device in on the list.  A tunnel is built
- * only for a device in, so a function come on one is then a device's the
- * dom0 let in.  1 or 0.
- */
-static int
-device_tb_named(const char *sysroot)
-{
-	int	n = 0;
-
-	if (!monitor_tb_ok())
-		return (0);
-	tb_each(sysroot, device_tb_foreign, &n);
-	return (n == 0);
+	device_units_judge(sysroot);
 }
 
 int
@@ -3230,11 +3227,11 @@ device_tb_accept(const char *sysroot, const char *name, uint32_t id,
 			goto out;
 		rv = 0;
 		(void)device_tb_put(&d, 0);
-		if (d.authorized && tb_let(&d, 0) != 0) {
+		/* Its units unnamed, their VMs killed, before its link. */
+		device_units_judge(sysroot);
+		if (d.authorized && tb_let(&d, 0) != 0)
 			warnx("monitor: thunderbolt %s: its link stays until "
 			    "it is pulled", name);
-			device_pci_named(sysroot);
-		}
 		goto out;
 	}
 	if (d.authorized || !monitor_tb_ok() || device_tb_put(&d, 1) != 0)
@@ -3557,7 +3554,8 @@ handle_device(int ctl_fd)
 				    "check", "a bad mode", "a bad mode", "accept",
 				    "a bad mode", "remove", "kept",
 				    "thunderbolt accept",
-				    "thunderbolt remove", "record" };
+				    "thunderbolt remove", "record",
+				    "unit accept", "unit remove" };
 	struct helper_device	body;
 	uint8_t			cls[SYS_USB_SET];
 	long long		now;
@@ -3594,6 +3592,9 @@ handle_device(int ctl_fd)
 	} else if (!vm && device_mode_tb(body.mode) && monitor_time_init)
 		no = device_tb_accept("/sys", body.name, body.id, body.tb,
 		    body.mode);
+	else if (!vm && device_mode_unit(body.mode) && monitor_time_init)
+		no = device_unit_accept("/sys", body.name, body.id, body.tb,
+		    body.mode);
 	else if ((accept || device_mode_remove(body.mode)) &&
 	    monitor_time_init && !vm && (body.devnum == 0 ||
 	    usb_devnum("/sys", body.name) != body.devnum)) {
@@ -3611,7 +3612,8 @@ handle_device(int ctl_fd)
 	warnx("monitor: device %s%s: %s: %s", body.vm.port[0] != '\0' ?
 	    "dev.vm " : "", body.vm.port[0] == '\0' ? body.name :
 	    sys_usb_port_ok(body.vm.port) ? body.vm.port : "?",
-	    body.mode <= HELPER_DEVICE_RECORD ? what[body.mode] : what[0],
+	    body.mode < sizeof(what) / sizeof(what[0]) ? what[body.mode] :
+	    what[0],
 	    no == 0 ? "yes" : no == HELPER_DEVICE_UNRECORDED ?
 	    "yes, for this boot only" : no == HELPER_DEVICE_PASS_WRONG ?
 	    "no: the password is wrong" : no == HELPER_DEVICE_PASS_WAIT ?
@@ -4122,23 +4124,32 @@ dev_hold_unit(const char *sysroot, struct dev_box *box, size_t g)
 	return (held);
 }
 
+static int	device_tb_br_of(const struct gpu_fn *, void *);
+
 /*
- * Each bridge on a Thunderbolt path with no driver, an approved device's
- * (device_tb_named, the caller's), given its port driver (pcieport): a
- * device behind it, a chain's next, is seen when it comes.  Any other
- * bridge come after the PCI hold stays with none.
+ * Each bridge on a Thunderbolt path with no driver that is a device's
+ * on the list -- its bridge, or below it (dev_fn_owner) -- given its
+ * port driver (pcieport): a device behind it, a chain's next, is seen
+ * when it comes.  Any other bridge come after the PCI hold stays with
+ * none.
  */
 static void
 device_pci_ports(const char *sysroot)
 {
 	struct gpu_fn	*f;
 	size_t		 j;
+	int		 k;
 
+	if (!monitor_tb_ok())
+		return;
 	for (j = 0; j < devs.n; j++) {
 		f = &devs.fn[j];
 		if (!gpu_is_bridge(f) || f->gone || f->drv[0] != '\0' ||
-		    !dev_fn_tbt(sysroot, &devs, j) || device_write(sysroot,
-		    "bus/pci/drivers_probe", f->addr) != 0)
+		    !dev_fn_tbt(sysroot, &devs, j) ||
+		    ((k = device_tb_br_of(f, NULL)) == -1 ?
+		    dev_fn_owner(&devs, j, device_tb_br_of, NULL) : k) < 0 ||
+		    device_write(sysroot, "bus/pci/drivers_probe",
+		    f->addr) != 0)
 			continue;
 		gpu_driver(sysroot, f->addr, f->drv, sizeof(f->drv));
 		warnx("monitor: pci %s: a Thunderbolt bridge: driver %s",
@@ -4146,7 +4157,11 @@ device_pci_ports(const char *sysroot)
 	}
 }
 
-/* The list's entry whose bridge f is, or -1: dev_fn_owner's owner_of. */
+/*
+ * The list's entry whose bridge f is; -2 for a top bridge that is no
+ * entry's (lost, no device waited, its device gone), where what is below
+ * is never the owner's above it; else -1.  dev_fn_owner's owner_of.
+ */
 static int
 device_tb_br_of(const struct gpu_fn *f, void *arg)
 {
@@ -4157,7 +4172,7 @@ device_tb_br_of(const struct gpu_fn *f, void *arg)
 		if (monitor_tb_in[i].br_state == TB_BR_OWN &&
 		    strcmp(monitor_tb_in[i].br, f->addr) == 0)
 			return ((int)i);
-	return (-1);
+	return (f->tb_top ? -2 : -1);
 }
 
 /* Whether entry i hangs from entry up's device, or the host's (up -1). */
@@ -4173,14 +4188,16 @@ device_tb_hangs(size_t i, int up)
 
 /*
  * Each bridge come on Thunderbolt (sysfs removable, as each unit is) at
- * the top of what came (its parent not come with it) judged by the
+ * the top of what came (its parent not come with it), marked tb_top, so
+ * an owner's search ends there; one below a top bridge with no owner has
+ * none.  Else judged by the
  * entries that hang where it is (its nearest owner, or the host): one
  * waiting for its bridge owns it; two or more waiting have none; none
  * waiting, each that owns one already has none (a second bridge), else
  * the bridge is no device's.  Each said.
  */
 static void
-device_tb_bridges(const char *sysroot)
+device_tb_bridges(void)
 {
 	const struct gpu_fn	*f;
 	struct tb_in		*e;
@@ -4191,9 +4208,15 @@ device_tb_bridges(const char *sysroot)
 		f = &devs.fn[j];
 		if (!f->fresh || f->gone || !gpu_is_bridge(f) ||
 		    (f->parent >= 0 && devs.fn[f->parent].fresh) ||
-		    !dev_fn_removable(sysroot, f))
+		    !f->removable)
 			continue;
-		up = dev_fn_owner(&devs, j, device_tb_br_of, NULL);
+		devs.fn[j].tb_top = 1;
+		if ((up = dev_fn_owner(&devs, j, device_tb_br_of, NULL)) < -1) {
+			warnx("monitor: pci %s: a Thunderbolt bridge below one "
+			    "with no owner: no function below it has an owner",
+			    f->addr);
+			continue;
+		}
 		for (n = 0, i = 0; i < monitor_tb_nin; i++)
 			if (monitor_tb_in[i].br_state == TB_BR_WAIT &&
 			    device_tb_hangs(i, up)) {
@@ -4246,12 +4269,134 @@ device_unit_owner(size_t g)
 }
 
 /*
+ * Whether unit o is named: Thunderbolt on (monitor_tb_ok), on its path,
+ * with an owner whose record has its entry (tb_unit_find: its role and
+ * exact ids).  1 or 0.
+ */
+static int
+device_unit_kept(const struct dev_one *o)
+{
+	const struct gpu_fn	*f = &devs.fn[o->fi];
+	int			 k;
+
+	if (!monitor_tb_ok() || o->where != GPU_EXTERNAL || !o->owned ||
+	    o->gone || (k = device_tbrec_find(o->tb_own)) < 0)
+		return (0);
+	return (tb_unit_find(&device_tbrecs[k], gpu_tb_role(f),
+	    (uint16_t)f->vendor, (uint16_t)f->device) >= 0);
+}
+
+/*
+ * Each unit on Thunderbolt judged again (device_unit_kept), after a
+ * record or Thunderbolt's safety changed: one kept now named, one not
+ * named no longer, each gated again (check 6), and the VM that has one
+ * no longer named killed.  Each said.
+ */
+static void
+device_units_judge(const char *sysroot)
+{
+	struct dev_one	*o;
+	size_t		 g;
+	int		 kept;
+
+	for (g = 0; g < devs.ng; g++) {
+		o = &devs.g[g];
+		if (o->where != GPU_EXTERNAL || o->gone ||
+		    (kept = device_unit_kept(o)) == o->named)
+			continue;
+		o->named = (uint8_t)kept;
+		gpu_gate(sysroot, &devs, g, GPU_EXPECT_STUB);
+		warnx("monitor: pci %s: %s", devs.fn[o->fi].addr, kept ?
+		    "named by its record" : "no longer named: held");
+		if (!kept)
+			monitor_unit_kill(g, "has a card no longer approved");
+	}
+}
+
+int
+device_unit_accept(const char *sysroot, const char *addr, uint32_t id,
+    const uint8_t *own, uint32_t mode)
+{
+	struct tb_rec		 t[MONITOR_TB_RECS];
+	struct tb_rec		*r;
+	const struct dev_one	*o;
+	const struct gpu_fn	*f;
+	const char		*why = NULL;
+	size_t			 g;
+	int			 on = mode == HELPER_DEVICE_UNIT_ACCEPT, role;
+	int			 k, e;
+
+	if (!device_mode_unit(mode) || !monitor_tb_ok())
+		return (1);
+	for (g = 0; g < devs.ng; g++)
+		if (!devs.g[g].gone &&
+		    strcmp(devs.fn[devs.g[g].fi].addr, addr) == 0)
+			break;
+	if (g == devs.ng)
+		return (1);
+	o = &devs.g[g];
+	f = &devs.fn[o->fi];
+	role = gpu_tb_role(f);
+	/* The unit F7 showed: on Thunderbolt, its owner's, its ids. */
+	if (o->where != GPU_EXTERNAL || !o->owned ||
+	    memcmp(o->tb_own, own, USB_ID_LEN) != 0 ||
+	    id != ((uint32_t)f->vendor << 16 | (f->device & 0xffff)) ||
+	    !TB_ROLE_UNIT(role))
+		return (1);
+	if ((k = device_tbrec_find(own)) < 0) {
+		warnx("monitor: pci %s: its Thunderbolt device has no record: "
+		    "not %s", addr, on ? "accepted" : "removed");
+		return (1);
+	}
+	/* One kept already, or none to take out: as it is. */
+	e = tb_unit_find(&device_tbrecs[k], role, (uint16_t)f->vendor,
+	    (uint16_t)f->device);
+	if ((e >= 0) == on)
+		return (on ? 0 : 1);
+	memcpy(t, device_tbrecs, sizeof(t));
+	r = &t[k];
+	if (on && r->n == MONITOR_TB_UNITS)
+		why = "no room";
+	else if (on) {
+		r->ent[r->n].role = (uint8_t)role;
+		r->ent[r->n].vendor = (uint16_t)f->vendor;
+		r->ent[r->n++].device = (uint16_t)f->device;
+	} else {
+		r->ent[e] = r->ent[--r->n];
+		memset(&r->ent[r->n], 0, sizeof(r->ent[r->n]));
+	}
+	if (why == NULL)
+		why = device_tbrecs_write(t, device_ntbrecs);
+	if (why != NULL && on) {
+		warnx("monitor: pci %s %04x:%04x: its entry not kept: %s", addr,
+		    f->vendor, f->device, why);
+		return (1);
+	}
+	/*
+	 * A REMOVE not written is out for this boot, never left named: its
+	 * record on swmdata names it again at the next boot.
+	 */
+	if (why != NULL) {
+		memcpy(device_tbrecs, t, sizeof(device_tbrecs));
+		warnx("monitor: pci %s %04x:%04x: its entry not removed: %s: "
+		    "out for this boot", addr, f->vendor, f->device, why);
+		device_units_judge(sysroot);
+		return (HELPER_DEVICE_UNRECORDED);
+	}
+	warnx("monitor: pci %s %04x:%04x: %s: its entry %s", addr, f->vendor,
+	    f->device, gpu_tb_role_word(role), on ? "written" : "removed");
+	device_units_judge(sysroot);
+	return (0);
+}
+
+/*
  * A PCI function come after the PCI hold (uevent's, or the hold's own
  * scan): the box's units new or back (dev_box_arrive), each held
- * (pci-stub) and gated.  One on a Thunderbolt path (GPU_EXTERNAL) while
- * each device in has a record (device_tb_named) is named: check 6 allows
- * it.  Any other -- a hotplug slot's, or one on Thunderbolt with a
- * device in unrecorded -- is held and fails check 6: no VM takes it.
+ * (pci-stub) and gated.  One on a Thunderbolt path (GPU_EXTERNAL) is
+ * named when its owner's record has its entry (device_unit_kept): check
+ * 6 allows it.  Any other -- a hotplug slot's, one with no owner, one
+ * its owner's record does not name -- is held and fails check 6: no VM
+ * takes it.
  * Each said.  Every other tunneled function but a bridge
  * (dev_fn_removable: a disk, a dock's controller), one come in the
  * settle with a dom0 driver too, is held: no dom0 driver keeps a
@@ -4265,22 +4410,21 @@ device_pci_come(const char *sysroot)
 	struct gpu_fn	*f;
 	uint32_t	 made;
 	size_t		 g, j;
-	int		 named;
 
 	monitor_tb_pci_at = monitor_now_ms();
 	if (dev_box_arrive(sysroot, &devs, &made) < 0)
 		return;
-	device_tb_bridges(sysroot);
-	named = device_tb_named(sysroot);
-	if (named)
-		device_pci_ports(sysroot);
+	device_tb_bridges();
+	device_pci_ports(sysroot);
+	/* A bridge lost unowns its units: each named before, judged again. */
+	device_units_judge(sysroot);
 	for (g = 0; g < devs.ng; g++) {
 		if ((made & (1U << g)) == 0)
 			continue;
 		o = &devs.g[g];
-		o->named = o->where == GPU_EXTERNAL && named;
 		if (o->where == GPU_EXTERNAL)
 			device_unit_owner(g);
+		o->named = (uint8_t)device_unit_kept(o);
 		(void)dev_hold_unit(sysroot, &devs, g);
 		gpu_gate(sysroot, &devs, g, GPU_EXPECT_STUB);
 		warnx("monitor: pci %s %04x:%04x: come%s, held; the gate %s%s",
@@ -4291,8 +4435,7 @@ device_pci_come(const char *sysroot)
 	}
 	for (j = 0; j < devs.n; j++) {
 		f = &devs.fn[j];
-		if (f->gone || f->held || gpu_is_bridge(f) ||
-		    !dev_fn_removable(sysroot, f))
+		if (f->gone || f->held || gpu_is_bridge(f) || !f->removable)
 			continue;
 		gpu_hold_fn(sysroot, f);
 		warnx("monitor: pci %s %04x:%04x: on Thunderbolt, %s", f->addr,
@@ -4300,31 +4443,6 @@ device_pci_come(const char *sysroot)
 		if (!f->held)
 			mon_async_raise(&monitor_alerts, ALERT_PCI_HOLD,
 			    ALERT_OBJ_NONE, NULL, (uint64_t)monitor_now_ms());
-	}
-}
-
-/*
- * The units named while each Thunderbolt device in was approved, judged
- * again after one in is no longer (device_tb_named): each not named now,
- * gated again, so check 6 refuses it, and the VM that has it killed.
- */
-static void
-device_pci_named(const char *sysroot)
-{
-	struct dev_one	*o;
-	size_t		 g;
-
-	if (device_tb_named(sysroot))
-		return;
-	for (g = 0; g < devs.ng; g++) {
-		o = &devs.g[g];
-		if (!o->named)
-			continue;
-		o->named = 0;
-		gpu_gate(sysroot, &devs, g, GPU_EXPECT_STUB);
-		warnx("monitor: pci %s: a Thunderbolt device in not approved: "
-		    "not named", devs.fn[o->fi].addr);
-		monitor_unit_kill(g, "has a card no longer approved");
 	}
 }
 

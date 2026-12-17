@@ -30,6 +30,7 @@
 #include "lib/libsession/session.h"
 #include "lib/libsession/alert.h"
 #include "lib/libsession/helper.h"
+#include "lib/libsession/monitor_keys.h"	/* enum tb_role */
 #include "lib/libsession/sysfs.h"
 #include "tally.h"
 
@@ -2012,11 +2013,13 @@ test_f9(void)
 	int				 ok;
 
 	printf("helper_gpu and F9's words:\n");
-	check(sizeof(struct helper_gpu) == 104 &&
+	check(sizeof(struct helper_gpu) == 144 &&
 	    offsetof(struct helper_gpu, cls) == 52 &&
 	    offsetof(struct helper_gpu, hand) == 56 &&
-	    offsetof(struct helper_gpu, user) == 72,
-	    "helper_gpu: the class and its pad; the hand-off's 48");
+	    offsetof(struct helper_gpu, user) == 72 &&
+	    offsetof(struct helper_gpu, tb_own) == 104,
+	    "helper_gpu: the class and its pad; the hand-off's 48; "
+	    "Thunderbolt's 40");
 	for (r = 0; r < gpu_nrows; r++)
 		if ((gpu_rows[r].paths & GPU_VFIO) &&
 		    gpu_rows[r].state == GPU_ALLOWED)
@@ -2034,6 +2037,47 @@ test_f9(void)
 	h->cls = GPU_CLASS_DISPLAY;
 	check(gpu_status_check(&st) == 0, "a held GPU of an allowed VFIO "
 	    "row: taken as it is");
+	/* Its Thunderbolt facts: none off it; on it, whole. */
+	h->tb = HELPER_TB_OWNED;
+	check(gpu_status_check(&st) != 0, "Thunderbolt facts off "
+	    "Thunderbolt: refused");
+	h->where = GPU_EXTERNAL;
+	h->tb_role = TB_ROLE_GPU;
+	check(gpu_status_check(&st) != 0, "owned with no owner: refused");
+	h->tb_own[0] = 1;
+	check(gpu_status_check(&st) == 0, "owned, its owner: taken");
+	h->tb = HELPER_TB_NO_OWNER;
+	check(gpu_status_check(&st) != 0, "no owner with one: refused");
+	h->tb = HELPER_TB_NAMED;
+	h->tb_role = TB_ROLE_STORAGE;
+	check(gpu_status_check(&st) != 0, "storage as a unit: refused");
+	h->tb_role = TB_ROLE_GPU;
+	h->tb_pad[5] = 1;
+	check(gpu_status_check(&st) != 0, "a pad not 0: refused");
+	h->tb_pad[5] = 0;
+	h->tb = HELPER_TB_NONE;
+	check(gpu_status_check(&st) != 0, "on Thunderbolt, no state: refused");
+	h->tb = HELPER_TB_NAMED;
+	h->tb_role = 0;
+	check(gpu_status_check(&st) != 0, "on Thunderbolt, no role: refused");
+	h->tb_role = TB_ROLE_GPU;
+	check(gpu_status_check(&st) == 0, "named, its owner: taken");
+	/* A function held there: storage or other, its address whole. */
+	st.ntb = 1;
+	(void)strlcpy(st.tb[0].addr, "0000:5a:00.0", sizeof(st.tb[0].addr));
+	st.tb[0].role = TB_ROLE_STORAGE;
+	check(gpu_status_check(&st) == 0, "a disk held: taken");
+	st.tb[0].role = TB_ROLE_GPU;
+	check(gpu_status_check(&st) != 0, "a unit's role held: refused");
+	st.tb[0].role = TB_ROLE_OTHER;
+	st.ntb = HELPER_TB_FNS + 1;
+	check(gpu_status_check(&st) != 0, "past HELPER_TB_FNS: refused");
+	st.ntb = 0;
+	memset(&st.tb[0], 0, sizeof(st.tb[0]));
+	memset(h->tb_own, 0, sizeof(h->tb_own));
+	h->tb_pad[5] = 0;
+	h->tb = h->tb_role = 0;
+	h->where = GPU_SECOND;
 	h->usb = HELPER_USB_DEVVM;
 	check(gpu_status_check(&st) != 0, "a GPU with an xHCI's place: "
 	    "refused");
@@ -3440,7 +3484,7 @@ test_nicm_seam(void)
 int
 main(void)
 {
-	tally_plan(236);
+	tally_plan(248);
 	printf("the monitor's GPU hand-off:\n");
 	test_routine();
 	test_probe();

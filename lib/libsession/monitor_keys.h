@@ -217,6 +217,8 @@ int	monitor_keys_usb_put(int dirfd, const struct usb_rec *recs,
 #define MONITOR_TB_UNITS	8
 enum tb_role { TB_ROLE_GPU = 1, TB_ROLE_NIC, TB_ROLE_XHCI, TB_ROLE_STORAGE,
 	TB_ROLE_OTHER };
+/* A unit's role, one a VM can take: a GPU, a NIC, an xHCI. */
+#define TB_ROLE_UNIT(r)	((r) >= TB_ROLE_GPU && (r) <= TB_ROLE_XHCI)
 struct tb_unit_ent {
 	uint8_t		role;		/* enum tb_role */
 	uint16_t	vendor, device;

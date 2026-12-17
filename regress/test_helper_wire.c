@@ -2782,6 +2782,17 @@ test_device_body(void)
 	ok = ok && device_body_bad(&b) == 0;
 	b.mode = HELPER_DEVICE_ACCEPT;
 	ok = ok && device_body_bad(&b) == 1;
+	/* A unit's: its PCI address, its owner's identity, no classes. */
+	(void)strlcpy(b.name, "0000:52:00.0", sizeof(b.name));
+	b.mode = HELPER_DEVICE_UNIT_ACCEPT;
+	ok = ok && device_body_bad(&b) == 0;
+	b.mode = HELPER_DEVICE_UNIT_REMOVE;
+	ok = ok && device_body_bad(&b) == 0;
+	SYS_USB_ADD(b.cls, SYS_USB_HID);
+	ok = ok && device_body_bad(&b) == 1;
+	memset(b.cls, 0, sizeof(b.cls));
+	(void)strlcpy(b.name, "1-1", sizeof(b.name));
+	b.mode = HELPER_DEVICE_ACCEPT;
 	b.tb[0] = 0;
 	ok = ok && device_body_bad(&b) == 0;
 	/* dev.vm's: no name; its classes in its record (vm), not cls. */
@@ -3870,6 +3881,31 @@ pci_add(char *buf, size_t len, const char *path)
 	return (n > 0 && (size_t)n < len ? (size_t)n : 0);
 }
 
+/* A PCI function's remove, at devices/path, sent: 0, or -1. */
+static int
+pci_remove(const char *r, const char *path)
+{
+	char	buf[256];
+	int	n;
+
+	n = snprintf(buf, sizeof(buf), "remove@/devices/%s%cACTION=remove%c"
+	    "DEVPATH=/devices/%s%cSUBSYSTEM=pci%c", path, 0, 0, path, 0, 0);
+	return (n > 0 && (size_t)n < sizeof(buf) &&
+	    device_uevent(r, buf, (size_t)n, 0) == 0 ? 0 : -1);
+}
+
+/*
+ * A unit's UNIT_ACCEPT (on) or UNIT_REMOVE of the GPU at addr, 10de:28b0,
+ * owner's.
+ */
+static int
+tb_unit(const char *r, const char *addr, const struct usb_ident *owner,
+    int on)
+{
+	return (device_unit_accept(r, addr, 0x10de28b0, owner->id, on ?
+	    HELPER_DEVICE_UNIT_ACCEPT : HELPER_DEVICE_UNIT_REMOVE));
+}
+
 /*
  * An Intel Thunderbolt bridge at devices/path: a device's (removable, as
  * the kernel marks what is below a Thunderbolt port), or the host's.
@@ -4047,6 +4083,86 @@ tb_cases(const char *r)
 	    tb_gpu(r, TB_DS "/0000:52:00.0", 60) == 0 &&
 	    tb_owned(r, TB_US, "0000:52:00.0", &a),
 	    "its bridge come after its link: the GPU below it its");
+	/* Its GPU: no entry, held; an ACCEPT of it alone names it. */
+	ASSERT((u = box_unit("0000:52:00.0")) != NULL && !u->named &&
+	    device_unit_accept(r, "0000:52:00.0", 0x10de28b1, a.id,
+	    HELPER_DEVICE_UNIT_ACCEPT) == 1 && tb_unit(r, "0000:52:00.0",
+	    &b, 1) == 1 && tb_unit(r, "0000:59:00.0", &a, 1) == 1 &&
+	    device_unit_accept(r, "0000:52:00.0", 0x10de28b0, a.id,
+	    HELPER_DEVICE_ACCEPT) == 1 && !u->named,
+	    "its GPU, no entry: not named; another id, owner, address or "
+	    "mode refused");
+	ASSERT(tb_unit(r, "0000:52:00.0", &a, 1) == 0 && u->named &&
+	    monitor_keys_tb(dfd, tbr, &n) == 0 && n == 1 && tbr[0].n == 1 &&
+	    tbr[0].ent[0].role == TB_ROLE_GPU &&
+	    tbr[0].ent[0].vendor == 0x10de &&
+	    tbr[0].ent[0].device == 0x28b0 &&
+	    tb_unit(r, "0000:52:00.0", &a, 1) == 0 &&
+	    monitor_keys_tb(dfd, tbr, &n) == 0 && n == 1 && tbr[0].n == 1,
+	    "its UNIT_ACCEPT: its entry in its device's record, named; again: "
+	    "as it is");
+	/* Thunderbolt off: refused; its device's record not read. */
+	privsep_thunderbolt = 0;
+	ASSERT(tb_unit(r, "0000:52:00.0", &a, 0) == 1 &&
+	    (privsep_thunderbolt = 1, u->named),
+	    "Thunderbolt off: a UNIT_REMOVE refused");
+	/*
+	 * No master: an ACCEPT not written refused; a REMOVE not written
+	 * out for this boot, never left named; the record on swmdata names
+	 * it again.
+	 */
+	monitor_keys_clear();
+	ASSERT(tb_unit(r, "0000:52:00.0", &a, 0) == HELPER_DEVICE_UNRECORDED &&
+	    !u->named && tb_unit(r, "0000:52:00.0", &a, 1) == 1 && !u->named &&
+	    monitor_keys_ingest(blob, sizeof(blob)) == 0 &&
+	    device_recs_open(dfd) == 0 && monitor_keys_tb(dfd, tbr, &n) == 0 &&
+	    n == 1 && tbr[0].n == 1,
+	    "no master: a REMOVE out for this boot, an ACCEPT refused, the "
+	    "record kept");
+	/*
+	 * Its record full (MONITOR_TB_UNITS), its GPU first: an ACCEPT of
+	 * another refused (no room); a REMOVE takes the last's place.
+	 */
+	for (i = 1; i < MONITOR_TB_UNITS; i++) {
+		tbr[0].ent[i].role = TB_ROLE_NIC;
+		tbr[0].ent[i].vendor = 0x8086;
+		tbr[0].ent[i].device = (uint16_t)(0x1500 + i);
+	}
+	tbr[0].n = MONITOR_TB_UNITS;
+	ASSERT(monitor_keys_tb_put(dfd, tbr, 1) == 0 &&
+	    device_recs_open(dfd) == 0 && tb_unit(r, "0000:52:00.0", &a, 0) ==
+	    0 && !u->named && monitor_keys_tb(dfd, tbr, &n) == 0 &&
+	    tbr[0].n == MONITOR_TB_UNITS - 1 &&
+	    tbr[0].ent[0].device == 0x1500 + MONITOR_TB_UNITS - 1,
+	    "a REMOVE in a full record: the last entry in its place");
+	tbr[0].ent[MONITOR_TB_UNITS - 1] = tbr[0].ent[0];
+	tbr[0].n = MONITOR_TB_UNITS;
+	ASSERT(monitor_keys_tb_put(dfd, tbr, 1) == 0 &&
+	    device_recs_open(dfd) == 0 && tb_unit(r, "0000:52:00.0", &a, 1) ==
+	    1 && !u->named, "a full record: an ACCEPT refused, no room");
+	tbr[0].n = 0;
+	ASSERT(monitor_keys_tb_put(dfd, tbr, 1) == 0 &&
+	    device_recs_open(dfd) == 0 && tb_unit(r, "0000:52:00.0", &a, 1) ==
+	    0 && u->named, "the record as before: named");
+	ASSERT(tb_unit(r, "0000:52:00.0", &a, 0) == 0 && !u->named &&
+	    monitor_keys_tb(dfd, tbr, &n) == 0 && n == 1 && tbr[0].n == 0 &&
+	    tb_unit(r, "0000:52:00.0", &a, 0) == 1,
+	    "its UNIT_REMOVE: its entry out, not named; again: refused");
+	/*
+	 * The next plug: pulled, then come again; let in by its record, its
+	 * bridge its again, its GPU named as it comes.
+	 */
+	device_tb_tick(r, TB_LATER);
+	ASSERT(tb_unit(r, "0000:52:00.0", &a, 1) == 0 &&
+	    pci_remove(r, TB_DS "/0000:52:00.0") == 0 &&
+	    pci_remove(r, TB_DS) == 0 && pci_remove(r, TB_US) == 0 &&
+	    fake_sys(r, "bus/thunderbolt/devices/0-1/authorized", "0") == 0 &&
+	    (n = tb_add(ev, sizeof(ev), "0-1")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "1") &&
+	    tb_owned(r, TB_US, "0000:52:00.0", &a) &&
+	    (u = box_unit("0000:52:00.0")) != NULL && u->named,
+	    "pulled and come again: let in, its GPU named by its record");
 	/* A device chained behind it: its bridge below the first's. */
 	ASSERT(tb_new(r, "0-301", "c9030000-0090-8f18-2351-393fea415a03",
 	    &c) == 0, "a chained device");
@@ -4092,10 +4208,85 @@ tb_cases(const char *r)
 	    monitor_keys_tb(dfd, tbr, &n) == 0 && n == 1,
 	    "the others removed: their GPUs not owned, the first's record "
 	    "alone");
+	/*
+	 * A top bridge below the first's that no device waits for: what is
+	 * below it is never the first's, though the first's record names
+	 * the same ids.
+	 */
+	ASSERT((u = box_unit("0000:52:00.0")) != NULL && u->named &&
+	    tb_bridge(r, TB_DS "/0000:58:00.0", 1) == 0 &&
+	    tb_gpu(r, TB_DS "/0000:58:00.0/0000:59:00.0", 63) == 0 &&
+	    tb_owned(r, TB_DS "/0000:58:00.0", "0000:59:00.0", NULL) &&
+	    (u = box_unit("0000:59:00.0")) != NULL && !u->named,
+	    "a bridge no device waits for, below the first's: its GPU no "
+	    "one's, not named");
+	/* GPU_STATUS: each unit's state, role and owner; a disk held. */
+	{
+		static struct helper_gpu_status	st;
+		const struct helper_gpu		*h = NULL;
+
+		ASSERT(fake_topo(r, TB_DS "/0000:58:00.0/0000:5a:00.0",
+		    "0x010802", "0x144d", "0xa808", "", 64, "") == 0 &&
+		    fake_sys(r, "devices/" TB_DS "/0000:58:00.0/0000:5a:00.0/"
+		    "removable", "removable") == 0 &&
+		    (n = pci_add(ev, sizeof(ev), TB_DS
+		    "/0000:58:00.0/0000:5a:00.0")) > 0 &&
+		    device_uevent(r, ev, n, 0) == 0, "a disk come below it");
+		gpu_status_pack(device_box(), NULL, 0, 0, &st);
+		for (i = 0; i < st.n; i++)
+			if (strcmp(st.g[i].addr, "0000:52:00.0") == 0)
+				h = &st.g[i];
+		ASSERT(h != NULL && h->tb == HELPER_TB_NAMED &&
+		    h->tb_role == TB_ROLE_GPU &&
+		    memcmp(h->tb_own, a.id, USB_ID_LEN) == 0 &&
+		    st.ntb == 1 && strcmp(st.tb[0].addr, "0000:5a:00.0") == 0 &&
+		    st.tb[0].role == TB_ROLE_STORAGE &&
+		    gpu_status_check(&st) == 0,
+		    "GPU_STATUS: the GPU named, its role and owner; the disk "
+		    "held, no unit's");
+	}
+	/*
+	 * A second top bridge where the first hangs, no device waiting: the
+	 * first's bridge lost, its GPU no longer named.
+	 */
+	ASSERT(tb_bridge(r, TB_PORT "/0000:70:00.0", 1) == 0 &&
+	    (n = pci_add(ev, sizeof(ev), TB_PORT "/0000:70:00.0")) > 0 &&
+	    device_uevent(r, ev, n, 0) == 0 &&
+	    (u = box_unit("0000:52:00.0")) != NULL && !u->owned && !u->named,
+	    "a second bridge: the first's lost, its GPU not named");
 	ASSERT(tb_parent("0-10301", rel, sizeof(rel)) == 0 &&
 	    strcmp(rel, "0-301") == 0 && tb_parent("0-1", rel,
 	    sizeof(rel)) == 1 && tb_parent("domain0", rel, sizeof(rel)) == -1,
 	    "a device's parent by its route");
+	{
+		static const uint32_t	cls[] = { 0x030000, 0x120000,
+		    0x020000, 0x0c0330, 0x010802, 0x0c0340, 0x040300 };
+		static const int	role[] = { TB_ROLE_GPU, TB_ROLE_GPU,
+		    TB_ROLE_NIC, TB_ROLE_XHCI, TB_ROLE_STORAGE, TB_ROLE_OTHER,
+		    TB_ROLE_OTHER };
+		struct gpu_fn		fn;
+		struct tb_rec		rec;
+
+		memset(&fn, 0, sizeof(fn));
+		for (i = 0; i < sizeof(cls) / sizeof(cls[0]); i++) {
+			fn.cls = cls[i];
+			ASSERT(gpu_tb_role(&fn) == role[i], "a function's role "
+			    "by its class");
+		}
+		memset(&rec, 0, sizeof(rec));
+		rec.n = 2;
+		rec.ent[0].role = TB_ROLE_NIC;
+		rec.ent[0].vendor = 0x8086;
+		rec.ent[0].device = 0x15f2;
+		rec.ent[1].role = TB_ROLE_STORAGE;
+		rec.ent[1].vendor = 0x144d;
+		rec.ent[1].device = 0xa808;
+		ASSERT(tb_unit_find(&rec, TB_ROLE_NIC, 0x8086, 0x15f2) == 0 &&
+		    tb_unit_find(&rec, TB_ROLE_NIC, 0x8086, 0x15f3) == -1 &&
+		    tb_unit_find(&rec, TB_ROLE_GPU, 0x8086, 0x15f2) == -1 &&
+		    tb_unit_find(&rec, TB_ROLE_STORAGE, 0x144d, 0xa808) == -1,
+		    "an entry names its role and exact ids; storage never");
+	}
 	ASSERT((n = tb_add(ev, sizeof(ev), "0-1")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 &&
 	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "1"),
@@ -4106,9 +4297,10 @@ tb_cases(const char *r)
 	    device_tb_accept(r, "0-1", 0x00010002, a.id,
 	    HELPER_DEVICE_TB_REMOVE) == 0 &&
 	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "0") &&
-	    monitor_keys_tb(dfd, tbr, &n) == 0 && n == 0,
+	    monitor_keys_tb(dfd, tbr, &n) == 0 && n == 0 &&
+	    (u = box_unit("0000:52:00.0")) != NULL && !u->named,
 	    "one authorized refused; REMOVE: another id refused, then done, "
-	    "its record out");
+	    "its record out, its GPU no longer named");
 	ASSERT(device_tb_accept(r, "0-1", 0x00010002, a.id,
 	    HELPER_DEVICE_TB_REMOVE) == 0, "REMOVE of one not in: done");
 	ASSERT(fake_sys(r, "bus/thunderbolt/devices/0-1/authorized", "1") ==
@@ -9719,8 +9911,9 @@ test_gpu_hang_lines(void)
 	size_t				k;
 	int				ok = 1;
 
-	ASSERT(sizeof(struct helper_gpu_status) == 16 + 16 * 104 + 768,
-	    "gpu: GPU_STATUS's record is its 16 GPUs and its hang part");
+	ASSERT(sizeof(struct helper_gpu_status) == 16 + 16 * 144 + 768 + 8 +
+	    8 * 24, "gpu: GPU_STATUS's record is its 16 GPUs, its hang part "
+	    "and its held Thunderbolt functions");
 	gpu_status_box(&s);
 	for (k = 0; k < sizeof(want) / sizeof(want[0]); k++)
 		if (!gpu_hang_line(&s.hangs, (int)k, buf, sizeof(buf)) ||

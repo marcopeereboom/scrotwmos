@@ -19,6 +19,7 @@
 #define _GNU_SOURCE	/* O_PATH */
 
 #include "lib/libsession/tb.h"
+#include "lib/libsession/monitor_keys.h"	/* struct tb_rec */
 #include "lib/libsession/sysfs.h"
 #include "lib/libcompat/strl.h"
 #include "lib/libdigest/sha256.h"
@@ -66,6 +67,21 @@ tb_parent(const char *name, char *parent, size_t len)
 		return (1);
 	return (snprintf(parent, len, "%.*s-%llx", (int)(route - 1 - name),
 	    name, r) < (int)len ? 0 : -1);
+}
+
+int
+tb_unit_find(const struct tb_rec *r, int role, uint16_t vendor,
+    uint16_t device)
+{
+	size_t	i;
+
+	if (!TB_ROLE_UNIT(role))
+		return (-1);
+	for (i = 0; i < r->n && i < MONITOR_TB_UNITS; i++)
+		if (r->ent[i].role == role && r->ent[i].vendor == vendor &&
+		    r->ent[i].device == device)
+			return ((int)i);
+	return (-1);
 }
 
 /*

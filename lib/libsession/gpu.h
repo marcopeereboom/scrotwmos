@@ -44,6 +44,8 @@
 #define GPU_CLASS_MEDIA		0x04
 /* A serial bus controller's, an xHCI's: its unit is its group too. */
 #define GPU_CLASS_SERIAL	0x0c
+/* A mass storage controller's (NVMe 0x0108): held, no unit. */
+#define GPU_CLASS_STORAGE	0x01
 /*
  * Its base and subclass when wired (Ethernet).  Any other is "other":
  * 0x0280 is Wi-Fi only with a wireless driver, and the dom0 binds none.
@@ -68,6 +70,10 @@ struct gpu_fn {
 	int		held;
 	int		gone;		/* pulled: what was read is stale */
 	int		fresh;		/* read new by the last dev_box_arrive */
+	int		removable;	/* sysfs removable: on Thunderbolt */
+	int		tb_top;		/* the top bridge of a link let in,
+					 * judged (owned or not) by the
+					 * monitor: an owner's search ends */
 	char		drv[NAME_MAX + 1];	/* "" for none */
 };
 
@@ -87,6 +93,13 @@ int	gpu_is_bridge(const struct gpu_fn *f);
  * HD Audio behind a bridge, with no display GPU in its slot, stays held.
  */
 int	gpu_is_onboard_sound(const struct gpu_fn *f);
+/*
+ * A function's role behind a Thunderbolt link (monitor_keys.h enum
+ * tb_role): a GPU, a NIC, an xHCI, mass storage (GPU_CLASS_STORAGE), or
+ * other.  gpu_tb_role_word: a role's word, as F7 shows it.
+ */
+int		 gpu_tb_role(const struct gpu_fn *f);
+const char	*gpu_tb_role_word(int role);
 /* The VM role a function goes to: GPU_ROLE_NET, GPU_ROLE_DEV, else GUEST. */
 int	gpu_role_of(const struct gpu_fn *f);
 /* A function of gpu's card: its vendor's audio, USB-C or UCSI. */
@@ -614,9 +627,10 @@ int	dev_box_gone(struct dev_box *box, const char *addr);
 /* Whether fn[fi]'s path has an Intel Thunderbolt bridge on it.  1 or 0. */
 int	dev_fn_tbt(const char *sysroot, const struct dev_box *box, size_t fi);
 /*
- * The owner of fn[fi]: what owner_of says (>= 0) of the nearest bridge on
- * its path it names one of, or -1: none named, or a bridge pulled before
- * the nearest one.
+ * The owner of fn[fi]: what owner_of says of the nearest bridge on its
+ * path it names one of (>= 0), or ends the search at (< -1: no owner, as
+ * owner_of said it); -1: none named, or a bridge pulled before the
+ * nearest one.
  */
 int	dev_fn_owner(const struct dev_box *box, size_t fi,
 	    int (*owner_of)(const struct gpu_fn *, void *), void *arg);

@@ -695,6 +695,17 @@ int	device_accept(const char *sysroot, const char *port, uint32_t id,
  * ("0-1"), of that id and identity (tb_ident's id): 0, 1 for no, or
  * HELPER_DEVICE_UNRECORDED.
  */
+/*
+ * A unit's UNIT_ACCEPT or UNIT_REMOVE (helper.h), addr its PCI address,
+ * of that id (vendor << 16 | device) and its owner's identity own: its
+ * entry put in its owner's record or taken out, the units judged again
+ * (named, or held and their VMs killed).  0; 1 for no (another unit,
+ * not its owner's, no record, storage or other, an ACCEPT's write, no
+ * room), said; HELPER_DEVICE_UNRECORDED for a REMOVE not written: out
+ * for this boot.
+ */
+int	device_unit_accept(const char *sysroot, const char *addr,
+	    uint32_t id, const uint8_t *own, uint32_t mode);
 int	device_tb_accept(const char *sysroot, const char *name, uint32_t id,
 	    const uint8_t *ident, uint32_t mode);
 /* dev.vm's device's ACCEPT or REMOVE, of that id, as device_accept's. */

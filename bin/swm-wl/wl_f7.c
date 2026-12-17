@@ -26,6 +26,8 @@
  */
 
 #include "bin/swm-wl/wl_f7.h"
+#include "lib/libsession/gpu.h"		/* gpu_tb_role_word */
+#include "lib/libsession/monitor_keys.h"	/* enum tb_role */
 #include "lib/libsession/sysfs.h"	/* sys_usb_port_ok */
 
 #include <sys/stat.h>
@@ -843,6 +845,10 @@ f7_ask_words(struct f7_ask *a, bool tb, const char *where, const char *cls,
 	a->p.field = a->field;
 	a->p.key = "Enter";
 	if (a->accept) {
+		/* Its bridge, first come, decides what is behind it. */
+		if (tb)
+			a->p.body[n++] = "It can claim the cards of a device "
+			    "behind it.";
 		a->p.body[n] = "Type your password to accept it.";
 		a->p.caution = tb ? F7_CAUTION_TB : SYS_USB_HAS(seen,
 		    SYS_USB_HID) ? "a false keyboard can type commands" : NULL;
@@ -872,6 +878,37 @@ f7_ask_fill_tb(struct f7_ask *a, const char *name, uint32_t id,
 	a->accept = accept;
 	f7_ask_words(a, true, "  thunderbolt", "a PCIe link", seen, vendor,
 	    device, "");
+}
+
+void
+f7_ask_fill_unit(struct f7_ask *a, const char *addr, uint32_t id, int role,
+    const char *link, bool accept)
+{
+	memset(a, 0, sizeof(*a));
+	(void)strlcpy(a->port, addr, sizeof(a->port));
+	a->id = id;
+	a->accept = accept;
+	(void)snprintf(a->what, sizeof(a->what), "%04x:%04x  %s, %s%.16s",
+	    id >> 16, id & 0xffff, gpu_tb_role_word(role), link[0] != '\0' ?
+	    "in thunderbolt " : "its device gone", link);
+	(void)snprintf(a->ask, sizeof(a->ask), "%s %s %.16s?",
+	    accept ? "Accept" : "Remove", gpu_tb_role_word(role), addr);
+	a->p.ask = a->ask;
+	a->p.body[0] = a->what;
+	/*
+	 * Its role's VM (gpu_for_role).  XXX: the design sends a NIC to
+	 * dev.vm; gpu_for_role gives it to the net VM.
+	 */
+	(void)snprintf(a->cost, sizeof(a->cost), accept ? "Goes to: %s alone" :
+	    "Stops: %s, when it has it", role == TB_ROLE_GPU ? "the egpu VM" :
+	    role == TB_ROLE_NIC ? "the net VM" : "dev.vm");
+	a->p.body[1] = a->cost;
+	ans_pass_line(&a->pw, a->field, sizeof(a->field));
+	a->p.field = a->field;
+	a->p.key = "Enter";
+	a->p.body[2] = accept ? "Type your password to accept it." :
+	    "Type your password to remove it.";
+	a->p.label = accept ? "accept" : "remove";
 }
 
 void

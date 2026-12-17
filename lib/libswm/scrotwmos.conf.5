@@ -1846,6 +1846,12 @@ the F3 panel shows and the root monitor writes to swmdata as it comes.
 Set to 1 to let in Thunderbolt devices, each one after its approval in the
 usb tab, with the world's password; an approved device is let in again each
 time it comes.
+Then each card in it shows in the usb tab, and each is approved there on
+its own: a graphics card goes to the egpu VM alone, a network card to the
+net VM, a USB controller to dev.vm.
+An approved card is approved again each time its device comes, only with
+the same ids.
+A disk or any other card stays held; no VM takes it.
 The default is 0: no Thunderbolt device gets a link.
 The firmware must hold Thunderbolt devices (security level user or secure)
 and protect memory from them (IOMMU DMA protection); else none is let in

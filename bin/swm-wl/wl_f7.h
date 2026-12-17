@@ -244,5 +244,15 @@ void	f7_ask_fill_vm(struct f7_ask *, const struct bus_dev_usb *, uint32_t,
 	"mark; dom0 never asks a password there"
 void	f7_ask_fill_tb(struct f7_ask *, const char *, uint32_t, const char *,
 	    const char *, bool);
+/*
+ * a's words for a unit behind a Thunderbolt device: its PCI address
+ * addr, the id id drawn, its role (monitor_keys.h enum tb_role) and its
+ * device's name link; where an accept sends it (a GPU to the egpu VM, a
+ * NIC to the net VM, an xHCI to dev.vm), what a remove stops.  No
+ * CAUTION: its device's
+ * accept said it.
+ */
+void	f7_ask_fill_unit(struct f7_ask *, const char *addr, uint32_t id,
+	    int role, const char *link, bool accept);
 
 #endif /* SWM_WL_F7_H */

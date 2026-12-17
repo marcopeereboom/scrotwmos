@@ -53,6 +53,7 @@
 #include "lib/libsession/helper.h"
 #include "lib/libsession/mon_nicm.h"
 #include "lib/libsession/mon_place.h"	/* place_state_word */
+#include "lib/libsession/monitor_keys.h"	/* enum tb_role */
 #include "lib/libsession/privsep.h"
 #include "lib/libsession/net_relay.h"
 #include "lib/libsession/session.h"
@@ -1431,6 +1432,13 @@ f6_keys_now(int *state)
  * devices but the host's own router, "thunderbolt" their class, their
  * firmware's names on an accept's popup; accepted, the monitor builds the
  * link and records it (thunderbolt = 1 alone); Enter opens none.  Then
+ * the PCI functions behind them: each unit as GPU_STATUS says it (a GPU,
+ * a NIC, an xHCI), its role and its device's name, waiting until its
+ * own accept puts its entry in its device's record (UNIT_ACCEPT), then
+ * named for its role's VM; one with no owner held, no accept.  Storage
+ * and other functions on Thunderbolt that are no unit's, as GPU_STATUS
+ * says them, held, no accept: no VM takes them.  Held rows are with the
+ * devices, not the waiting.  Then
  * the outputs, each
  * its name, make and model, mode and scale, and the one with the focus.
  * Nothing from inside a world.  Sampled on open.  The rows' words are
@@ -1481,10 +1489,21 @@ struct f7_usb {
 	uint8_t			tbid[USB_ID_LEN];	/* tb_ident's */
 	bool			vm;
 	struct bus_dev_usb	rec;
+	/*
+	 * A PCI function behind a Thunderbolt device (port its address): a
+	 * unit, as GPU_STATUS said it, or storage or other; its role, its
+	 * owner's identity and name ("" none).  held: no accept (storage,
+	 * other, no owner).
+	 */
+	bool			unit;
+	bool			held;
+	int			role;		/* enum tb_role */
+	uint8_t			own[USB_ID_LEN];
+	char			link[TB_NAME];
 };
 struct f7_key {
 	char	port[HELPER_DEVICE_NAME];
-	bool	vm, tb;
+	bool	vm, tb, unit;
 };
 
 struct f7_out {
@@ -1516,7 +1535,7 @@ static struct f7_usb	f7_pop_u;	/* the row the question is on */
 static bool
 f7_is(const struct f7_key *k, const struct f7_usb *u)
 {
-	return (k->vm == u->vm && k->tb == u->tb &&
+	return (k->vm == u->vm && k->tb == u->tb && k->unit == u->unit &&
 	    strcmp(k->port, u->port) == 0);
 }
 
@@ -1527,6 +1546,7 @@ f7_key_of(struct f7_key *k, const struct f7_usb *u)
 	(void)strlcpy(k->port, u->port, sizeof(k->port));
 	k->vm = u->vm;
 	k->tb = u->tb;
+	k->unit = u->unit;
 }
 
 /*
@@ -1606,7 +1626,81 @@ f7_rec_of(struct f7_usb *r)
 static const char *
 f7_bus(const struct f7_usb *u)
 {
-	return (u->tb ? "thunderbolt" : "usb");
+	return (u->unit ? "pci" : u->tb ? "thunderbolt" : "usb");
+}
+
+/*
+ * The units behind Thunderbolt devices and the functions held there,
+ * GPU_STATUS's: asked at F7's open and each tick (f7_units_ask), never
+ * waited on; the last answer kept until another comes in, so one not
+ * answered moves no row.
+ */
+static struct helper_gpu_status	f7g_in, f7g;
+
+static void
+f7_units_done(int rc, const char *err, void *arg)
+{
+	(void)err;
+	(void)arg;
+	if (rc != 0)
+		return;
+	f7g = f7g_in;
+	if (panel_open != 7)
+		return;
+	f7_sample();
+	panel_draw();
+}
+
+static void
+f7_units_ask(void)
+{
+	if (!privsep_async_pending(f7_units_done))
+		privsep_async_gpu_status(&f7g_in, f7_units_done, NULL);
+}
+
+/*
+ * A unit's row, GPU_STATUS's h: waiting while its owner's, not named; one
+ * with no owner held, with the devices; its owner's name from its
+ * device's row.
+ */
+static void
+f7_unit_row(const struct helper_gpu *h)
+{
+	struct f7_usb	*r;
+	int		 i;
+
+	if ((r = f7_row(h->addr, false, h->tb == HELPER_TB_OWNED)) == NULL)
+		return;
+	r->unit = true;
+	r->held = h->tb == HELPER_TB_NO_OWNER;
+	r->vid = h->vendor;
+	r->pid = h->device;
+	r->role = h->tb_role;
+	memcpy(r->own, h->tb_own, sizeof(r->own));
+	for (i = 0; i < f7u_n; i++)
+		if (f7u[i].tb && !r->held &&
+		    memcmp(f7u[i].tbid, r->own, sizeof(r->own)) == 0)
+			(void)strlcpy(r->link, f7u[i].port, sizeof(r->link));
+	(void)snprintf(r->what, sizeof(r->what), "%s, %s%s",
+	    gpu_tb_role_word(r->role), r->held ? "no owner" :
+	    r->link[0] != '\0' ? "in thunderbolt " : "its device gone",
+	    r->link);
+}
+
+/* A function held on Thunderbolt, GPU_STATUS's t: no VM takes it. */
+static void
+f7_held_row(const struct helper_tb_fn *t)
+{
+	struct f7_usb	*r;
+
+	if ((r = f7_row(t->addr, false, false)) == NULL)
+		return;
+	r->unit = r->held = true;
+	r->role = t->role;
+	r->vid = t->vendor;
+	r->pid = t->device;
+	(void)snprintf(r->what, sizeof(r->what), "%s, no VM takes it",
+	    gpu_tb_role_word(r->role));
 }
 
 /* A Thunderbolt device's row (tb_each's). */
@@ -1733,6 +1827,12 @@ f7_sample(void)
 			f7_rec_of(r);
 	}
 	tb_each("/sys", f7_tb_row, NULL);
+	/* The units behind them, and what is held there, as last said. */
+	for (k = 0; k < f7g.n && k < HELPER_GPUS; k++)
+		if (f7g.g[k].where == GPU_EXTERNAL)
+			f7_unit_row(&f7g.g[k]);
+	for (k = 0; k < f7g.ntb && k < HELPER_TB_FNS; k++)
+		f7_held_row(&f7g.tb[k]);
 	for (i = 0; i < f7u_n; i++)
 		if (f7u[i].waiting) {
 			u = f7u[i];
@@ -1903,7 +2003,8 @@ f7_line(char *raw, size_t len, int idx)
 		f7_wait_row(raw, len, u->port, u->vid, u->pid,
 		    u->changed ? what : u->what, u->removed ? "removed in F7" :
 		    u->changed ? "its classes changed" : u->part ?
-		    "let in in part" : u->tb ? (thunderbolt ?
+		    "let in in part" : u->unit ? "not accepted" : u->tb ?
+		    (thunderbolt ?
 		    "Thunderbolt device" : "Thunderbolt off at install") :
 		    u->vm ? "in dev.vm" :
 		    SYS_USB_HAS(u->set, SYS_USB_HID) ? "plugged in after boot" :
@@ -1931,8 +2032,8 @@ f7_line(char *raw, size_t len, int idx)
 		 * seconds a transfer -- on the compositor's loop.
 		 */
 		u = &f7u[f7u_wait + idx - a.usb - 1];
-		f7_usb_row(raw, len, u->port, u->vid, u->pid, "accepted",
-		    u->what);
+		f7_usb_row(raw, len, u->port, u->vid, u->pid, u->held ?
+		    "held" : "accepted", u->what);
 	} else if (idx == a.usb + 1 + f7u_n - f7u_wait && f7u_more > 0)
 		(void)snprintf(raw, len, "  and %d more", f7u_more);
 	else if (idx == a.out)
@@ -1952,7 +2053,8 @@ f7_line(char *raw, size_t len, int idx)
 static bool
 f7_removes(void)
 {
-	return (f7_sel < f7u_n && (f7_sel >= f7u_wait || f7u[f7_sel].changed));
+	return (f7_sel < f7u_n && !f7u[f7_sel].held &&
+	    (f7_sel >= f7u_wait || f7u[f7_sel].changed));
 }
 
 /* F7's own keys and *state now (wl_fscreen.h). */
@@ -6697,8 +6799,10 @@ f2_tick(void *data)
 		f6_images();
 	else if (panel_open == 5)
 		f5_sample();
-	else if (panel_open == 7 && f7d.port[0] == '\0')
+	else if (panel_open == 7 && f7d.port[0] == '\0') {
+		f7_units_ask();
 		f7_sample();	/* the devices, as they come */
+	}
 	else if (panel_open == 8)
 		f8_sample();
 	else if (panel_open == 9 && f9t.measuring)
@@ -7154,6 +7258,7 @@ f7_act_done(int rc, const char *err, void *arg)
 	(void)err;
 	(void)arg;
 	switch (f7_act_ctx.mode) {
+	case HELPER_DEVICE_UNIT_ACCEPT:
 	case HELPER_DEVICE_TB_ACCEPT:
 	case HELPER_DEVICE_ACCEPT:
 		/*
@@ -7188,12 +7293,24 @@ f7_act_done(int rc, const char *err, void *arg)
 			    "; wait, try again" : "");
 		else if (!in)
 			(void)snprintf(f7_err, sizeof(f7_err), "accept of %.16s"
-			    " refused: %s", f7_act_ctx.u.port, f7_act_ctx.u.tb ?
+			    " refused: %s", f7_act_ctx.u.port,
+			    f7_act_ctx.u.unit ? "its device has no record, or "
+			    "it changed" : f7_act_ctx.u.tb ?
 			    "Thunderbolt not held, or device changed" :
 			    "device changed");
 		break;
+	case HELPER_DEVICE_UNIT_REMOVE:
 	case HELPER_DEVICE_TB_REMOVE:
 	case HELPER_DEVICE_REMOVE:
+		/* A unit's not written: held for this boot alone. */
+		if (rc == HELPER_DEVICE_UNRECORDED) {
+			warnx("panel 7: %s %s %04x:%04x: removed for this boot "
+			    "only: not recorded", f7_bus(&f7_act_ctx.u),
+			    f7_act_ctx.u.port, id >> 16, id & 0xffff);
+			(void)snprintf(f7_err, sizeof(f7_err), "remove of %.16s:"
+			    " this boot only, not recorded", f7_act_ctx.u.port);
+			break;
+		}
 		if (rc != 0) {
 			warnx("panel 7: %s %s %04x:%04x: the monitor refused "
 			    "it", f7_bus(&f7_act_ctx.u),
@@ -7244,9 +7361,10 @@ f7_act(uint32_t mode, const struct f7_usb *u, uint32_t id,
 		f7_act_ctx.u = *u;
 	privsep_async_device(f7_act_ctx.u.vm ? "" : f7_act_ctx.u.port,
 	    f7_act_ctx.u.vm ? &f7_act_ctx.u.rec : NULL,
-	    f7_act_ctx.u.tb ? f7_act_ctx.u.tbid : NULL, cls, mode, id,
-	    f7_act_ctx.u.vm || f7_act_ctx.u.tb ? 0 : f7_act_ctx.u.devnum, pass,
-	    f7_act_done, NULL);
+	    f7_act_ctx.u.tb ? f7_act_ctx.u.tbid : f7_act_ctx.u.unit ?
+	    f7_act_ctx.u.own : NULL, cls, mode, id, f7_act_ctx.u.vm ||
+	    f7_act_ctx.u.tb || f7_act_ctx.u.unit ? 0 : f7_act_ctx.u.devnum,
+	    pass, f7_act_done, NULL);
 }
 
 
@@ -7274,11 +7392,14 @@ f7_answer(enum panel_answer a, const char *utf8, size_t len,
 	case F7_ASK_ACT:
 		warnx("panel 7: %s %s: %s", f7_bus(&f7_pop_u), f7_pop.port,
 		    f7_pop.accept ? "accepting" : "removing");
-		f7_act(f7_pop_u.tb ? (f7_pop.accept ? HELPER_DEVICE_TB_ACCEPT :
+		f7_act(f7_pop_u.unit ? (f7_pop.accept ?
+		    HELPER_DEVICE_UNIT_ACCEPT : HELPER_DEVICE_UNIT_REMOVE) :
+		    f7_pop_u.tb ? (f7_pop.accept ? HELPER_DEVICE_TB_ACCEPT :
 		    HELPER_DEVICE_TB_REMOVE) : f7_pop.accept ?
 		    HELPER_DEVICE_ACCEPT : HELPER_DEVICE_REMOVE, &f7_pop_u,
 		    f7_pop.id, f7_pop.accept && !f7_pop_u.tb &&
-		    !f7_pop_u.vm ? f7_pop.cls : NULL, f7_pop.pw.pass);
+		    !f7_pop_u.unit && !f7_pop_u.vm ? f7_pop.cls : NULL,
+		    f7_pop.pw.pass);
 		break;
 	case F7_ASK_END:
 		warnx("panel 7: %s %s kept as it was", f7_bus(&f7_pop_u),
@@ -7304,7 +7425,10 @@ f7_ask(bool accept, uint32_t id)
 	int		n = f7_takes(take);
 
 	f7_pop_u = f7u[f7_sel];
-	if (f7_pop_u.tb)
+	if (f7_pop_u.unit)
+		f7_ask_fill_unit(&f7_pop, f7_pop_u.port, id, f7_pop_u.role,
+		    f7_pop_u.link, accept);
+	else if (f7_pop_u.tb)
 		f7_ask_fill_tb(&f7_pop, f7_pop_u.port, id, f7_pop_u.tbv,
 		    f7_pop_u.tbd, accept);
 	else if (f7_pop_u.vm)
@@ -7316,8 +7440,8 @@ f7_ask(bool accept, uint32_t id)
 		return;
 	}
 	/* No class read: the monitor accepts none; no password asked. */
-	if (accept && !f7_pop_u.tb && memcmp(f7_pop.cls, none,
-	    sizeof(none)) == 0) {
+	if (accept && !f7_pop_u.tb && !f7_pop_u.unit &&
+	    memcmp(f7_pop.cls, none, sizeof(none)) == 0) {
 		(void)snprintf(f7_err, sizeof(f7_err), "%.16s: no class read, "
 		    "cannot accept", f7_pop.port);
 		f7_ask_end(&f7_pop);
@@ -7398,7 +7522,13 @@ f7_key(xkb_keysym_t sym, enum key_trust key)
 	switch (sym) {
 	case XKB_KEY_Return:
 	case XKB_KEY_KP_Enter:
-		if (f7_sel >= f7u_n || f7u[f7_sel].tb ||
+		if (f7_sel < f7u_n && (f7u[f7_sel].tb || f7u[f7_sel].unit)) {
+			(void)strlcpy(f7_err, "no detail: a Thunderbolt row",
+			    sizeof(f7_err));
+			panel_draw();
+			return;
+		}
+		if (f7_sel >= f7u_n ||
 		    f7_detail_open(&f7d, f7u[f7_sel].port) != 0)
 			return;
 		f7d_u = f7u[f7_sel];
@@ -7410,7 +7540,7 @@ f7_key(xkb_keysym_t sym, enum key_trust key)
 	case XKB_KEY_a:
 		if (f7_sel >= f7u_wait || !f7_drawn())
 			return;
-		if (f7u[f7_sel].tb && !thunderbolt) {
+		if ((f7u[f7_sel].tb || f7u[f7_sel].unit) && !thunderbolt) {
 			(void)strlcpy(f7_err, "Thunderbolt is off at install",
 			    sizeof(f7_err));
 			panel_draw();
@@ -7761,6 +7891,7 @@ panel_toggle(int n, bool real)
 		f7_rec_drop(&f7r);
 		f7d.port[0] = '\0';
 		f7_err[0] = '\0';
+		f7_units_ask();
 		f7_sample();
 		break;
 	case 8:

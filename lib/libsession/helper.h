@@ -53,7 +53,11 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		83	/* v83: a disposable's verity;
+#define HELPER_VERSION		84	/* v84: DEVICE's UNIT_ACCEPT and
+					 * UNIT_REMOVE, GPU_STATUS's tb,
+					 * tb_role and tb_own, and its
+					 * held Thunderbolt functions;
+					 * v83: a disposable's verity;
 					 * v82: DEVICE's devnum;
 					 * v81: SOUND's MIC;
 					 * v80: a dev.vm device's cls;
@@ -816,8 +820,15 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
  * only with thunderbolt = 1, the PCI bus held and the firmware holding
  * its domain: authorized, its record written in the same table; a
  * REMOVE's record dropped, and its link down where the domain can.  tb
- * is zeros in every other mode.  cls is zeros in every mode but a dom0
- * device's ACCEPT.  Modes 1, 3, 4 and 6 are none.
+ * is zeros in every other mode.  UNIT_ACCEPT and UNIT_REMOVE: a unit
+ * behind a Thunderbolt device (name its PCI address, id vendor << 16 |
+ * device, tb its owner's identity, each as GPU_STATUS said them), with
+ * the password: its entry put in its owner's record, or taken out; named
+ * for its role's VM, or held again and its VM killed.  Only a GPU, a NIC
+ * or an xHCI; only under a device with a record.  A UNIT_REMOVE whose
+ * record is not written is HELPER_DEVICE_UNRECORDED: held again for this
+ * boot.  cls is zeros in every
+ * mode but a dom0 device's ACCEPT.  Modes 1, 3, 4 and 6 are none.
  */
 #define HELPER_DEVICE_UNRECORDED	2
 #define HELPER_DEVICE_PASS_WRONG	3
@@ -830,6 +841,8 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
 #define HELPER_DEVICE_TB_ACCEPT	9
 #define HELPER_DEVICE_TB_REMOVE	10
 #define HELPER_DEVICE_RECORD	11
+#define HELPER_DEVICE_UNIT_ACCEPT	12
+#define HELPER_DEVICE_UNIT_REMOVE	13
 #define HELPER_DEVICE_NAME	32
 #define HELPER_DEVICE_TB	32	/* USB_ID_LEN */
 #define HELPER_DEVICE_CLS	32	/* SYS_USB_SET */
@@ -1397,7 +1410,21 @@ struct helper_gpu {
 	uint32_t	rom_kib;
 	uint32_t	bar_kib;
 	char		user[HELPER_GPU_USER];
+	/*
+	 * Behind a Thunderbolt link (where GPU_EXTERNAL): HELPER_TB_*, its
+	 * role (monitor_keys.h enum tb_role, tb_role's) and its owner's
+	 * identity (tb_ident's), OWNED and NAMED only; all 0 for any other.
+	 */
+	uint8_t		tb_own[HELPER_DEVICE_TB];
+	uint8_t		tb;
+	uint8_t		tb_role;
+	uint8_t		tb_pad[6];
 };
+/* tb: no owner, so held; its owner's, not named; named by its record. */
+#define HELPER_TB_NONE		0
+#define HELPER_TB_NO_OWNER	1
+#define HELPER_TB_OWNED		2
+#define HELPER_TB_NAMED		3
 /*
  * This boot's GPU hangs, for F9: the counts by owner, the records lost,
  * the full resets, the last HELPER_HANGS_LAST hangs, and the shared
@@ -1541,6 +1568,18 @@ _Static_assert(sizeof(struct helper_nic_measure) == 4 + HELPER_GPU_ADDR + 4,
 #define HELPER_REVOKE_WRITE	4	/* the record not removed */
 #define HELPER_REVOKE_MAX	4
 
+/*
+ * A function on Thunderbolt that is no unit's, held, no VM's: storage or
+ * other (monitor_keys.h enum tb_role), by the monitor's own box.
+ */
+#define HELPER_TB_FNS		8
+struct helper_tb_fn {
+	char		addr[HELPER_GPU_ADDR];
+	uint16_t	vendor, device;
+	uint8_t		role;		/* TB_ROLE_STORAGE or TB_ROLE_OTHER */
+	uint8_t		pad[3];		/* 0 */
+};
+
 struct helper_gpu_status {
 	uint32_t		n;	/* <= HELPER_GPUS */
 	uint32_t		box;	/* GPU_BOX_* */
@@ -1548,8 +1587,12 @@ struct helper_gpu_status {
 	uint32_t		pad;	/* 0 */
 	struct helper_gpu	g[HELPER_GPUS];
 	struct helper_gpu_hangs	hangs;
+	uint32_t		ntb;	/* <= HELPER_TB_FNS */
+	uint32_t		tb_more;	/* past ntb, <= HELPER_GPU_MORE */
+	struct helper_tb_fn	tb[HELPER_TB_FNS];
 };
-_Static_assert(sizeof(struct helper_gpu) == 104, "helper_gpu is packed");
+_Static_assert(sizeof(struct helper_tb_fn) == 24, "helper_tb_fn is packed");
+_Static_assert(sizeof(struct helper_gpu) == 144, "helper_gpu is packed");
 _Static_assert(offsetof(struct helper_gpu, vendor) == 16 &&
     offsetof(struct helper_gpu, where) == 20 &&
     offsetof(struct helper_gpu, row) == 24 &&
@@ -1560,10 +1603,14 @@ _Static_assert(offsetof(struct helper_gpu, vendor) == 16 &&
     offsetof(struct helper_gpu, hand) == 56 &&
     offsetof(struct helper_gpu, proven) == 60 &&
     offsetof(struct helper_gpu, rom_kib) == 64 &&
-    offsetof(struct helper_gpu, user) == 72, "helper_gpu's fields");
+    offsetof(struct helper_gpu, user) == 72 &&
+    offsetof(struct helper_gpu, tb_own) == 104 &&
+    offsetof(struct helper_gpu, tb) == 136, "helper_gpu's fields");
 _Static_assert(sizeof(struct helper_gpu_status) ==
     16 + HELPER_GPUS * sizeof(struct helper_gpu) +
-    sizeof(struct helper_gpu_hangs), "helper_gpu_status is packed");
+    sizeof(struct helper_gpu_hangs) + 8 +
+    HELPER_TB_FNS * sizeof(struct helper_tb_fn),
+    "helper_gpu_status is packed");
 
 /*
  * Serialize a session_config into a helper_req header + string table.

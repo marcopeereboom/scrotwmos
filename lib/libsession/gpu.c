@@ -27,6 +27,7 @@
 _Static_assert(DEV_MAX <= ALERT_GPU_INDEX_MAX, "an alert names every GPU kept");
 _Static_assert(DEV_MAX == HELPER_GPUS, "GPU_STATUS carries every GPU kept");
 _Static_assert(DEV_MAX <= 32, "dev_box_arrive's made has a bit for each");
+#include "lib/libsession/monitor_keys.h"	/* enum tb_role */
 #include "lib/libsession/sysfs.h"
 #include "lib/libsession/vfio_place.h"
 
@@ -86,6 +87,30 @@ int
 gpu_is_bridge(const struct gpu_fn *f)
 {
 	return (f->cls_ok && (f->cls >> 8) == PCI_CLASS_BRIDGE_PCI);
+}
+
+int
+gpu_tb_role(const struct gpu_fn *f)
+{
+	return (gpu_is_gpu(f) ? TB_ROLE_GPU : gpu_is_net(f) ? TB_ROLE_NIC :
+	    gpu_is_usb(f) ? TB_ROLE_XHCI : (f->cls >> 16) == GPU_CLASS_STORAGE ?
+	    TB_ROLE_STORAGE : TB_ROLE_OTHER);
+}
+
+const char *
+gpu_tb_role_word(int role)
+{
+	switch (role) {
+	case TB_ROLE_GPU:
+		return ("graphics card");
+	case TB_ROLE_NIC:
+		return ("network card");
+	case TB_ROLE_XHCI:
+		return ("USB controller");
+	case TB_ROLE_STORAGE:
+		return ("disk controller");
+	}
+	return ("other card");
 }
 
 int
@@ -177,6 +202,7 @@ gpu_read_fn(const char *sysroot, const char *addr, struct gpu_fn *f)
 	f->group = gpu_group(dir);
 	f->boot = sys_line(dir, "boot_vga", v, sizeof(v)) == 0 &&
 	    v[0] == '1';
+	f->removable = dev_fn_removable(sysroot, f);
 	gpu_driver(sysroot, addr, f->drv, sizeof(f->drv));
 }
 
@@ -1797,7 +1823,7 @@ dev_fn_owner(const struct dev_box *box, size_t fi,
 	    j = box->fn[j].parent, steps++) {
 		if (box->fn[j].gone)
 			return (-1);
-		if ((k = owner_of(&box->fn[j], arg)) >= 0)
+		if ((k = owner_of(&box->fn[j], arg)) != -1)
 			return (k);
 	}
 	return (-1);
@@ -2453,6 +2479,42 @@ gpu_status_paths(const struct dev_box *box, size_t g)
 	return (paths);
 }
 
+/*
+ * Each function on Thunderbolt that is no unit's -- not a bridge, storage
+ * or other, in no unit's group or card (dev_of_unit) -- into s's tb, as
+ * many as fit, the rest counted.
+ */
+static void
+gpu_status_tb_fns(const struct dev_box *box, struct helper_gpu_status *s)
+{
+	struct helper_tb_fn	*t;
+	const struct gpu_fn	*f;
+	size_t			 j, g;
+	int			 role;
+
+	for (j = 0; j < box->n; j++) {
+		f = &box->fn[j];
+		role = gpu_tb_role(f);
+		if (f->gone || !f->removable || gpu_is_bridge(f) ||
+		    TB_ROLE_UNIT(role))
+			continue;
+		for (g = 0; g < box->ng && !dev_of_unit(box, g, j); g++)
+			;
+		if (g < box->ng)
+			continue;
+		if (s->ntb == HELPER_TB_FNS) {
+			if (s->tb_more < HELPER_GPU_MORE)
+				s->tb_more++;
+			continue;
+		}
+		t = &s->tb[s->ntb++];
+		(void)strlcpy(t->addr, f->addr, sizeof(t->addr));
+		t->vendor = (uint16_t)f->vendor;
+		t->device = (uint16_t)f->device;
+		t->role = (uint8_t)role;
+	}
+}
+
 void
 gpu_status_pack(const struct dev_box *box, const int *trunk, size_t n,
     int measuring, struct helper_gpu_status *s)
@@ -2501,7 +2563,15 @@ gpu_status_pack(const struct dev_box *box, const int *trunk, size_t n,
 		h->rom_kib = (uint32_t)(o->rom.watched >> 10);
 		h->bar_kib = (uint32_t)(o->rom_bar >> 10);
 		(void)strlcpy(h->user, o->user, sizeof(h->user));
+		if (o->where != GPU_EXTERNAL)
+			continue;
+		h->tb_role = (uint8_t)gpu_tb_role(f);
+		h->tb = !o->owned ? HELPER_TB_NO_OWNER : o->named ?
+		    HELPER_TB_NAMED : HELPER_TB_OWNED;
+		if (o->owned)
+			memcpy(h->tb_own, o->tb_own, sizeof(h->tb_own));
 	}
+	gpu_status_tb_fns(box, s);
 }
 
 void
@@ -2562,6 +2632,28 @@ gpu_hand_check(const struct helper_gpu *h)
 	    memchr(h->user, '\0', sizeof(h->user)) == NULL)
 		return (-1);
 	return (0);
+}
+
+/*
+ * A unit's Thunderbolt facts as the compositor takes them: none off
+ * Thunderbolt; on it, a state, a unit's role (a GPU, a NIC, an xHCI),
+ * and an owner exactly when it has one.  0, or -1.
+ */
+static int
+gpu_tb_check(const struct helper_gpu *h)
+{
+	static const uint8_t	zero[HELPER_DEVICE_TB];
+
+	if (memcmp(h->tb_pad, zero, sizeof(h->tb_pad)) != 0)
+		return (-1);
+	if (h->where != GPU_EXTERNAL)
+		return (h->tb == HELPER_TB_NONE && h->tb_role == 0 &&
+		    memcmp(h->tb_own, zero, sizeof(zero)) == 0 ? 0 : -1);
+	if (h->tb < HELPER_TB_NO_OWNER || h->tb > HELPER_TB_NAMED ||
+	    !TB_ROLE_UNIT(h->tb_role))
+		return (-1);
+	return ((h->tb == HELPER_TB_NO_OWNER) ==
+	    (memcmp(h->tb_own, zero, sizeof(zero)) == 0) ? 0 : -1);
 }
 
 /* The held reasons' words (GPU_HELD_*), a table as the checks' are. */
@@ -2901,7 +2993,7 @@ gpu_status_check(struct helper_gpu_status *s)
 		    h->wifi > (h->cls == GPU_CLASS_NETWORK) ||
 		    (h->where == GPU_USB ? h->usb < HELPER_USB_UNSET ||
 		    h->usb > HELPER_USB_MAX : h->usb != 0) ||
-		    gpu_hand_check(h) != 0)
+		    gpu_hand_check(h) != 0 || gpu_tb_check(h) != 0)
 			return (-1);
 		for (p = 0; p < HELPER_GPU_PATHS; p++)
 			if (h->row[p] != GPU_ROW_NONE &&
@@ -2909,6 +3001,15 @@ gpu_status_check(struct helper_gpu_status *s)
 			    !(gpu_rows[h->row[p]].paths & status_path[p])))
 				return (-1);
 	}
+	if (s->ntb > HELPER_TB_FNS || s->tb_more > HELPER_GPU_MORE)
+		return (-1);
+	for (i = 0; i < s->ntb; i++)
+		if (memchr(s->tb[i].addr, '\0', sizeof(s->tb[i].addr)) == NULL ||
+		    !gpu_addr_ok(s->tb[i].addr) ||
+		    (s->tb[i].role != TB_ROLE_STORAGE &&
+		    s->tb[i].role != TB_ROLE_OTHER) || s->tb[i].pad[0] != 0 ||
+		    s->tb[i].pad[1] != 0 || s->tb[i].pad[2] != 0)
+			return (-1);
 	return (gpu_hangs_check(&s->hangs));
 }
 
