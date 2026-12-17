@@ -361,6 +361,13 @@ boot_disk_why() {
 	tr -d '\r' < "$1" > "$W/boot.log"
 	grep -aq "monitor: the boot partition: $ESP_GUID\$" "$W/boot.log" ||
 	    { echo "the boot partition was not $ESP_GUID"; return; }
+	# The USB floor found it where it is: its own disk alone let in.
+	case $DISK_BUS in
+	usb)	_where="on usb " ;;
+	*)	_where="inside, no USB disk let in" ;;
+	esac
+	grep -aq "usb: the boot disk: $_where" "$W/boot.log" ||
+	    { echo "the USB floor did not say the boot disk is $_where"; return; }
 	[ -n "$OTHER_DISK" ] || return
 	# Said by its first asker: the USB floor's monitor, or dom0 init.
 	_bd=$(sed -n "s|^.*: the boot disk /dev/\([a-z0-9]*\): its partitions asked\$|\1|p" \
