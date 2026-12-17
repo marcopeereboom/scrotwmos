@@ -108,9 +108,14 @@ usb_dev_listed(const char *sysroot, const char *port,
 	return (-1);
 }
 
-/* The floor's index of the device at port, or -1 for none. */
+/*
+ * The floor's index of the device at port, in its own port (any 0), or
+ * in any (any 1: a boot keyboard's copy, or the keyboard moved), or -1
+ * for none.
+ */
 static int
-floor_find(const struct usb_floor *f, const char *sysroot, const char *port)
+floor_find(const struct usb_floor *f, const char *sysroot, const char *port,
+    int any)
 {
 	struct bus_dev_usb	u;
 	struct usb_ident	r;
@@ -119,24 +124,26 @@ floor_find(const struct usb_floor *f, const char *sysroot, const char *port)
 	if (usb_dev_listed(sysroot, port, f->kb, f->n, sizeof(f->kb[0]),
 	    &u) != 0)
 		return (-1);
-	usb_ident(&u, "floor", "", &r);
+	usb_ident(&u, "floor", any ? "" : port, &r);
 	for (i = 0; i < f->n; i++)
-		if (memcmp(f->kb[i].id, r.id, USB_ID_LEN) == 0)
+		if (memcmp(any ? f->kbany[i] : f->kb[i].id, r.id,
+		    USB_ID_LEN) == 0)
 			return ((int)i);
 	return (-1);
 }
 
 /*
  * The device at port, u as read before it was let in, onto the floor
- * once, said when it has no room.
+ * once, in its port, said when it has no room.
  */
 static void
 floor_add(struct usb_floor *f, const char *port, const struct bus_dev_usb *u)
 {
-	struct usb_ident	r;
+	struct usb_ident	r, any;
 	size_t			i;
 
-	usb_ident(u, "floor", "", &r);
+	usb_ident(u, "floor", port, &r);
+	usb_ident(u, "floor", "", &any);
 	for (i = 0; i < f->n; i++)
 		if (memcmp(f->kb[i].id, r.id, USB_ID_LEN) == 0)
 			return;
@@ -144,6 +151,7 @@ floor_add(struct usb_floor *f, const char *port, const struct bus_dev_usb *u)
 		warnx("usb %s: the floor has no room", port);
 		return;
 	}
+	memcpy(f->kbany[f->n], any.id, USB_ID_LEN);
 	f->kb[f->n++] = r;
 }
 
@@ -152,8 +160,10 @@ usb_floor_drop(struct usb_floor *f, const char *sysroot, const char *port)
 {
 	int	i;
 
-	if ((i = floor_find(f, sysroot, port)) >= 0)
+	if ((i = floor_find(f, sysroot, port, 0)) >= 0) {
 		f->kb[i] = f->kb[--f->n];
+		memcpy(f->kbany[i], f->kbany[f->n], USB_ID_LEN);
+	}
 }
 
 /* Whether port's device is on a port inside the machine. */
@@ -436,7 +446,7 @@ usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 			SYS_USB_ADD(want, SYS_USB_DISK);
 		why = USB_SETTLE;
 	} else if (SYS_USB_HAS(have, SYS_USB_HID) && floor_find(f, sysroot,
-	    port) >= 0) {
+	    port, 0) >= 0) {
 		SYS_USB_ADD(want, SYS_USB_HID);
 		why = USB_FLOOR;
 	} else if (SYS_USB_HAS(have, SYS_USB_HID) &&
@@ -446,8 +456,16 @@ usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 	} else if (SYS_USB_HAS(have, SYS_USB_HID) && f->late) {
 		SYS_USB_ADD(want, SYS_USB_HID);
 		why = USB_LATE;
-	} else
+	} else {
+		/* A boot keyboard's ids and strings on another port: said. */
+		if (SYS_USB_HAS(have, SYS_USB_HID) &&
+		    floor_find(f, sysroot, port, 1) >= 0) {
+			warnx("usb %s: like the boot keyboard, on another "
+			    "port: held", port);
+			(void)strlcpy(f->moved, port, sizeof(f->moved));
+		}
 		return (USB_HELD);
+	}
 	/*
 	 * A keyboard onto the floor read before it is let in: its strings
 	 * read now, its probe not begun (usb_dev_read).
@@ -566,7 +584,7 @@ usb_floor_kept(struct usb_floor *f, const char *sysroot, const char *name)
 	if (sys_usb_classes(sysroot, port, have) == 0 &&
 	    usb_recorded(f, sysroot, port, have) > 0)
 		return ("recorded");
-	if (floor_find(f, sysroot, port) >= 0)
+	if (floor_find(f, sysroot, port, 0) >= 0)
 		return ("the floor");
 	return (NULL);
 }

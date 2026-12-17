@@ -3210,6 +3210,13 @@ device_uevent(const char *sysroot, const char *buf, size_t len, int boot)
 		    p + 1)) != USB_HELD)
 			warnx("monitor: usb %s: %s: let in", p + 1,
 			    usb_why_words(why));
+		/* Like a boot keyboard, on another port: the owner told. */
+		if (monitor_floor.moved[0] != '\0') {
+			mon_async_raise(&monitor_alerts, ALERT_USB_MOVED,
+			    ALERT_OBJ_NONE, monitor_floor.moved,
+			    (uint64_t)monitor_now_ms());
+			monitor_floor.moved[0] = '\0';
+		}
 		return (0);
 	}
 	if (strcmp(subsys, "input") != 0)

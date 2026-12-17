@@ -3652,6 +3652,20 @@ boot_more_cases(const char *r)
 	    fake_auth(r, "1-27") == '0' && f.nd == 0,
 	    "two disks carry the boot disk's name: no other disk let in");
 
+	/* A boot keyboard is its port's: a copy in another port held. */
+	memset(&f, 0, sizeof(f));
+	f.settle = 1;
+	ASSERT(fake_usb(r, "1-32", "c55a", "KB32", 52, "0") == 0 &&
+	    usb_floor_admit(&f, r, "1-32") == USB_SETTLE && f.n == 1 &&
+	    fake_types(r, "1-32", 52) == 0 && fake_bound(r, "1-32") == 0 &&
+	    fake_usb(r, "1-33", "c55a", "KB32", 53, "0") == 0 &&
+	    (f.settle = 0, usb_floor_admit(&f, r, "1-33")) == USB_HELD &&
+	    fake_auth(r, "1-33") == '0' && strcmp(f.moved, "1-33") == 0 &&
+	    fake_sys(r, "devices/pci0/usb1/1-32/authorized", "0") == 0 &&
+	    usb_floor_admit(&f, r, "1-32") == USB_FLOOR,
+	    "a boot keyboard's copy in another port: held, its port said; "
+	    "the keyboard in its own port let in again");
+
 	memset(&f, 0, sizeof(f));
 	f.settle = 1;
 	ASSERT(fake_kbdisk(r, "1-28", "c548", 48) == 0 &&

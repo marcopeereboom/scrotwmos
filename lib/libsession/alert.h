@@ -207,6 +207,13 @@
  * let in whose link does not come down (device_tb_come).  No object.
  */
 #define ALERT_TB_UNSAFE		ALERT_CODE(0, ALERT_S_DOM0, 4, 3)
+/*
+ * The monitor, after the boot's settle: a USB device whose vendor,
+ * product and strings are a boot keyboard's comes on another port, while
+ * a keyboard is kept: held (usb_floor_admit), as a copy of the keyboard
+ * would be.  Name its port, object ALERT_OBJ_NONE.
+ */
+#define ALERT_USB_MOVED		ALERT_CODE(0, ALERT_S_DOM0, 4, 4)
 
 /*
  * A held GPU that an allowed row would give a VM failed the gate's check

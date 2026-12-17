@@ -73,9 +73,13 @@ int	usb_dev_listed(const char *sysroot, const char *port,
 
 /*
  * The floor: the keyboards and pointers the box let in by the floor's
- * rule, by their identity with no port in it, so each is let in again
- * when it comes again in any port -- a replug, a wake that lost its
- * power, a VT's return.  RAM alone: each boot's floor is its own.
+ * rule (kb), by their identity with their port in it, so each is let in
+ * again when it comes again in that port -- a replug, a wake that lost
+ * its power, a VT's return.  kbany: each one's identity with no port,
+ * so one like it in another port (a copy of it, or the keyboard moved)
+ * is held, its port in moved till the caller says so (ALERT_USB_MOVED)
+ * and clears it; the first keyboard's rule still lets it in when no
+ * keyboard is kept.  RAM alone: each boot's floor is its own.
  * settle: the boot's settle is on.  recorded: whether the device at port
  * has an owner's record (the monitor's, 0 for yes, the classes it was
  * let in with into cls), or NULL for none (the stick).  late: a
@@ -105,7 +109,9 @@ struct usb_floor {
 	int			(*recorded)(const char *, const char *,
 				    uint8_t cls[SYS_USB_SET]);
 	size_t			 n;
-	struct usb_ident	 kb[USB_FLOOR_MAX];
+	struct usb_ident	 kb[USB_FLOOR_MAX];	/* in its port */
+	uint8_t			 kbany[USB_FLOOR_MAX][USB_ID_LEN];
+	char			 moved[SYS_USB_PORT];
 	enum usb_boot		 boot;
 	int			 two;
 	char			 boot_port[SYS_USB_PORT];
