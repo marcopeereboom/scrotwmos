@@ -391,6 +391,9 @@ int	keys_deserialize(struct keys_wrap *kw, const uint8_t *buf,
  *                   /swmdata/gpu beside the approvals.
  *   KEYS_BLOB_USB   the USB devices the owner let in with F7, one table
  *                   per master, its size fixed, in /swmdata/usb.
+ *   KEYS_BLOB_TB    the Thunderbolt devices the owner let in with F7,
+ *                   and the units behind each, one table per master,
+ *                   its size fixed, in /swmdata/usb beside it.
  * Distinct labels make the names of one world unlinkable on the ESP.
  */
 #define KEYS_BLOB_NAME_LEN	16	/* hex chars (first 8 digest bytes) */
@@ -408,6 +411,7 @@ int	keys_deserialize(struct keys_wrap *kw, const uint8_t *buf,
 #define KEYS_BLOB_HOTPLUG	12
 #define KEYS_BLOB_UPLINK	13
 #define KEYS_BLOB_USB		14
+#define KEYS_BLOB_TB		15
 #define KEYS_DISK_KEY_LEN	64	/* raw aes-256-xts volume key */
 #define KEYS_HOME_KEY_LEN	64	/* raw aes-256-xts volume key */
 #define KEYS_SHARE_KEY_LEN	64	/* raw aes-256-xts volume key */
@@ -427,7 +431,7 @@ _Static_assert(KEYS_HOME_KEY_LEN == KEYS_DISK_KEY_LEN,
  * KEYS_WORLD_USER_MAX; it is framed by its length in the hash, as a
  * username is.  It must be NULL for KEYS_BLOB_DISK, KEYS_BLOB_HOME,
  * KEYS_BLOB_SHARE, KEYS_BLOB_KERNELS, KEYS_BLOB_PLACE, KEYS_BLOB_UPLINK,
- * KEYS_BLOB_USB and KEYS_BLOB_FIRMWARE (whose "master" is
+ * KEYS_BLOB_USB, KEYS_BLOB_TB and KEYS_BLOB_FIRMWARE (whose "master" is
  * keys_firmware_master's).
  * 0 on success; -1 on a bad kind or user, with out set to "".
  */

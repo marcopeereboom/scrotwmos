@@ -192,14 +192,42 @@ struct usb_rec {
  * world in dirfd, MONITOR_USB_RECS slots whatever it holds, so its size
  * tells no count.  monitor_keys_usb: read into out, *n of them; 0, 1
  * none (no master: none), 2 an older table's, whose records have no
- * classes (none), -1 one that does not open.  _put: the n written as
- * the whole table, the old one kept until the new is in (sealed_put):
- * 0, or -1.
+ * classes (none), -1 one that does not open.  A record read with no
+ * class is a Thunderbolt one this table held before KEYS_BLOB_TB: the
+ * monitor moves it there.  _put: the n written as the whole table, the
+ * old one kept until the new is in (sealed_put): 0, or -1 (one with no
+ * class refused).
  */
 #define MONITOR_USB_RECS	48
 int	monitor_keys_usb(int dirfd, struct usb_rec *out, size_t *n);
 int	monitor_keys_usb_put(int dirfd, const struct usb_rec *recs,
 	    size_t n);
+
+/*
+ * The Thunderbolt devices the owner let in with F7 (KEYS_BLOB_TB): one
+ * table a world in dirfd, MONITOR_TB_RECS slots whatever it holds.  Each
+ * record: the link's identity (tb_ident's) and up to MONITOR_TB_UNITS
+ * units behind it, each its role and its exact PCI ids, so a card
+ * swapped behind a dock asks again.  monitor_keys_tb: read into out, *n
+ * of them; 0, 1 none (no master: none), -1 one that does not open.
+ * _put: the n written as the whole table: 0, or -1 (a unit count past
+ * its room, or a role not known, refused).
+ */
+#define MONITOR_TB_RECS		16
+#define MONITOR_TB_UNITS	8
+enum tb_role { TB_ROLE_GPU = 1, TB_ROLE_NIC, TB_ROLE_XHCI, TB_ROLE_STORAGE,
+	TB_ROLE_OTHER };
+struct tb_unit_ent {
+	uint8_t		role;		/* enum tb_role */
+	uint16_t	vendor, device;
+};
+struct tb_rec {
+	struct usb_ident	id;
+	uint8_t			n;
+	struct tb_unit_ent	ent[MONITOR_TB_UNITS];
+};
+int	monitor_keys_tb(int dirfd, struct tb_rec *out, size_t *n);
+int	monitor_keys_tb_put(int dirfd, const struct tb_rec *recs, size_t n);
 
 /*
  * The world's share (KEYS_BLOB_SHARE): open its blob, named by the held

@@ -612,9 +612,10 @@ usb_ident_parse(const uint8_t *p, struct usb_ident *r)
 }
 
 /*
- * p, USB_REC_LEN bytes, into r: as usb_ident_parse.  XXX: an empty class
- * set is refused once Thunderbolt's records, which have none, leave this
- * table for their own.
+ * p, USB_REC_LEN bytes, into r: as usb_ident_parse.  One with no class is
+ * an older table's Thunderbolt record: read, so the monitor moves it to
+ * the Thunderbolt table (KEYS_BLOB_TB); never written again
+ * (monitor_keys_usb_put refuses it).
  */
 static int
 usb_rec_parse(const uint8_t *p, struct usb_rec *r)
@@ -729,17 +730,107 @@ monitor_keys_usb_put(int dirfd, const struct usb_rec *recs, size_t n)
 	uint8_t	pt[USB_TABLE_LEN], *p;
 	size_t	i;
 
+	static const uint8_t	none[SYS_USB_SET];
+
 	if (n > MONITOR_USB_RECS)
 		return (-1);
 	memset(pt, 0, sizeof(pt));
 	memcpy(pt, USB_TABLE_MAGIC, USB_MAGIC_LEN);
 	le_put32(pt + USB_MAGIC_LEN, (uint32_t)n);
 	for (i = 0; i < n; i++) {
+		/* A USB record has its classes: none is no USB device's. */
+		if (memcmp(recs[i].cls, none, SYS_USB_SET) == 0)
+			return (-1);
 		p = pt + USB_TABLE_HEAD + i * USB_REC_LEN;
 		usb_ident_pack(&recs[i].id, p);
 		memcpy(p + USB_REC_CLS, recs[i].cls, SYS_USB_SET);
 	}
 	return (usb_put(dirfd, KEYS_BLOB_USB, pt, sizeof(pt)));
+}
+
+/*
+ * The Thunderbolt table: "SWB1", its count (le32), then MONITOR_TB_RECS
+ * records of TB_REC_LEN bytes: the identity, the unit count, and
+ * MONITOR_TB_UNITS entries of TB_ENT_LEN (role, vendor le16, device
+ * le16).
+ */
+#define TB_TABLE_MAGIC	"SWB1"
+#define TB_ENT_LEN	5
+#define TB_REC_UNITS	USB_IDENT_LEN
+#define TB_REC_ENT	(TB_REC_UNITS + 1)
+#define TB_REC_LEN	(TB_REC_ENT + MONITOR_TB_UNITS * TB_ENT_LEN)
+#define TB_TABLE_LEN	(USB_TABLE_HEAD + MONITOR_TB_RECS * TB_REC_LEN)
+_Static_assert(TB_TABLE_LEN <= USB_TABLE_LEN, "the table in usb_put's room");
+
+/* A unit entry's role is one known. */
+static int
+tb_role_ok(uint8_t role)
+{
+	return (role >= TB_ROLE_GPU && role <= TB_ROLE_OTHER);
+}
+
+int
+monitor_keys_tb(int dirfd, struct tb_rec *out, size_t *n)
+{
+	uint8_t		pt[TB_TABLE_LEN];
+	const uint8_t	*p, *e;
+	uint32_t	count;
+	size_t		i, k;
+	int		rc;
+
+	*n = 0;
+	if ((rc = usb_read(dirfd, KEYS_BLOB_TB, pt, sizeof(pt))) != 0)
+		return (rc);
+	count = le_get32(pt + USB_MAGIC_LEN);
+	if (memcmp(pt, TB_TABLE_MAGIC, USB_MAGIC_LEN) != 0 ||
+	    count > MONITOR_TB_RECS)
+		return (-1);
+	for (i = 0; i < count; i++) {
+		p = pt + USB_TABLE_HEAD + i * TB_REC_LEN;
+		memset(&out[i], 0, sizeof(out[i]));
+		if (usb_ident_parse(p, &out[i].id) != 0 ||
+		    (out[i].n = p[TB_REC_UNITS]) > MONITOR_TB_UNITS)
+			return (-1);
+		for (k = 0; k < out[i].n; k++) {
+			e = p + TB_REC_ENT + k * TB_ENT_LEN;
+			if (!tb_role_ok(e[0]))
+				return (-1);
+			out[i].ent[k].role = e[0];
+			out[i].ent[k].vendor = le_get16(e + 1);
+			out[i].ent[k].device = le_get16(e + 3);
+		}
+	}
+	*n = count;
+	return (0);
+}
+
+int
+monitor_keys_tb_put(int dirfd, const struct tb_rec *recs, size_t n)
+{
+	uint8_t	pt[TB_TABLE_LEN], *p, *e;
+	size_t	i, k;
+
+	if (n > MONITOR_TB_RECS)
+		return (-1);
+	memset(pt, 0, sizeof(pt));
+	memcpy(pt, TB_TABLE_MAGIC, USB_MAGIC_LEN);
+	le_put32(pt + USB_MAGIC_LEN, (uint32_t)n);
+	for (i = 0; i < n; i++) {
+		if (recs[i].n > MONITOR_TB_UNITS)
+			return (-1);
+		p = pt + USB_TABLE_HEAD + i * TB_REC_LEN;
+		usb_ident_pack(&recs[i].id, p);
+		p[TB_REC_UNITS] = recs[i].n;
+		for (k = 0; k < recs[i].n; k++) {
+			if (!tb_role_ok(recs[i].ent[k].role))
+				return (-1);
+			e = p + TB_REC_ENT + k * TB_ENT_LEN;
+			e[0] = recs[i].ent[k].role;
+			le_put16(e + 1, recs[i].ent[k].vendor);
+			le_put16(e + 3, recs[i].ent[k].device);
+		}
+	}
+	return (usb_put(dirfd, KEYS_BLOB_TB, pt, sizeof(pt)));
 }
 
 int

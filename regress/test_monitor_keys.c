@@ -896,8 +896,11 @@ test_usb_recs(const uint8_t blob[KEYS_HANDOFF_LEN],
 	uint8_t			 tab[8 + MONITOR_USB_RECS * 80];
 	uint8_t			 tenv[sizeof(tab) + KEYS_BLOB_OVERHEAD];
 	uint8_t			 c;
+	struct tb_rec		 tb[MONITOR_TB_RECS + 1];
+	struct tb_rec		 tback[MONITOR_TB_RECS];
 	char			 dir[] = "/tmp/tmk.usb.XXXXXX";
 	char			 name[KEYS_BLOB_NAME_LEN + 1];
+	char			 tname[KEYS_BLOB_NAME_LEN + 1];
 	char			 path[PATH_MAX];
 	size_t			 n, i, len;
 	int			 dfd = -1, fd, ok;
@@ -980,8 +983,45 @@ test_usb_recs(const uint8_t blob[KEYS_HANDOFF_LEN],
 	    monitor_keys_usb(dfd, back, &n) == -1 && n == 0,
 	    "usb: a table with a byte changed does not open: -1, none");
 	(void)unlink(path);
+	/* A USB record with no class: refused, the table not written. */
+	memset(r[0].cls, 0, sizeof(r[0].cls));
+	tally_check(monitor_keys_usb_put(dfd, r, 1) == -1 &&
+	    access(path, F_OK) != 0,
+	    "usb: a record with no class refused, nothing written");
+	SYS_USB_ADD(r[0].cls, SYS_USB_HID);
+	/* The Thunderbolt table: its own file, its units back whole. */
+	memset(tb, 0, sizeof(tb));
+	for (i = 0; i < MONITOR_TB_RECS + 1; i++)
+		tb[i].id = r[i].id;
+	tb[1].n = MONITOR_TB_UNITS;
+	for (i = 0; i < MONITOR_TB_UNITS; i++) {
+		tb[1].ent[i].role = TB_ROLE_GPU + i % 5;
+		tb[1].ent[i].vendor = 0x10de;
+		tb[1].ent[i].device = (uint16_t)(0x2800 + i);
+	}
+	(void)keys_blob_name(master, KEYS_BLOB_TB, NULL, tname);
+	tally_check(strcmp(tname, name) != 0 &&
+	    monitor_keys_tb(dfd, tback, &n) == 1 && n == 0 &&
+	    monitor_keys_tb_put(dfd, tb, 2) == 0 &&
+	    monitor_keys_tb(dfd, tback, &n) == 0 && n == 2 &&
+	    memcmp(tback, tb, 2 * sizeof(tb[0])) == 0 &&
+	    access(path, F_OK) != 0,
+	    "thunderbolt: its own file; none, then two read back whole, a "
+	    "unit's role and ids too");
+	tb[1].ent[0].role = 0;
+	tally_check(monitor_keys_tb_put(dfd, tb, 2) == -1 &&
+	    (tb[1].ent[0].role = TB_ROLE_GPU, tb[1].n = MONITOR_TB_UNITS + 1,
+	    monitor_keys_tb_put(dfd, tb, 2)) == -1 &&
+	    (tb[1].n = 0, monitor_keys_tb_put(dfd, tb,
+	    MONITOR_TB_RECS + 1)) == -1 &&
+	    monitor_keys_tb(dfd, tback, &n) == 0 && n == 2 &&
+	    tback[1].n == MONITOR_TB_UNITS,
+	    "thunderbolt: a role not known, a unit past its room, one record "
+	    "past its room refused; the table kept");
 	if (dfd >= 0)
 		(void)close(dfd);
+	(void)snprintf(path, sizeof(path), "%s/%s", dir, tname);
+	(void)unlink(path);
 	(void)rmdir(dir);
 	monitor_keys_clear();
 }
@@ -997,7 +1037,7 @@ main(void)
 	uint8_t	got[KEYS_DATA_KEY_LEN], want[KEYS_DATA_KEY_LEN];
 	char	kname[KEYS_BLOB_NAME_LEN + 1], kwant[KEYS_BLOB_NAME_LEN + 1];
 
-	tally_plan(104);
+	tally_plan(107);
 	printf("=== monitor_keys ===\n");
 
 	memset(master, 0x33, sizeof(master));

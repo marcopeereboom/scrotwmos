@@ -2520,12 +2520,16 @@ device_write(const char *sysroot, const char *rel, const char *val)
  * an update, a replug -- with the classes it was let in with, exactly.
  * None without swmdata or a master.  dev.vm's hold the classes its
  * DEV_USB said, and dev_agent lets it in on them alone.  A Thunderbolt
- * device's record holds no classes (device_no_cls).  XXX: Thunderbolt's
- * move to a table of their own.
+ * device's record is in its own table (KEYS_BLOB_TB), its units behind
+ * it; one an older USB table holds (no class) moves there at the open.
  */
 static int			monitor_usb_dir = -1;
 static int			device_recs_bad;	/* did not open */
 static struct usb_rec		device_recs[MONITOR_USB_RECS];
+/* The Thunderbolt devices' own table (KEYS_BLOB_TB), beside it. */
+static int			device_tbrecs_bad;	/* did not open */
+static struct tb_rec		device_tbrecs[MONITOR_TB_RECS];
+static size_t			device_ntbrecs;
 static size_t			device_nrecs;
 static const uint8_t		device_no_cls[SYS_USB_SET];
 
@@ -2541,10 +2545,12 @@ device_rec_find(const struct usb_ident *r)
 	return (-1);
 }
 
+static void	device_tb_move(int);
+
 int
 device_recs_open(int dirfd)
 {
-	int	rc;
+	int	rc, tbrc;
 
 	monitor_usb_dir = dirfd;
 	/*
@@ -2569,7 +2575,122 @@ device_recs_open(int dirfd)
 		rc = 0;
 	} else if (rc == 0)
 		warnx("monitor: usb: %zu devices recorded", device_nrecs);
+	device_tbrecs_bad = (tbrc = monitor_keys_tb(dirfd, device_tbrecs,
+	    &device_ntbrecs)) < 0 && dirfd >= 0;
+	if (device_tbrecs_bad)
+		warnx("monitor: thunderbolt: the devices' records do not "
+		    "open: none; an accept is for this boot only");
+	else if (tbrc == 0)
+		warnx("monitor: thunderbolt: %zu devices recorded",
+		    device_ntbrecs);
+	device_tb_move(dirfd);
 	return (rc < 0 ? -1 : 0);
+}
+
+/* r's record's index in device_tbrecs, or -1 for none. */
+static int
+device_tbrec_find(const struct usb_ident *r)
+{
+	size_t	i;
+
+	for (i = 0; i < device_ntbrecs; i++)
+		if (memcmp(device_tbrecs[i].id.id, r->id, USB_ID_LEN) == 0)
+			return ((int)i);
+	return (-1);
+}
+
+/*
+ * Each Thunderbolt record an older USB table holds (no class) moved to
+ * the Thunderbolt table, with no unit, then out of the USB table: the
+ * Thunderbolt table written first, so a failed write loses none.  Both
+ * tables must have opened.
+ */
+static void
+device_tb_move(int dirfd)
+{
+	static const uint8_t	none[SYS_USB_SET];
+	struct usb_rec		keep[MONITOR_USB_RECS];
+	struct tb_rec		t[MONITOR_TB_RECS];
+	size_t			i, nk = 0, nt = device_ntbrecs, moved = 0;
+
+	if (dirfd < 0 || device_recs_bad || device_tbrecs_bad)
+		return;
+	memcpy(t, device_tbrecs, sizeof(t));
+	for (i = 0; i < device_nrecs; i++) {
+		if (memcmp(device_recs[i].cls, none, SYS_USB_SET) != 0) {
+			keep[nk++] = device_recs[i];
+			continue;
+		}
+		moved++;
+		if (device_tbrec_find(&device_recs[i].id) >= 0)
+			continue;
+		if (nt == MONITOR_TB_RECS) {
+			warnx("monitor: thunderbolt: no room to move an older "
+			    "record: it asks again");
+			continue;
+		}
+		memset(&t[nt], 0, sizeof(t[nt]));
+		t[nt++].id = device_recs[i].id;
+	}
+	if (moved == 0)
+		return;
+	if (monitor_keys_tb_put(dirfd, t, nt) != 0 ||
+	    monitor_keys_usb_put(dirfd, keep, nk) != 0) {
+		warnx("monitor: thunderbolt: %zu older records not moved",
+		    moved);
+		return;
+	}
+	memcpy(device_tbrecs, t, sizeof(t));
+	device_ntbrecs = nt;
+	memcpy(device_recs, keep, sizeof(keep));
+	device_nrecs = nk;
+	warnx("monitor: thunderbolt: %zu older records moved to their own "
+	    "table", moved);
+}
+
+/*
+ * The record of the Thunderbolt device who names ("thunderbolt 0-1"),
+ * its identity r, put in its table with no unit (on) or taken out, the
+ * table written whole, then held: as device_rec_set.  0, or 1 (said).
+ */
+static int
+device_tbrec_set(const struct usb_ident *r, const char *who, int on)
+{
+	struct tb_rec		 t[MONITOR_TB_RECS];
+	const char		*why = NULL;
+	size_t			 n = device_ntbrecs;
+	int			 i;
+
+	i = device_tbrec_find(r);
+	if ((on && i >= 0) || (!on && i < 0))
+		return (0);
+	memcpy(t, device_tbrecs, sizeof(t));
+	if (!on)
+		t[i] = t[--n];
+	else if (n < MONITOR_TB_RECS) {
+		memset(&t[n], 0, sizeof(t[n]));
+		t[n++].id = *r;
+	} else
+		why = "no room";
+	if (why == NULL && monitor_usb_dir < 0)
+		why = "no swmdata";
+	else if (why == NULL && device_tbrecs_bad)
+		why = "its table did not open";
+	else if (why == NULL && !monitor_keys_have())
+		why = "no world's key";
+	else if (why == NULL && monitor_keys_tb_put(monitor_usb_dir, t,
+	    n) != 0)
+		why = "not written";
+	if (why != NULL) {
+		warnx("monitor: %s %s:%s: its record not %s: %s", who,
+		    r->vendor, r->product, on ? "kept" : "removed", why);
+		return (1);
+	}
+	memcpy(device_tbrecs, t, sizeof(t));
+	device_ntbrecs = n;
+	warnx("monitor: %s %s:%s: its record %s", who, r->vendor, r->product,
+	    on ? "written" : "removed");
+	return (0);
 }
 
 /*
@@ -2593,6 +2714,11 @@ device_rec_set(const struct usb_ident *r, const uint8_t cls[SYS_USB_SET],
 	if ((on && i >= 0 && memcmp(device_recs[i].cls, cls,
 	    SYS_USB_SET) == 0) || (!on && i < 0))
 		return (0);
+	/* A USB record has its classes (monitor_keys_usb_put). */
+	if (on && memcmp(cls, device_no_cls, SYS_USB_SET) == 0) {
+		warnx("monitor: %s: no class: no record", who);
+		return (1);
+	}
 	memcpy(t, device_recs, sizeof(t));
 	if (!on)
 		t[i] = t[--n];
@@ -2883,10 +3009,10 @@ device_tb_rec(const struct tb_dev *d)
 {
 	struct usb_ident	r;
 
-	if (device_nrecs == 0 || !d->known)
+	if (device_ntbrecs == 0 || !d->known)
 		return (0);
 	tb_ident(d, &r);
-	return (device_rec_find(&r) >= 0);
+	return (device_tbrec_find(&r) >= 0);
 }
 
 /*
@@ -2968,7 +3094,7 @@ device_tb_accept(const char *sysroot, const char *name, uint32_t id,
 		goto out;
 	(void)snprintf(who, sizeof(who), "thunderbolt %s", name);
 	if (device_mode_remove(mode)) {
-		if (device_rec_set(&r, device_no_cls, who, 0) != 0)
+		if (device_tbrec_set(&r, who, 0) != 0)
 			goto out;
 		rv = 0;
 		(void)device_tb_put(&d, 0);
@@ -2985,7 +3111,7 @@ device_tb_accept(const char *sysroot, const char *name, uint32_t id,
 		(void)device_tb_put(&d, 0);
 		goto out;
 	}
-	rv = device_rec_set(&r, device_no_cls, who, 1) != 0 ?
+	rv = device_tbrec_set(&r, who, 1) != 0 ?
 	    HELPER_DEVICE_UNRECORDED : 0;
 out:
 	tb_close(&d);

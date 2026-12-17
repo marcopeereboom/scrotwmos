@@ -74,6 +74,7 @@ static const char nic_name_label[] = "swm-nic-blob-name";
 static const char hotplug_name_label[] = "swm-hotplug-name";
 static const char uplink_name_label[] = "swm-uplink-name";
 static const char usb_name_label[] = "swm-usb-blob-name";
+static const char tb_name_label[] = "swm-tb-blob-name";
 static const char kernels_name_label[] = "swm-kernel-blob-name";
 static const char point_name_label[] = "swm-point-name";
 static const char place_name_label[] = "swm-place-blob-name";
@@ -99,6 +100,7 @@ _Static_assert(sizeof(blob_name_label) <= NAME_LABEL_MAX &&
     sizeof(hotplug_name_label) <= NAME_LABEL_MAX &&
     sizeof(uplink_name_label) <= NAME_LABEL_MAX &&
     sizeof(usb_name_label) <= NAME_LABEL_MAX &&
+    sizeof(tb_name_label) <= NAME_LABEL_MAX &&
     sizeof(kernels_name_label) <= NAME_LABEL_MAX &&
     sizeof(point_name_label) <= NAME_LABEL_MAX &&
     sizeof(place_name_label) <= NAME_LABEL_MAX &&
@@ -305,7 +307,8 @@ keys_blob_name(const uint8_t master[KEYS_MASTER_LEN], int kind,
 	if (kind == KEYS_BLOB_DISK || kind == KEYS_BLOB_HOME ||
 	    kind == KEYS_BLOB_SHARE || kind == KEYS_BLOB_FIRMWARE ||
 	    kind == KEYS_BLOB_KERNELS || kind == KEYS_BLOB_PLACE ||
-	    kind == KEYS_BLOB_UPLINK || kind == KEYS_BLOB_USB) {
+	    kind == KEYS_BLOB_UPLINK || kind == KEYS_BLOB_USB ||
+	    kind == KEYS_BLOB_TB) {
 		if (kind == KEYS_BLOB_DISK)
 			label = disk_name_label;
 		else if (kind == KEYS_BLOB_HOME)
@@ -320,6 +323,8 @@ keys_blob_name(const uint8_t master[KEYS_MASTER_LEN], int kind,
 			label = uplink_name_label;
 		else if (kind == KEYS_BLOB_USB)
 			label = usb_name_label;
+		else if (kind == KEYS_BLOB_TB)
+			label = tb_name_label;
 		else
 			label = fw_name_label;
 		if (user != NULL)

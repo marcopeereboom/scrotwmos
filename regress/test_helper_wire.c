@@ -3164,6 +3164,10 @@ record_cases(const char *r)
 	uint8_t			cls[SYS_USB_SET];
 	uint8_t			old[8 + 64 * 48];
 	uint8_t			env[sizeof(old) + KEYS_BLOB_OVERHEAD];
+	/* This table's room: its head, then each record, 80 bytes. */
+	uint8_t			tab[8 + MONITOR_USB_RECS * 80];
+	uint8_t			tenv[sizeof(tab) + KEYS_BLOB_OVERHEAD];
+	struct tb_rec		tbr[MONITOR_TB_RECS];
 	char			dir[PATH_MAX], ev[256], path[PATH_MAX];
 	char			name[KEYS_BLOB_NAME_LEN + 1];
 	size_t			n;
@@ -3346,6 +3350,28 @@ record_cases(const char *r)
 	    0600)) >= 0 && write(fd, env, n) == (ssize_t)n && close(fd) == 0 &&
 	    device_recs_open(dfd) == 0 && recs_count(dfd) == 0,
 	    "the older table: none, written over as this one's, empty");
+	/*
+	 * An older USB table with a Thunderbolt record (no class) beside a
+	 * USB one: at the open, the Thunderbolt one moves to its own table.
+	 */
+	memset(tab, 0, sizeof(tab));
+	memcpy(tab, "SWU2", 4);
+	tab[4] = 2;
+	memset(tab + 8, 0x11, 32);
+	memcpy(tab + 8 + 32, "046d", 4);
+	memcpy(tab + 8 + 40, "c077", 4);
+	tab[8 + 48] = 1 << SYS_USB_HID;
+	memset(tab + 8 + 80, 0x22, 32);
+	memcpy(tab + 8 + 80 + 32, "0001", 4);
+	memcpy(tab + 8 + 80 + 40, "0002", 4);
+	ASSERT((n = keys_blob_seal(master, name, tab, sizeof(tab), tenv,
+	    sizeof(tenv))) > 0 && (fd = open(path, O_WRONLY | O_TRUNC)) >= 0 &&
+	    write(fd, tenv, n) == (ssize_t)n && close(fd) == 0 &&
+	    device_recs_open(dfd) == 0 && recs_count(dfd) == 1 &&
+	    monitor_keys_tb(dfd, tbr, &n) == 0 && n == 1 &&
+	    tbr[0].id.id[0] == 0x22 && tbr[0].n == 0 &&
+	    strcmp(tbr[0].id.vendor, "0001") == 0,
+	    "an older Thunderbolt record moved to its own table at the open");
 	/* A table that does not open: none, never written over. */
 	ASSERT((fd = open(path, O_WRONLY | O_TRUNC)) >= 0 &&
 	    write(fd, "SWUT", 4) == 4 && close(fd) == 0 &&
@@ -3829,9 +3855,14 @@ tb_cases(const char *r)
 		"eGFX Breakaway", "unique_id",
 		"c9030000-0090-8f18-2351-393fea415a01" };
 	uint8_t			other[USB_ID_LEN];
+	uint8_t			master[KEYS_MASTER_LEN];
+	uint8_t			screen[KEYS_SCREEN_HASH_LEN];
+	uint8_t			disk[KEYS_DISK_KEY_LEN];
+	uint8_t			blob[KEYS_HANDOFF_LEN];
+	struct tb_rec		tbr[MONITOR_TB_RECS];
 	char			rel[PATH_MAX], ev[256];
 	size_t			i, n;
-	int			seen = 0;
+	int			seen = 0, dfd = -1;
 
 	for (i = 0; i < sizeof(at) / sizeof(at[0]); i += 2) {
 		(void)snprintf(rel, sizeof(rel),
@@ -3866,26 +3897,41 @@ tb_cases(const char *r)
 	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "0"),
 	    "thunderbolt = 0: refused");
 	privsep_thunderbolt = 1;
+	/* A world, its tables' directory: an accept's record its own. */
+	memset(master, 0x62, sizeof(master));
+	memset(disk, 0x5b, sizeof(disk));
+	(void)snprintf(rel, sizeof(rel), "%s/tbrecs", r);
+	ASSERT(mkdir(rel, 0700) == 0 && (dfd = open(rel, O_RDONLY |
+	    O_DIRECTORY)) >= 0 && keys_screen_hash(master, "hunter2",
+	    screen) == 0 && keys_handoff_build(master, screen, disk, NULL,
+	    blob) == 0 && monitor_keys_ingest(blob, sizeof(blob)) == 0 &&
+	    device_recs_open(dfd) == 0, "a world, its tables' directory");
 	(void)rmdir("bus/pci/drivers_autoprobe");	/* pci_tb_cases' */
 	ASSERT(fake_sys(r, "bus/pci/drivers_autoprobe", "1") == 0 &&
 	    device_pci_hold(r) == 0 && device_tb_accept(r, "0-1", 0x00010003,
 	    a.id, HELPER_DEVICE_TB_ACCEPT) == 1 && device_tb_accept(r, "0-1",
 	    0x00010002, other, HELPER_DEVICE_TB_ACCEPT) == 1 &&
 	    device_tb_accept(r, "0-1", 0x00010002, a.id,
-	    HELPER_DEVICE_TB_ACCEPT) == HELPER_DEVICE_UNRECORDED &&
-	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "1"),
-	    "on, the bus held: another id or device refused; accepted");
+	    HELPER_DEVICE_TB_ACCEPT) == 0 &&
+	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "1") &&
+	    monitor_keys_tb(dfd, tbr, &n) == 0 && n == 1 && tbr[0].n == 0 &&
+	    memcmp(tbr[0].id.id, a.id, USB_ID_LEN) == 0 &&
+	    recs_count(dfd) == -1,
+	    "on, the bus held: another id or device refused; accepted, its "
+	    "record in the Thunderbolt table, with no unit, none in USB's");
 	ASSERT((n = tb_add(ev, sizeof(ev), "0-1")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 &&
 	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "1"),
-	    "let in this boot, not recorded: come again, it stays in");
+	    "let in, recorded: come again, it stays in");
 	ASSERT(device_tb_accept(r, "0-1", 0x00010002, a.id,
 	    HELPER_DEVICE_TB_ACCEPT) == 1 && device_tb_accept(r, "0-1",
 	    0x00010003, a.id, HELPER_DEVICE_TB_REMOVE) == 1 &&
 	    device_tb_accept(r, "0-1", 0x00010002, a.id,
 	    HELPER_DEVICE_TB_REMOVE) == 0 &&
-	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "0"),
-	    "one authorized refused; REMOVE: another id refused, then done");
+	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "0") &&
+	    monitor_keys_tb(dfd, tbr, &n) == 0 && n == 0,
+	    "one authorized refused; REMOVE: another id refused, then done, "
+	    "its record out");
 	ASSERT(device_tb_accept(r, "0-1", 0x00010002, a.id,
 	    HELPER_DEVICE_TB_REMOVE) == 0, "REMOVE of one not in: done");
 	ASSERT(fake_sys(r, "bus/thunderbolt/devices/0-1/authorized", "1") ==
@@ -3900,6 +3946,9 @@ tb_cases(const char *r)
 	    fake_is(r, "bus/thunderbolt/devices/0-3/authorized", "0"),
 	    "in, its identity unread: read, its link down");
 	privsep_thunderbolt = 0;
+	(void)device_recs_open(-1);
+	monitor_keys_clear();
+	(void)close(dfd);
 	PASS("tb_cases");
 }
 
