@@ -692,7 +692,8 @@ int	device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode);
  * The world's table of the devices F7 let in, in dirfd (/swmdata/usb,
  * or -1: none), read and held for the run, ACCEPT and REMOVE writing it
  * there whole (privsep.c), and its unit test's.  0, or -1 when it does
- * not open: none held, said.
+ * not open: none held, said, and the table never written over, so an
+ * ACCEPT is for this boot only (HELPER_DEVICE_UNRECORDED).
  */
 int	device_recs_open(int dirfd);
 /*

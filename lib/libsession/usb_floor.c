@@ -263,8 +263,9 @@ usb_devnum(const char *sysroot, const char *port)
 
 /*
  * Whether the settle may let in port's disk interfaces: the boot disk
- * not yet known, with room to hold it again once it is (none: no), or
- * the boot disk's device, the same plug.
+ * not yet known, with room to hold it again once it is (none: no), and
+ * no two disks with its name (then only one let in already), or the
+ * boot disk's device, the same plug.
  */
 static int
 usb_boot_may(const struct usb_floor *f, const char *sysroot,
@@ -274,8 +275,8 @@ usb_boot_may(const struct usb_floor *f, const char *sysroot,
 		return (f->boot_port[0] != '\0' &&
 		    strcmp(f->boot_port, port) == 0 &&
 		    usb_devnum(sysroot, port) == f->boot_devnum);
-	return (f->boot == USB_BOOT_UNKNOWN && (f->nd < USB_FLOOR_MAX ||
-	    usb_disk_find(f, port) >= 0));
+	return (f->boot == USB_BOOT_UNKNOWN && ((!f->two &&
+	    f->nd < USB_FLOOR_MAX) || usb_disk_find(f, port) >= 0));
 }
 
 /*

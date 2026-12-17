@@ -63,8 +63,10 @@ void	usb_ident(const struct bus_dev_usb *u, const char *tag,
  * (usb_floor_boot), its USB device's port boot_port ("" for a disk
  * inside: no USB device's) and that plug's devnum, boot_devnum.  disk:
  * the devices whose disk interfaces the settle let in while it was not
- * known, nd of them.  again: the next scan judges again each device let
- * in in part (its records opened since), then clears it.
+ * known, nd of them; two: more than one disk carries the boot disk's
+ * name, so the settle lets in no other disk while it is not known.
+ * again: the next scan judges again each device let in in part (its
+ * records opened since), then clears it.
  */
 #define USB_FLOOR_MAX	64
 enum usb_boot {
@@ -82,6 +84,7 @@ struct usb_floor {
 	size_t			 n;
 	struct usb_ident	 kb[USB_FLOOR_MAX];
 	enum usb_boot		 boot;
+	int			 two;
 	char			 boot_port[SYS_USB_PORT];
 	unsigned long long	 boot_devnum;
 	size_t			 nd;

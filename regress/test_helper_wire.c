@@ -3268,6 +3268,16 @@ record_cases(const char *r)
 	    0600)) >= 0 && write(fd, env, n) == (ssize_t)n && close(fd) == 0 &&
 	    device_recs_open(dfd) == 0 && recs_count(dfd) == 0,
 	    "the older table: none, written over as this one's, empty");
+	/* A table that does not open: none, never written over. */
+	ASSERT((fd = open(path, O_WRONLY | O_TRUNC)) >= 0 &&
+	    write(fd, "SWUT", 4) == 4 && close(fd) == 0 &&
+	    device_recs_open(dfd) == -1 &&
+	    fake_usb(r, "3-7", "c37b", "K7", 207, "0") == 0 &&
+	    device_accept(r, "3-7", 0x046dc37b, acc, drawn(r, "3-7")) ==
+	    HELPER_DEVICE_UNRECORDED && fake_auth(r, "3-7") == '1' &&
+	    (fd = open(path, O_RDONLY)) >= 0 &&
+	    read(fd, env, sizeof(env)) == 4 && close(fd) == 0,
+	    "a table that does not open: ACCEPT for this boot, the table kept");
 	ASSERT(device_recs_open(-1) == 0 &&
 	    fake_usb(r, "3-6", "c36b", "K6", 206, "0") == 0 &&
 	    device_accept(r, "3-6", 0x046dc36b, acc, drawn(r, "3-6")) ==

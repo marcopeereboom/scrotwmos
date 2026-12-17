@@ -2452,9 +2452,13 @@ handle_net_status(int ctl_fd)
  * box's at power-on: the floor lets in its HID and disk interfaces.  With
  * allow_hotplug=0 it waits for the compositor's first CHECK
  * (MONITOR_BOOT_WAIT), so a slow start refuses no boot keyboard; and 0
- * after.
+ * after.  Never past MONITOR_BOOT_CAP_MS from its start
+ * (monitor_boot_cap): a device that comes again and again, or a
+ * compositor that asks and asks, keeps it open no longer.  A keyboard
+ * past it is the first keyboard's only when there is none.
  */
 #define MONITOR_BOOT_MS	11000
+#define MONITOR_BOOT_CAP_MS	120000
 #define MONITOR_BOOT_WAIT	LLONG_MAX	/* no input's CHECK yet */
 static int		uevent_fd = -1;
 static void		device_pci_come(const char *);
@@ -2467,6 +2471,16 @@ static void		device_pci_named(const char *);
 static void		device_pci_gone(const char *);
 static int		monitor_pci_held;	/* device_pci_hold took */
 static long long	monitor_boot_until = MONITOR_BOOT_WAIT;	/* 0: in */
+static long long	monitor_boot_cap = LLONG_MAX;	/* its end at last */
+
+/* The settle held open MONITOR_BOOT_MS from now, never past its cap. */
+static void
+monitor_boot_hold(long long now)
+{
+	if (monitor_boot_until != 0)
+		monitor_boot_until = now + MONITOR_BOOT_MS < monitor_boot_cap ?
+		    now + MONITOR_BOOT_MS : monitor_boot_cap;
+}
 static int		uevent_relay_open(void);
 static int		monitor_node_dir(char *, size_t);
 static int		monitor_subdir_open(const char *);
@@ -2510,6 +2524,7 @@ device_write(const char *sysroot, const char *rel, const char *val)
  * move to a table of their own.
  */
 static int			monitor_usb_dir = -1;
+static int			device_recs_bad;	/* did not open */
 static struct usb_rec		device_recs[MONITOR_USB_RECS];
 static size_t			device_nrecs;
 static const uint8_t		device_no_cls[SYS_USB_SET];
@@ -2545,8 +2560,15 @@ device_recs_open(int dirfd)
 	int	rc;
 
 	monitor_usb_dir = dirfd;
-	if ((rc = monitor_keys_usb(dirfd, device_recs, &device_nrecs)) < 0)
-		warnx("monitor: usb: the devices' records do not open: none");
+	/*
+	 * A table that does not open is none, and is never written over:
+	 * an ACCEPT's table of one would lose every other record.
+	 */
+	device_recs_bad = (rc = monitor_keys_usb(dirfd, device_recs,
+	    &device_nrecs)) < 0;
+	if (device_recs_bad)
+		warnx("monitor: usb: the devices' records do not open: none; "
+		    "an accept is for this boot only");
 	else if (rc == 2) {
 		/*
 		 * An older table's, with no classes: none, and written so at
@@ -2596,6 +2618,8 @@ device_rec_set(const struct usb_ident *r, const uint8_t cls[SYS_USB_SET],
 		why = "no room";
 	if (why == NULL && monitor_usb_dir < 0)
 		why = "no swmdata";
+	else if (why == NULL && device_recs_bad)
+		why = "its table did not open";
 	else if (why == NULL && !monitor_keys_have())
 		why = "no world's key";
 	else if (why == NULL && monitor_keys_usb_put(monitor_usb_dir, t,
@@ -2698,6 +2722,11 @@ device_boot_find(int at_once)
 		rc = usb_floor_boot(&monitor_floor, "/sys", disk);
 	else {
 		monitor_boot_two = rc == -2;
+		/* Two: no other disk let in while it is not known. */
+		if (monitor_boot_two && !monitor_floor.two)
+			warnx("monitor: two disks carry the boot disk's name: "
+			    "no other disk let in");
+		monitor_floor.two |= monitor_boot_two;
 		rc = 0;		/* not come yet, or two: asked again */
 	}
 	if (rc != 0)
@@ -3303,8 +3332,8 @@ handle_device(int ctl_fd)
 		no = vm ? device_vm_kept(&body.vm) :
 		    usb_floor_kept(&monitor_floor, "/sys", body.name) == NULL;
 		/* An input's CHECK in the settle holds it open. */
-		if (!vm && monitor_boot_until != 0)
-			monitor_boot_until = now + MONITOR_BOOT_MS;
+		if (!vm)
+			monitor_boot_hold(now);
 	} else if (!vm && device_mode_tb(body.mode) && monitor_time_init)
 		no = device_tb_accept("/sys", body.name, body.id, body.tb,
 		    body.mode);
@@ -10346,7 +10375,7 @@ uevent_relay_pump(void)
 		    "usb") == 0 &&
 		    strcmp(sys_uevent_field(buf, (size_t)n, "DEVTYPE"),
 		    "usb_device") == 0)
-			monitor_boot_until = monitor_now_ms() + MONITOR_BOOT_MS;
+			monitor_boot_hold(monitor_now_ms());
 		subsys = sys_uevent_field(buf, (size_t)n, "SUBSYSTEM");
 		pass = monitor_time_init ? device_uevent("/sys", buf,
 		    (size_t)n, monitor_boot_until != 0) : 0;
@@ -12273,6 +12302,7 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 	 * coming bind with no approval: raised.
 	 */
 	if (monitor_time_init) {
+		monitor_boot_cap = monitor_now_ms() + MONITOR_BOOT_CAP_MS;
 		monitor_boot_until = privsep_allow_hotplug ?
 		    monitor_now_ms() + MONITOR_BOOT_MS : MONITOR_BOOT_WAIT;
 		/* The boot disk looked for first, as each step's. */
@@ -12526,6 +12556,9 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 		 * for both.
 		 */
 		settle_now = monitor_now_ms();
+		/* Its cap reached: over, a compositor's CHECK yet or not. */
+		if (monitor_boot_until != 0 && settle_now >= monitor_boot_cap)
+			monitor_boot_until = monitor_boot_cap;
 		if (monitor_boot_until != 0 && device_boot_find(settle_now >=
 		    monitor_boot_until) != 0)
 			mon_async_raise(&monitor_alerts, ALERT_USB_HOLD,
