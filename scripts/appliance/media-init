@@ -939,13 +939,15 @@ BUILT=$(sed -n 's/^built=//p' /etc/scrotwmos-media 2>/dev/null)
 # proof, make install-proof UPDATE=1).
 PROOF=
 if [ "$KEY" = test ] && { [ -r "$FW/swmplan/raw" ] ||
-    [ -r "$FW/swmupdate/raw" ]; }; then
+    [ -r "$FW/swmupdate/raw" ] || [ -r "$FW/swmfull/raw" ]; }; then
 	PROOF=1
 	# The network probe asks the proof's repo (its MIRROR), not the
 	# public mirror: a box behind a local mirror reaches only that.
 	_r=$(sed -n 's/^repo *= *//p' "$FW/swmplan/raw" 2>/dev/null)
 	[ -n "$_r" ] ||
 	    _r=$(sed -n 's/^repo //p' "$FW/swmupdate/raw" 2>/dev/null)
+	[ -n "$_r" ] ||
+	    _r=$(sed -n 's/^repo //p' "$FW/swmfull/raw" 2>/dev/null)
 	[ -z "$_r" ] || MIRROR=$_r
 fi
 # The floor: usbcore.authorized_default=2 holds every USB device not on
@@ -1077,6 +1079,27 @@ if [ -n "$PROOF" ] || [ -n "$UNATTENDED" ]; then
 		    enter "No network link. Plug in a cable, then press Enter."
 	done
 	NET=up
+fi
+
+# The full update proof (make install-proof UPDATE=1): an A/B world
+# updated as its owner updates it, swmtool update with both slots'
+# logins (the list's two "user password" lines, A's first), swmdata not
+# yet open.  Its disposables' step said when the update passed: their
+# images made anew and pinned in both slots (a failed pin fails it).
+if [ -n "$PROOF" ] && [ -r "$FW/swmfull/raw" ]; then
+	_repo=$(sed -n 's/^repo //p' "$FW/swmfull/raw")
+	( umask 077; sed '/^repo /d' "$FW/swmfull/raw" > /run/upw )
+	say "UPDATE LIST: fw_cfg (test)" "Updating with both logins..."
+	"$SWMTOOL" update --passwords /run/upw ${_repo:+--repo "$_repo"} \
+	    > /run/upb 2>&1 || { rm -f /run/upw; cat /run/upb >> "$LOG"
+	    failed "swmtool update"; }
+	rm -f /run/upw
+	cat /run/upb >> "$LOG"
+	grep -q "Pinning disposables' images" /run/upb &&
+	    say "update: disposables pinned"
+	rm -f /run/upb
+	say "UPDATE OK" "Update complete."
+	off
 fi
 
 # The update proof, TEST media only: "repo <url>", "essentials <pkg>...",

@@ -294,8 +294,10 @@ endef
 # leg's command $(1) run, its output <leg>.log; the copy gone either way.
 PROOF_LEGS = disk stick travel travel-net hotdisk adddisk disposable sound
 PROOF_LEG_IMG = $(PW)/$(L).leg.img
+# The disk a leg copies: the installed one, or the leg's own (its target's).
+PROOF_LEG_SRC = $(PROOF_DISK)
 define proof_leg
-	@cp --reflink=auto --sparse=always $(PROOF_DISK) $(PROOF_LEG_IMG)
+	@cp --reflink=auto --sparse=always $(PROOF_LEG_SRC) $(PROOF_LEG_IMG)
 	$(call proof_run,$(1),$(PROOF_OUT)/$(L).log,phase 2 $(L), \
 	    rm -f $(PROOF_LEG_IMG) $(PW)/$(L).newbox.img;)
 endef
@@ -666,6 +668,38 @@ $(PW)/update.img: $(PROOF_DISK) $(PW)/media-r2.ok $(PROOF_IN)
 	@$(call proof_say,phase 3 PASS -- every root has every essential at install and after update-root; each world at revision 2; each boot one slot alone)
 	mv $@.tmp $@
 
+# Phase 3, the full update: the updated disk updated again as its owner
+# updates it, swmtool update with marco's two logins (A's, then B's),
+# its disposables made anew and pinned in both slots; then the
+# disposable leg on that disk: each started through its new pin.
+proof_full = { $(if $(MIRROR),echo 'repo $(MIRROR)';) \
+    printf 'marco %s\nmarcob %s\n' "$$SWM_WPASS1" "$$SWM_WPASS2"; }
+$(PW)/update-full.img: $(PW)/update.img $(PW)/media-r2.ok $(PROOF_IN)
+	@cp --reflink=auto --sparse=always $(PW)/update.img $@.tmp
+	@cp $(OVMF_VARS) $(PW)/update-full.vars
+	@(umask 077; $(proof_full) > $(PW)/full)
+	@$(call proof_say,phase 3 -- the full update: both logins, the disposables pinned anew)
+	@$(call proof_machine,$(PW)/update-full.vars,$(PROOF_MEDIA2),$@.tmp,\
+	    --fw-cfg name=opt/swmfull$(comma)file=$(PW)/full \
+	    --done 'swm-install: UPDATE OK' \
+	    --nogo 'swm-install: INSTALL FAILED',$(PROOF_OUT)/update-full.serial,$(PW)/update-full.driver) || \
+	    { rm -f $(PW)/full $@.tmp; tail -30 $(PROOF_OUT)/update-full.serial; \
+	    $(call proof_die,phase 3: the full update failed (see \
+	    $(PROOF_OUT)/update-full.serial)); }
+	@rm -f $(PW)/full
+	@tr -d '\r' < $(PROOF_OUT)/update-full.serial | \
+	    grep -aqxF 'swm-install: update: disposables pinned' || \
+	    { rm -f $@.tmp; $(call proof_die,phase 3: the full update \
+	    pinned no disposable); }
+	@$(call proof_say,phase 3 PASS -- the full update made each disposable anew and pinned it in both slots)
+	mv $@.tmp $@
+$(PROOF_OUT)/update-disposable.ok: L = update-disposable
+$(PROOF_OUT)/update-disposable.ok: PROOF_LEG_SRC = $(PW)/update-full.img
+$(PROOF_OUT)/update-disposable.ok: $(PW)/update-full.img $(PROOF_IN) \
+    $(PROOF_SCRIPTS) $(BUILDDIR)/regress/test_travel
+	@mkdir -p $(PROOF_OUT)/update-disposable
+	$(call proof_leg,$(call proof_travel,disposable,))
+
 # Phase 4: the full verifier on the updated disk, the update leg of the
 # verifier's (VERIFY_LEGS): its stages from update.img, $(PROOF_OUT)/update.ok
 # when they pass.
@@ -867,7 +901,8 @@ PROOF_STAGES = $(PROOF_OUT)/live-packages.txt \
     byol-disposable.ok), \
     $(if $(filter 0,$(PHASE2)),$(PROOF_DISK) $(PW)/newbox.img, \
     $(addprefix $(PROOF_OUT)/,$(addsuffix .ok,$(PROOF_LEGS))))) \
-    $(if $(filter 1,$(UPDATE)),$(PROOF_OUT)/update.ok)
+    $(if $(filter 1,$(UPDATE)),$(PROOF_OUT)/update.ok \
+    $(PROOF_OUT)/update-disposable.ok)
 proof_pass = $(if $(filter byol,$(BASE)),the media installs a byol$(comma) it boots$(comma) and its disposable starts$(comma) opens$(comma) copies and saves,the media installs$(if $(filter 0,$(PHASE2)),,$(comma) and every world opens)$(if $(filter 1,$(UPDATE)),; the update takes every world to revision 2$(comma) and every world still opens))
 proof-stages: $(PROOF_STAGES)
 	@$(call proof_say,PASS -- $(proof_pass))
@@ -876,9 +911,9 @@ proof-stages: $(PROOF_STAGES)
 # The stages' targets: each takes the test passwords in its environment,
 # and its leg's name, L.
 PROOF_TARGETS = $(PW)/pw $(PW)/passphrase $(PW)/plan $(PW)/stick.img \
-    $(PROOF_DISK) $(PW)/newbox.img $(PW)/update.img \
+    $(PROOF_DISK) $(PW)/newbox.img $(PW)/update.img $(PW)/update-full.img \
     $(addprefix $(PROOF_OUT)/,$(addsuffix .ok,$(PROOF_LEGS) byol \
-    byol-disposable update)) \
+    byol-disposable update update-disposable)) \
     $(VERIFY_STAMPS) $(NEG_STAMPS) $(WEB_STAMPS) $(WIFI)/stick.ok
 # marco's holds z and y: a QWERTZ keyboard types them on each other's key.
 $(PROOF_TARGETS): export SWM_WPASS1 = zyklop12
