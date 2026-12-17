@@ -383,6 +383,90 @@ qadd(char **qargv, int *qn, char *s)
 	qargv[(*qn)++] = s;
 }
 
+static volatile sig_atomic_t	g_qemu_pgid;	/* qemu's group; 0 none */
+static volatile sig_atomic_t	g_signalled;	/* the signal that ends us */
+
+/*
+ * A signal to us (the outer `timeout`'s, a HUP: never qemu's): qemu's
+ * group killed, so it never orphans, and the signal kept, each wait's
+ * to end on (waits_end).  Async-signal-safe; errno kept.
+ */
+static void
+teardown(int sig)
+{
+	int	saved = errno;
+
+	if (g_qemu_pgid != 0)
+		(void)kill(-g_qemu_pgid, SIGKILL);
+	g_signalled = sig;
+	errno = saved;
+}
+
+/*
+ * SIGINT, SIGTERM and SIGHUP to handler (teardown, or SIG_DFL in qemu's
+ * child), with SA_RESTART and all signals blocked in it.  With oset: the
+ * three held first, the mask before into oset.
+ */
+static void
+teardown_set(void (*handler)(int), sigset_t *oset)
+{
+	static const int	sigs[] = { SIGINT, SIGTERM, SIGHUP };
+	struct sigaction	sa;
+	sigset_t		hold;
+	size_t			i;
+
+	if (oset != NULL) {
+		(void)sigemptyset(&hold);
+		for (i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
+			(void)sigaddset(&hold, sigs[i]);
+		(void)sigprocmask(SIG_BLOCK, &hold, oset);
+	}
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = handler;
+	sa.sa_flags = SA_RESTART;
+	(void)sigfillset(&sa.sa_mask);
+	for (i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++)
+		(void)sigaction(sigs[i], &sa, NULL);
+}
+
+/*
+ * A wait ends: a signal came while qemu is ours.  Past the reap
+ * (g_qemu_pgid 0) the end reads the rest of the serial.
+ */
+static int
+waits_end(void)
+{
+	return (g_signalled != 0 && g_qemu_pgid != 0);
+}
+
+/*
+ * QMP's socket at sock connected, waited for as qemu makes it: its fd,
+ * or -1; none once a signal ends us.
+ */
+static int
+qmp_connect(const char *sock)
+{
+	struct sockaddr_un	sa;
+	int			fd, i;
+
+	if (strlen(sock) >= sizeof(sa.sun_path))
+		return (-1);
+	memset(&sa, 0, sizeof(sa));
+	sa.sun_family = AF_UNIX;
+	(void)snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", sock);
+	for (i = 0; i < 50 && !waits_end(); i++) {
+		if ((fd = socket(AF_UNIX, SOCK_STREAM, 0)) < 0)
+			return (-1);
+		if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0)
+			return (fd);
+		/* a failed connect leaves a connection-mode fd unusable;
+		 * close and retry on a fresh socket, not the same one */
+		(void)close(fd);
+		{ struct timespec ts = { 0, 100000000 }; (void)nanosleep(&ts, NULL); }
+	}
+	return (-1);
+}
+
 /*
  * Grab the guest framebuffer over QMP into a PPM at `file`.  Connects the
  * unix monitor at `sock`, negotiates, and issues screendump.  Best-effort:
@@ -391,29 +475,10 @@ qadd(char **qargv, int *qn, char *s)
 static int
 qmp_screendump(const char *sock, const char *file)
 {
-	struct sockaddr_un	sa;
 	char			cmd[PATH_MAX + 64], buf[512];
-	int			fd, i;
+	int			fd;
 
-	if (strlen(sock) >= sizeof(sa.sun_path))
-		return (-1);
-	memset(&sa, 0, sizeof(sa));
-	sa.sun_family = AF_UNIX;
-	(void)snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", sock);
-	fd = -1;
-	for (i = 0; i < 50; i++) {			/* wait for the socket */
-		fd = socket(AF_UNIX, SOCK_STREAM, 0);
-		if (fd < 0)
-			return (-1);
-		if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0)
-			break;
-		/* a failed connect leaves a connection-mode fd unusable;
-		 * close and retry on a fresh socket, not the same one */
-		(void)close(fd);
-		fd = -1;
-		{ struct timespec ts = { 0, 100000000 }; (void)nanosleep(&ts, NULL); }
-	}
-	if (fd < 0)
+	if ((fd = qmp_connect(sock)) < 0)
 		return (-1);
 	(void)read(fd, buf, sizeof(buf));		/* the QMP greeting */
 	{
@@ -445,31 +510,14 @@ static int
 qmp_command(const char *sock, const char *cmd, const char *what, char *reply,
     size_t replysz)
 {
-	struct sockaddr_un	sa;
 	char			buf[4096], *ret;
 	size_t			have = 0;
 	time_t			end;
-	int			fd, i, rv = -1;
+	int			fd, rv = -1;
 
 	if (reply != NULL && replysz > 0)
 		reply[0] = '\0';
-	if (strlen(sock) >= sizeof(sa.sun_path))
-		return (-1);
-	memset(&sa, 0, sizeof(sa));
-	sa.sun_family = AF_UNIX;
-	(void)snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", sock);
-	fd = -1;
-	for (i = 0; i < 50; i++) {
-		fd = socket(AF_UNIX, SOCK_STREAM, 0);
-		if (fd < 0)
-			return (-1);
-		if (connect(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0)
-			break;
-		(void)close(fd);
-		fd = -1;
-		{ struct timespec ts = { 0, 100000000 }; (void)nanosleep(&ts, NULL); }
-	}
-	if (fd < 0)
+	if ((fd = qmp_connect(sock)) < 0)
 		return (-1);
 	(void)read(fd, buf, sizeof(buf));		/* greeting */
 	{
@@ -566,60 +614,6 @@ qmp_status_is(const char *sock, const char *want)
 	return (*p == '"' && strncmp(p + 1, want, n) == 0 && p[1 + n] == '"');
 }
 
-/* The qemu child's process group, so a signal to us tears the whole VM down
- * (the outer `timeout` sends SIGTERM to us, not to qemu -- without this qemu is
- * orphaned and runs on).  Set after fork; the child setpgid's itself. */
-static volatile sig_atomic_t	g_qemu_pgid = -1;
-
-static void
-teardown_and_exit(int sig)
-{
-	if (g_qemu_pgid > 0)
-		(void)kill(-g_qemu_pgid, SIGKILL);
-	_exit(128 + sig);
-}
-
-/*
- * Read the guest's serial into the log for secs seconds, or until the log
- * holds until past its byte from (until NULL: the whole time).  The post-marker phase (steps,
- * hotplug, the settle before --shot) waits this way instead of sleeping,
- * so what the guest prints meanwhile lands in the dumped log.  1 when
- * qemu closed the serial (it exited), else 0.
- */
-static int
-drain_serial(int fd, int secs, const char *until, size_t from)
-{
-	struct timespec	now, end;
-
-	if (clock_gettime(CLOCK_MONOTONIC, &end) != 0)
-		return (0);
-	end.tv_sec += secs;
-	for (;;) {
-		fd_set		rfds;
-		struct timeval	tv = { 1, 0 };
-		char		hb[READ_CHUNK];
-		ssize_t		n;
-
-		if (until != NULL && logbuf != NULL &&
-		    strstr(logbuf + from, until) != NULL)
-			break;
-		if (clock_gettime(CLOCK_MONOTONIC, &now) != 0 ||
-		    now.tv_sec > end.tv_sec || (now.tv_sec == end.tv_sec &&
-		    now.tv_nsec >= end.tv_nsec))
-			break;
-		FD_ZERO(&rfds);
-		FD_SET(fd, &rfds);
-		if (select(fd + 1, &rfds, NULL, NULL, &tv) > 0 &&
-		    FD_ISSET(fd, &rfds)) {
-			n = read(fd, hb, sizeof(hb));
-			if (n <= 0)
-				return (1);
-			log_append(hb, (size_t)n);
-		}
-	}
-	return (0);
-}
-
 /* The monotonic clock in ms. */
 static int64_t
 mono_ms(void)
@@ -631,11 +625,15 @@ mono_ms(void)
 }
 
 /*
- * The serial read into the log for ms milliseconds.  1 when qemu closed
- * it (it exited), else 0.
+ * Read the guest's serial into the log for ms milliseconds, or until the
+ * log holds until past its byte from (until NULL: the whole time), or a
+ * signal ends the wait (waits_end).  The post-marker phase (steps,
+ * hotplug, the settle before --shot) waits this way instead of sleeping,
+ * so what the guest prints meanwhile lands in the dumped log.  1 when
+ * qemu closed the serial (it exited), else 0.
  */
 static int
-drain_ms(int fd, int ms)
+drain_ms(int fd, int ms, const char *until, size_t from)
 {
 	char		hb[READ_CHUNK];
 	int64_t		end = mono_ms() + ms, now;
@@ -643,11 +641,14 @@ drain_ms(int fd, int ms)
 	struct timeval	tv;
 	ssize_t		n;
 
-	while ((now = mono_ms()) < end) {
+	while ((now = mono_ms()) < end && !waits_end()) {
+		if (until != NULL && logbuf != NULL &&
+		    strstr(logbuf + from, until) != NULL)
+			break;
 		FD_ZERO(&rfds);
 		FD_SET(fd, &rfds);
-		tv.tv_sec = 0;
-		tv.tv_usec = (suseconds_t)(end - now) * 1000;
+		tv.tv_sec = (time_t)((end - now) / 1000);
+		tv.tv_usec = (suseconds_t)((end - now) % 1000) * 1000;
 		if (select(fd + 1, &rfds, NULL, NULL, &tv) > 0 &&
 		    FD_ISSET(fd, &rfds)) {
 			if ((n = read(fd, hb, sizeof(hb))) <= 0)
@@ -676,6 +677,13 @@ file_hash(const char *f)
 	return (n == 0 ? h : 0);
 }
 
+#define END_DRAIN_MS	2000	/* the serial qemu left, read at most */
+#define HP_WAIT_MAX	3600	/* SWM_HP_WAIT's s at most: its ms an int */
+#define SESSION_UP_MS	3000	/* past the marker: the session comes up */
+#define HOTKBD_DRAIN_MS	6000	/* the serial read past a hot-added keyboard */
+#define POWER_DRAIN_MS	40000	/* a powerdown or a cut: qemu's end waited */
+#define TERM_MS		5000	/* an ended qemu waited for, SIGKILL past */
+#define TERM_STEP_MS	100	/* a look at it this often */
 #define SETTLE_MS	3000	/* a step's reaction waited for at most */
 #define STILL_MS	700	/* no serial byte and the same screen: still */
 #define LOOK_MS		150	/* a look at the screen this often */
@@ -703,8 +711,9 @@ settle_step(const char *qmpsock, int fd)
 
 	if (snprintf(look, sizeof(look), "%s.look.ppm", qmpsock) >=
 	    (int)sizeof(look))
-		return (drain_serial(fd, SETTLE_MS / 1000, NULL, 0));
-	while ((now = mono_ms()) - t0 < SETTLE_MS && now - still < STILL_MS) {
+		return (drain_ms(fd, SETTLE_MS, NULL, 0));
+	while ((now = mono_ms()) - t0 < SETTLE_MS && now - still < STILL_MS &&
+	    !waits_end()) {
 		if (now >= next) {
 			nh = qmp_screendump(qmpsock, look) == 0 ?
 			    file_hash(look) : 0;
@@ -843,22 +852,27 @@ check_type_file(const char *path)
  * at the deadline or when qemu closed the serial (it exited).
  */
 #define SLEEP_POLL_SECS	20
+#define STATUS_POLL_MS	1000	/* the status asked this often */
 static int
 await_status(const char *sock, const char *want, int serial_fd)
 {
 	time_t	end = time(NULL) + SLEEP_POLL_SECS;
 
-	while (time(NULL) < end) {
+	while (time(NULL) < end && !waits_end()) {
 		if (qmp_status_is(sock, want))
 			return (0);
-		if (drain_serial(serial_fd, 1, NULL, 0)) {
+		if (drain_ms(serial_fd, STATUS_POLL_MS, NULL, 0)) {
 			fprintf(stderr, "qemu_console: --sleep-wake: qemu "
 			    "exited before status \"%s\"\n", want);
 			return (-1);
 		}
 	}
-	fprintf(stderr, "qemu_console: --sleep-wake: status not \"%s\" in "
-	    "%d s\n", want, SLEEP_POLL_SECS);
+	if (waits_end())
+		fprintf(stderr, "qemu_console: --sleep-wake: stopped by "
+		    "signal\n");
+	else
+		fprintf(stderr, "qemu_console: --sleep-wake: status not "
+		    "\"%s\" in %d s\n", want, SLEEP_POLL_SECS);
 	return (-1);
 }
 
@@ -890,9 +904,14 @@ sleep_wake(const char *sock, int secs, int serial_fd)
 		return (-1);
 	fprintf(stderr, "qemu_console: --sleep-wake: suspended, wake in %d s\n",
 	    secs);
-	if (drain_serial(serial_fd, secs, NULL, 0)) {
+	if (drain_ms(serial_fd, secs * 1000, NULL, 0)) {
 		fprintf(stderr, "qemu_console: --sleep-wake: qemu exited "
 		    "while asleep\n");
+		return (-1);
+	}
+	if (waits_end()) {
+		fprintf(stderr, "qemu_console: --sleep-wake: stopped by "
+		    "signal\n");
 		return (-1);
 	}
 	if (qmp_command(sock, "{\"execute\":\"system_wakeup\"}\n",
@@ -931,7 +950,7 @@ usb_plug(const char *qmpsock, const char *driver, const char *id,
  * --send-env), --type-file a file's first line (a secret kept off the
  * environment too, wiped once typed), then Enter, each char its qcode (type_qcode), and puts
  * "qemu_console: typed VAR" in the log.
- * 1 when qemu closed the serial meanwhile (drain_serial), else 0.  A
+ * 1 when qemu closed the serial meanwhile (drain_ms), else 0.  A
  * --sleep-wake without its sleep and wake sets *failed.
  */
 static int
@@ -990,7 +1009,7 @@ run_step(const char *qmpsock, const struct step *s, int serial_fd,
 			if (snprintf(cmd, sizeof(cmd), "%s.%d", s->arg, i) >=
 			    (int)sizeof(cmd) || qmp_screendump(qmpsock, cmd) != 0)
 				break;
-			if (drain_ms(serial_fd, END_LOOK_MS) != 0)
+			if (drain_ms(serial_fd, END_LOOK_MS, NULL, 0) != 0)
 				return (1);
 		}
 		break;
@@ -1131,9 +1150,9 @@ run_step(const char *qmpsock, const struct step *s, int serial_fd,
 	 * as it says (a page loading, say).
 	 */
 	if (s->kind == STEP_POWER || s->kind == STEP_CUT)
-		return (drain_serial(serial_fd, 40, NULL, 0));
+		return (drain_ms(serial_fd, POWER_DRAIN_MS, NULL, 0));
 	if (s->kind == STEP_WAIT)
-		return (drain_serial(serial_fd, s->secs, NULL, 0));
+		return (drain_ms(serial_fd, s->secs * 1000, NULL, 0));
 	/*
 	 * The place's disk slowed, put in or pulled, a USB device's, or the
 	 * cable's: the next step at once, as a hand does; a pull after a slow
@@ -1148,9 +1167,13 @@ run_step(const char *qmpsock, const struct step *s, int serial_fd,
 		return (0);
 	if (s->kind == STEP_UNTIL) {
 		from = s->next ? loglen : 0;
-		if (drain_serial(serial_fd, s->secs, s->arg, from))
+		if (drain_ms(serial_fd, s->secs * 1000, s->arg, from))
 			return (1);
-		if (logbuf == NULL || strstr(logbuf + from, s->arg) == NULL)
+		if (waits_end())
+			fprintf(stderr, "qemu_console: --until%s %s: stopped "
+			    "by signal\n", s->next ? "-next" : "", s->arg);
+		else if (logbuf == NULL ||
+		    strstr(logbuf + from, s->arg) == NULL)
 			fprintf(stderr, "qemu_console: --until%s %s: not seen "
 			    "in %d s\n", s->next ? "-next" : "", s->arg,
 			    s->secs);
@@ -1217,6 +1240,9 @@ main(int argc, char **argv)
 	struct step	 steps[MAX_STEPS];
 	char		 qmpsock[PATH_MAX], qmparg[PATH_MAX + 32];
 	struct rule	 rules[MAX_RULES];
+	siginfo_t	 gone;
+	sigset_t	 oset;
+	int		 sig, reaped;
 	char		*qargv[QARGV_MAX];
 	static char	 code[512], varsarg[512], disk[512], memarg[32];
 	static char	 nicarg[192], rtcarg[64];
@@ -1889,6 +1915,8 @@ main(int argc, char **argv)
 
 	if (pipe(inpipe) != 0 || pipe(outpipe) != 0)
 		err(1, "pipe");
+	/* Held until both sides of the fork have set qemu's group. */
+	teardown_set(teardown, &oset);
 	if ((pid = fork()) < 0)
 		err(1, "fork");
 	if (pid == 0) {
@@ -1904,18 +1932,17 @@ main(int argc, char **argv)
 		(void)close(inpipe[0]); (void)close(inpipe[1]);
 		(void)close(outpipe[0]); (void)close(outpipe[1]);
 		(void)setpgid(0, 0);	/* own group: killable as a unit */
+		teardown_set(SIG_DFL, NULL);
+		(void)sigprocmask(SIG_SETMASK, &oset, NULL);
 		execvp(qargv[0], qargv);
 		_exit(127);
 	}
 	(void)close(inpipe[0]);
 	(void)close(outpipe[1]);
 	(void)signal(SIGPIPE, SIG_IGN);
-	/* Tear qemu down if WE are signalled (the outer `timeout`/a HUP sends to
-	 * us, not to qemu): kill its process group so it never orphans. */
+	(void)setpgid(pid, pid);
 	g_qemu_pgid = pid;
-	(void)signal(SIGINT, teardown_and_exit);
-	(void)signal(SIGTERM, teardown_and_exit);
-	(void)signal(SIGHUP, teardown_and_exit);
+	(void)sigprocmask(SIG_SETMASK, &oset, NULL);
 
 	deadline = time(NULL) + timeout;
 	for (;;) {
@@ -1925,7 +1952,7 @@ main(int argc, char **argv)
 		ssize_t		n;
 		int		sel, r;
 
-		if (time(NULL) >= deadline)
+		if (time(NULL) >= deadline || waits_end())
 			break;
 		FD_ZERO(&rfds);
 		FD_SET(outpipe[0], &rfds);
@@ -1937,6 +1964,8 @@ main(int argc, char **argv)
 		}
 		if (sel > 0 && FD_ISSET(outpipe[0], &rfds)) {
 			n = read(outpipe[0], buf, sizeof(buf));
+			if (n == 0)
+				closed = 1;	/* qemu ended */
 			if (n <= 0)
 				break;
 			log_append(buf, (size_t)n);
@@ -1974,7 +2003,7 @@ main(int argc, char **argv)
 				 * Case-insensitive: a prompt's case is the
 				 * firmware's or the guest's, not the rule's.
 				 */
-				while (answers < max_answers &&
+				while (answers < max_answers && !waits_end() &&
 				    rules[r].from <= loglen &&
 				    (hit = strcasestr(logbuf + rules[r].from,
 				    rules[r].pat)) != NULL) {
@@ -1996,20 +2025,15 @@ main(int argc, char **argv)
 				}
 			}
 		}
-		if (waitpid(pid, &status, WNOHANG) == pid) {
+		memset(&gone, 0, sizeof(gone));
+		if (waitid(P_PID, pid, &gone, WEXITED | WNOHANG |
+		    WNOWAIT) == 0 && gone.si_pid == pid) {
 			/*
-			 * qemu exited; the marker was caught above if present.
-			 * This branch does not drain the pipe, so a guest that
-			 * exits exactly at its marker (still unread) could miss
-			 * it -- but both callers run past the marker (the boot
-			 * guest) or never exit (the stub halts), so success is
-			 * caught on the read path.  A caller whose guest exits
-			 * at its marker must drain here.
+			 * qemu exited, seen and not reaped: the end path reaps
+			 * it, reads the serial it left, and finds a marker
+			 * there.
 			 */
-			pid = -1;
-			child_exited = 1;
-			if (logbuf != NULL && strstr(logbuf, done) != NULL)
-				rc = 0;
+			closed = 1;
 			break;
 		}
 	}
@@ -2017,10 +2041,9 @@ main(int argc, char **argv)
 	/* Marker reached: optionally drive key chords into the session (--key,
 	 * e.g. spawn an app in the container), then grab the framebuffer (--shot).
 	 * Best-effort -- neither ever fails the run; a --sleep-wake can. */
-	if (rc == 0 && pid > 0 && (shot != NULL || nsteps > 0 || hotplug)) {
-		/* the session comes up */
-		closed = drain_serial(outpipe[0], 3, NULL, 0);
-		for (i = 0; i < nsteps && !failed; i++)
+	if (rc == 0 && !closed && (shot != NULL || nsteps > 0 || hotplug)) {
+		closed = drain_ms(outpipe[0], SESSION_UP_MS, NULL, 0);
+		for (i = 0; i < nsteps && !failed && !waits_end(); i++)
 			closed |= run_step(qmpsock, &steps[i], outpipe[0],
 			    &failed);
 		if (failed)
@@ -2036,14 +2059,18 @@ main(int argc, char **argv)
 			const char	*ws = getenv("SWM_HP_WAIT");
 			int		 gw = ws != NULL ? atoi(ws) : 14;
 
+			if (gw > HP_WAIT_MAX)
+				gw = HP_WAIT_MAX;
 			if (gw > 0)	/* boot grace */
-				closed |= drain_serial(outpipe[0], gw, NULL, 0);
+				closed |= drain_ms(outpipe[0], gw * 1000, NULL,
+				    0);
 			(void)usb_plug(qmpsock, "usb-kbd", "hotkbd", NULL);
-			closed |= drain_serial(outpipe[0], 6, NULL, 0);
+			closed |= drain_ms(outpipe[0], HOTKBD_DRAIN_MS, NULL,
+			    0);
 		}
 		if (shot != NULL) {
 			/* settle, then shot */
-			closed |= drain_serial(outpipe[0], settle, NULL, 0);
+			closed |= drain_ms(outpipe[0], settle * 1000, NULL, 0);
 			if (qmp_screendump(qmpsock, shot) != 0)
 				fprintf(stderr,
 				    "qemu_console: screendump to %s failed\n", shot);
@@ -2055,38 +2082,55 @@ main(int argc, char **argv)
 	 * the steps.  A line the run must show, not a time to show it by.
 	 */
 	wend = time(NULL) + WANT_SECS;
-	for (i = 0; rc == 0 && pid > 0 && !closed && i < nwants; i++)
+	for (i = 0; rc == 0 && !closed && !waits_end() && i < nwants; i++)
 		if (strstr(logbuf, wants[i]) == NULL && time(NULL) < wend)
-			closed |= drain_serial(outpipe[0],
-			    (int)(wend - time(NULL)), wants[i], 0);
+			closed |= drain_ms(outpipe[0],
+			    (int)(wend - time(NULL)) * 1000, wants[i], 0);
 
 	/* --off: past the marker the guest powers itself off: qemu ends. */
-	if (off && rc == 0 && pid > 0 && !closed)
-		closed = drain_serial(outpipe[0], OFF_SECS, NULL, 0);
+	if (off && rc == 0 && !closed && !waits_end())
+		closed = drain_ms(outpipe[0], OFF_SECS * 1000, NULL, 0);
 
-	/* qemu closed the serial after the marker: it exited.  Reap it. */
-	if (closed && pid > 0) {
-		(void)waitpid(pid, &status, 0);
-		pid = -1;
-		child_exited = 1;
-	}
-	if (pid > 0) {
-		(void)kill(pid, SIGTERM);
-		for (i = 0; i < 50; i++) {
-			if (waitpid(pid, &status, WNOHANG) == pid) {
-				pid = -1;
-				break;
-			}
-			{
-				struct timespec ts = { 0, 100000000 };
-				(void)nanosleep(&ts, NULL);
-			}
+	/*
+	 * The one end of qemu.  qemu that closed its serial is waited for as
+	 * long as it takes; else its group gets SIGTERM and is waited for
+	 * TERM_MS.  Past a signal neither is waited for: its group gets
+	 * SIGKILL.  Its group is no signal's from here.  An end after a
+	 * signal is teardown's, not qemu's own.  Then the serial it left, to
+	 * EOF or for END_DRAIN_MS.
+	 */
+	g_qemu_pgid = 0;
+	if (!closed)
+		(void)kill(-pid, SIGTERM);
+	reaped = 0;
+	for (i = 0; !reaped; i += TERM_STEP_MS) {
+		if (waitpid(pid, &status, WNOHANG) == pid) {
+			reaped = 1;
+		} else if ((!closed && i >= TERM_MS) || g_signalled != 0) {
+			break;
+		} else {
+			struct timespec ts = { 0, TERM_STEP_MS * 1000000L };
+			(void)nanosleep(&ts, NULL);
 		}
-		if (pid > 0) {
-			(void)kill(pid, SIGKILL);
-			(void)waitpid(pid, &status, 0);
-		}
 	}
+	if (!reaped) {
+		(void)kill(-pid, SIGKILL);
+		while (waitpid(pid, &status, 0) == -1 && errno == EINTR)
+			;
+	}
+	(void)drain_ms(outpipe[0], END_DRAIN_MS, NULL, 0);
+	sig = g_signalled;
+	child_exited = closed && reaped && sig == 0;	/* qemu's own end */
+	/*
+	 * The marker in the serial qemu left before its own end: reached,
+	 * when the run asked nothing past it (steps, --shot, the hot-plug
+	 * key), which did not run.
+	 */
+	if (child_exited && rc == 1 && nsteps == 0 && shot == NULL &&
+	    !hotplug && logbuf != NULL && strstr(logbuf, done) != NULL)
+		rc = 0;
+	if (sig != 0)
+		rc = 128 + sig;
 
 	/* --off: a qemu that did not end by itself, or not cleanly: exit 4. */
 	if (off && rc == 0 && (!child_exited || !WIFEXITED(status) ||
@@ -2107,10 +2151,13 @@ main(int argc, char **argv)
 	if (logbuf != NULL && loglen > 0)
 		(void)fwrite(logbuf, 1, loglen, stdout);
 	(void)fflush(stdout);
-	fprintf(stderr, "\nqemu_console: %s (answered %d prompt(s))\n",
-	    rc == 0 || rc == 4 || rc == 5 ? "reached marker" :
-	    "did NOT reach marker",
-	    answers);
+	if (sig != 0)
+		fprintf(stderr, "\nqemu_console: stopped by signal %d "
+		    "(answered %d prompt(s))\n", sig, answers);
+	else
+		fprintf(stderr, "\nqemu_console: %s (answered %d prompt(s))\n",
+		    rc == 0 || rc == 4 || rc == 5 ? "reached marker" :
+		    "did NOT reach marker", answers);
 	if (child_exited) {
 		if (WIFEXITED(status))
 			fprintf(stderr, "qemu_console: qemu exited %d%s\n",

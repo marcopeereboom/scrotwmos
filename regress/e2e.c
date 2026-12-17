@@ -80,6 +80,29 @@
 
 #define E2E_LOG_MAX	(256L * 1024 * 1024)	/* a runaway guest's cap */
 #define E2E_RE_CACHE	64
+/*
+ * A child stopped: past SIGTERM it is waited for E2E_TTY_TERM_MS, its
+ * output read meanwhile (e2e_tty_run), then past SIGKILL E2E_KILL_MS.
+ * A child that writes its log at its end (qemu_console: its reap, its
+ * last serial for 2 s, its write) must end within E2E_TTY_TERM_MS, or
+ * the KILL cuts its log.
+ */
+#define E2E_TTY_TERM_MS	5000
+#define E2E_KILL_MS	5000
+
+/* A child's output, read while it is waited for (stop_reading). */
+struct reading {
+	int		 fd;
+	char		*out;
+	size_t		 cap;
+	size_t		*len;
+	int		*copy;
+};
+
+static int	tty_take(int, char *, size_t, size_t *, int *);
+static int	tty_rest(int, char *, size_t, size_t *, int *, long long,
+		    int);
+static int	stop_reading(pid_t, int, int, struct reading *);
 
 volatile sig_atomic_t	e2e_stop_flag;
 
@@ -1396,6 +1419,32 @@ fail:
 int
 e2e_stop(pid_t pid, int pidfd, int ms)
 {
+	return (stop_reading(pid, pidfd, ms, NULL));
+}
+
+/*
+ * pidfd waited for at most ms; rd's fd read meanwhile, to its end, when
+ * rd is not NULL.  0 it ended, -1 not.
+ */
+static int
+wait_reading(int pidfd, int ms, struct reading *rd)
+{
+	long long	until = e2e_ms() + ms, left;
+
+	if (rd != NULL && tty_rest(rd->fd, rd->out, rd->cap, rd->len,
+	    rd->copy, until, pidfd) == 0)
+		return (0);
+	left = until - e2e_ms();
+	return (e2e_pidfd_wait(pidfd, left > 0 ? (int)left : 0));
+}
+
+/*
+ * e2e_stop, its output read meanwhile into rd when not NULL: a child that
+ * writes much as it ends is not held on a full pipe.
+ */
+static int
+stop_reading(pid_t pid, int pidfd, int ms, struct reading *rd)
+{
 	int	st = -1, own = 0;
 
 	if (pid <= 0)
@@ -1407,9 +1456,9 @@ e2e_stop(pid_t pid, int pidfd, int ms)
 	}
 	(void)e2e_signal(pidfd, SIGCONT);
 	(void)e2e_signal(pidfd, SIGTERM);
-	if (e2e_pidfd_wait(pidfd, ms) != 0) {
+	if (wait_reading(pidfd, ms, rd) != 0) {
 		(void)e2e_signal(pidfd, SIGKILL);
-		(void)e2e_pidfd_wait(pidfd, 5000);
+		(void)wait_reading(pidfd, E2E_KILL_MS, rd);
 	}
 	if (own)
 		(void)close(pidfd);
@@ -1449,22 +1498,35 @@ tty_take(int fd, char *buf, size_t cap, size_t *len, int *copy)
 	return (0);
 }
 
-/* What fd has, as tty_take, until its end or the time until. */
-static void
+/*
+ * What fd has, as tty_take, until its end or the time until, or until
+ * pidfd (-1 none) says its child ended: 0 then, else -1.
+ */
+static int
 tty_rest(int fd, char *buf, size_t cap, size_t *len, int *copy,
-    long long until)
+    long long until, int pidfd)
 {
-	struct pollfd	pf;
+	struct pollfd	pf[2];
 	long long	left;
+	nfds_t		n = pidfd >= 0 ? 2 : 1;
 
-	pf.fd = fd;
-	pf.events = POLLIN;
+	pf[0].fd = fd;
+	pf[0].events = POLLIN;
+	pf[1].fd = pidfd;
+	pf[1].events = POLLIN;
 	while ((left = until - e2e_ms()) > 0) {
-		pf.revents = 0;
-		if (poll(&pf, 1, (int)left) != 1 ||
+		pf[0].revents = pf[1].revents = 0;
+		if (poll(pf, n, (int)left) < 1)
+			break;
+		if (n == 2 && (pf[1].revents & POLLIN) != 0)
+			return (0);
+		if (n == 2 && (pf[1].revents & (POLLNVAL | POLLERR)) != 0)
+			return (-1);
+		if (pf[0].revents != 0 &&
 		    tty_take(fd, buf, cap, len, copy) != 0)
 			break;
 	}
+	return (-1);
 }
 
 int
@@ -1475,6 +1537,7 @@ e2e_tty_run(struct e2e_tty *t)
 	struct pollfd		 pf;
 	char			 errf[] = "/tmp/e2e-tty.XXXXXX", line[1024];
 	long long		 end = e2e_ms() + t->ms;
+	struct reading		 rd;
 	size_t			 olen = 0, elen = 0, i = 0, n;
 	ssize_t			 r;
 	pid_t			 pid = -1;
@@ -1567,24 +1630,31 @@ e2e_tty_run(struct e2e_tty *t)
 		if (waitpid(pid, &st, WNOHANG) == pid)
 			done = 1;
 	}
-	if (!done)
-		st = e2e_stop(pid, -1, 5000);
+	/* Stopped, its output read while it ends: its last write whole. */
+	if (!done) {
+		rd.fd = src;
+		rd.out = t->out;
+		rd.cap = t->outcap;
+		rd.len = &olen;
+		rd.copy = &cp;
+		st = stop_reading(pid, -1, E2E_TTY_TERM_MS, &rd);
+	}
 	t->echo_on = tcgetattr(sl, &tio) == 0 && (tio.c_lflag & ECHO) != 0;
 	/* The rest, to the end its slave's or pipe's last holder gives. */
 	(void)close(sl);
 	sl = -1;
-	tty_rest(src, t->out, t->outcap, &olen, &cp, e2e_ms() +
-	    E2E_TTY_REST_MS);
+	(void)tty_rest(src, t->out, t->outcap, &olen, &cp, e2e_ms() +
+	    E2E_TTY_REST_MS, -1);
 	cp = -1;
 	if (src != m)
-		tty_rest(m, t->echo, t->echocap, &elen, &cp, e2e_ms() +
-		    E2E_TTY_REST_MS);
+		(void)tty_rest(m, t->echo, t->echocap, &elen, &cp, e2e_ms() +
+		    E2E_TTY_REST_MS, -1);
 	if (ef >= 0 && (r = pread(ef, t->err, t->errcap - 1, 0)) > 0)
 		t->err[r] = '\0';
 	rc = done && WIFEXITED(st) ? WEXITSTATUS(st) : E2E_TTY_LATE;
 out:
 	if (rc == -1 && pid > 0)
-		(void)e2e_stop(pid, -1, 5000);
+		(void)e2e_stop(pid, -1, E2E_TTY_TERM_MS);
 	if (ef >= 0)
 		(void)close(ef);
 	for (n = 0; n < 2; n++) {
