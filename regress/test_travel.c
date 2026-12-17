@@ -396,8 +396,8 @@ static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
  * before its draw do nothing), a, its popup asking, the password.
  */
 #define F7_ACCEPT	"--key", "meta_l f7", "--within", "60", \
-			"--until-next", "panel 7: open", "--wait", "2", \
-			"--key", "a", "--within", "60", "--until-next", \
+			"--until", "panel 7: open", "--wait", "2", \
+			"--key", "a", "--within", "60", "--until", \
 			"panel 7: asking to accept", "--type-env", \
 			"SWM_TEST_PASS"
 /*
