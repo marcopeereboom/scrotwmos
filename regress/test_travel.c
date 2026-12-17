@@ -3906,7 +3906,15 @@ main(int argc, char *argv[])
 	    "monitor: points: off, set in F11", NULL }, (const char *[]){
 	    "F11 refused", "the copy child died", NULL });
 	boot(11, WORLD, pass1, "session ab: launched", 0, (const char *[]){
-	    "--until", "session vm3: launched", "--wait", "10", "--key",
+	    "--until", "session vm3: launched",
+	    /*
+	     * The share's first whole copy makes its first scrub due: it
+	     * ends here, or boot 12 runs it and its point is busy.  Before
+	     * F11's o: points on, the share's place waits for the
+	     * sessions' of the next hour.
+	     */
+	    "--within", "240", "--until", "monitor: place (share): scrubbed",
+	    "--wait", "10", "--key",
 	    "meta_l f11", "--key", "d", "--key", "a",
 	    "--wait", "2", "--type-env", "SWM_TEST_PASS",
 	    "--until", "deleted in F11: every point goes",
@@ -3916,7 +3924,8 @@ main(int argc, char *argv[])
 	    "--powerdown", NULL }, (const char *[]){
 	    "monitor: points: off, set in F11",
 	    "deleted in F11: every point goes",
-	    "monitor: points: on, set in F11", NULL }, (const char *[]){
+	    "monitor: points: on, set in F11",
+	    "monitor: place (share): scrubbed", NULL }, (const char *[]){
 	    "monitor: points: a point taken (ab)", "F11 refused", NULL });
 	/*
 	 * f11 mount: the hour's point mounted in the session by b, its top
@@ -3939,9 +3948,9 @@ main(int argc, char *argv[])
 	    /*
 	     * F11 refuses the share's point while the share's copy or
 	     * scrub runs ("busy"): its copy, after its record lets the
-	     * place in, may still run here.
+	     * place in, may still run here.  Boot 11 ran its scrub.
 	     */
-	    "--until", "monitor: place (share): scrubbed",
+	    "--until", "monitor: place (share): copied",
 	    "--key", "s", "--wait", "3", "--key", "m", "--until",
 	    "monitor: points: a point of the share mounted in its session",
 	    "--wait", "3", "--key", "u",
@@ -3959,6 +3968,7 @@ main(int argc, char *argv[])
 	    "monitor: place (share): copied", NULL },
 	    (const char *[]){
 	    "the copy child died", "a scrub is due",
+	    "monitor: place (share): a scrub begins",
 	    "its base read back whole first", "F11 refused",
 	    "panel 11: the point's directory", NULL });
 	(void)snprintf(why, sizeof(why), "%s", boot_why(10));
