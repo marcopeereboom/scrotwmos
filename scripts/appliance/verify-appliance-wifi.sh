@@ -67,6 +67,7 @@
 #   env: SWM_WPASS1  the marco slot's password, [a-z0-9]
 #        SWM_WPASS2  firmware: the marcob slot's, [a-z0-9]
 #        WIFI_HOST   the card (default 0000:03:00.0)
+#        PROOF_MACHINE_MIB  a leg's machine in MiB (make sets it)
 #        WIFI_WIRED  1: qemu's e1000e beside the card (the beside leg's
 #                    always); the card is then 0000:02:00.0, approved
 #                    apart: run approve with it first
@@ -134,6 +135,8 @@ done
 [ "$LEG" = stick ] || case ${SWM_WPASS1:-} in
 '' | *[!a-z0-9]*) die "SWM_WPASS1 (marco) unset or not [a-z0-9]" ;;
 esac
+[ "$LEG" = stick ] || [ -n "${PROOF_MACHINE_MIB:-}" ] ||
+    die "PROOF_MACHINE_MIB: the MiB of a leg's machine (make sets it)"
 case $LEG in
 approve | scan | beside) ;;
 firmware)
@@ -343,7 +346,8 @@ echo "verify-appliance-wifi[$LEG]: booting with $WIFI_HOST"
 # shellcheck disable=SC2086
 SWM_TEST_PASS="$SWM_WPASS1" timeout --foreground 1800 "$DRIVER" \
     --img "$IMG" --nvme-disk $_nic --hostdev "$WIFI_HOST" --viommu \
-    --aw-bits 39 --ovmf "$OVMF" --vars "$W/vars.fd" --mem 6144 --usb-kbd \
+    --aw-bits 39 --ovmf "$OVMF" --vars "$W/vars.fd" \
+    --mem "$PROOF_MACHINE_MIB" --usb-kbd \
     --expect "username: " --send marco \
     --expect "password: " --send-env SWM_TEST_PASS \
     --done "session ab: launched" --nogo "launch failed" --timeout 300 \

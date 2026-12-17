@@ -3407,23 +3407,37 @@ $(REL)/repo/$(WORLD_ARCH)-repodata: mk/world-repo.mk \
 	$(call world_repo,$(@D),$(word 2,$^),$(word 3,$^),$(word 4,$^))
 
 # A machine slot: $(1) run holding one of the box's PROOF_SLOTS, a lock
-# file each, by default as many as its free memory holds machines of
-# 6 GiB (6.5 with qemu's own) beside 2 GiB of its own: memory another
-# VM on the box holds is not the proof's.  A command waits, said once,
-# until one is free; the lock goes with the command.
-# A slot is the box's, not a run's: runs from other checkouts share them.
-ifeq ($(origin PROOF_SLOTS),undefined)
-PROOF_SLOTS := $(shell awk '/^MemAvailable:/ { \
-	k = int(($$2 / 1048576 - 2) / 6.5); print (k < 1 ? 1 : k) }' \
-	/proc/meminfo)
-endif
-export PROOF_SLOTS
+# file each; a command waits, said once, until one is free, and the lock
+# goes with the command.  A slot is the box's, not a run's: runs from
+# other checkouts share them.  A slot holds the proof's largest machine,
+# PROOF_MACHINE_MIB (exported: each machine of that size takes it).
+# The count is mk/proof-slots.awk's, at its first use: the slots the
+# free memory holds, one at the least; or the PROOF_SLOTS given,
+# checked; else PROOF_SLOTS_LACK says why none runs.  The makes the
+# proof starts are given the count, or the value given that the lack
+# came of (PROOF_ARGS), and find the same.
+PROOF_MACHINE_MIB ?= 6144
+PROOF_QEMU_MIB ?= 512
+PROOF_BOX_MIB ?= 2048
+export PROOF_MACHINE_MIB
+proof_given := $(PROOF_SLOTS)
+proof_count = $(eval proof_count := $(shell \
+	u='$(subst ','\'',$(proof_given))' \
+	m='$(subst ','\'',$(PROOF_MACHINE_MIB))' \
+	q='$(subst ','\'',$(PROOF_QEMU_MIB))' \
+	h='$(subst ','\'',$(PROOF_BOX_MIB))' \
+	awk -f mk/proof-slots.awk /proc/meminfo))$(proof_count)
+override PROOF_SLOTS = $(strip $(if $(filter lack:, \
+	$(firstword $(proof_count))),,$(proof_count)))
+override PROOF_SLOTS_LACK = $(if $(PROOF_SLOTS),,$(or $(strip $(patsubst \
+	lack:%,%,$(proof_count))),no count of the proof slots (awk or \
+	/proc/meminfo)))
+unexport PROOF_SLOTS PROOF_SLOTS_LACK
+# The proof's makes' words: the count, or the value given.
+PROOF_ARGS = PROOF_SLOTS='$(subst ','\'',$(or $(PROOF_SLOTS),$(proof_given)))'
 PROOF_SLOT_DIR = /var/tmp/swm-proof-slots
 define proof_slot
-case '$(PROOF_SLOTS)' in '' | *[!0-9]* | 0) \
-	echo "proof: PROOF_SLOTS '$(PROOF_SLOTS)': a whole number, 1 or more" >&2; \
-	exit 2 ;; \
-esac; \
+$(if $(PROOF_SLOTS_LACK),echo "proof: $(PROOF_SLOTS_LACK)" >&2; exit 2;) \
 mkdir -p $(PROOF_SLOT_DIR) || exit 1; \
 chmod 1777 $(PROOF_SLOT_DIR) 2> /dev/null; \
 take() { \
@@ -3455,11 +3469,11 @@ endef
 # swm-vmm on the host: the time travel leg makes its backup place there,
 # as rescue does, and reads each hour back off it.
 CHECK_APPLIANCE_LOG = $(BUILDDIR)/check-appliance
-check-appliance-media = $(MAKE) -k media-shots
-check-appliance-install = $(MAKE) -k proof-stages
-check-appliance-negative = $(MAKE) -k negative-legs
-check-appliance-web = $(MAKE) -k web-legs
-check-appliance-wifi = $(MAKE) -k wifi-legs
+check-appliance-media = $(MAKE) $(PROOF_ARGS) -k media-shots
+check-appliance-install = $(MAKE) $(PROOF_ARGS) -k proof-stages
+check-appliance-negative = $(MAKE) $(PROOF_ARGS) -k negative-legs
+check-appliance-web = $(MAKE) $(PROOF_ARGS) -k web-legs
+check-appliance-wifi = $(MAKE) $(PROOF_ARGS) -k wifi-legs
 check-appliance.goal = appliance-tools netplace-vm
 check-appliance-tools.goal = $(check-appliance.goal)
 check-appliance.needs = media all vmm
@@ -3479,7 +3493,8 @@ check-appliance.needs = media all vmm
 #           made under umask 002 makes one);
 #   kvm     /dev/kvm to open;
 #   sudo    sudo -n;
-#   ovmf    OVMF and OVMF_VARS.
+#   ovmf    OVMF and OVMF_VARS;
+#   slots   a proof slot: PROOF_SLOTS_LACK empty.
 # <suite>.pkgs: the packages it needs (mk/void-pkgs.mk), on Void.
 # <suite>.build: the KiB it writes under BUILDDIR beyond what is there.
 # <suite>.tmp: the KiB it writes in /tmp, where the VM tests make their
@@ -3503,7 +3518,7 @@ proof_clone = { d='$(abspath $(BUILDDIR))'; \
 proof_disk_kib = $$(n=0; if $(proof_clone); then \
 	h=$$(du -k "$(PROOF_DISK)" 2>/dev/null | cut -f1); \
 	l=$(words $(PROOF_LEGS)); \
-	[ $$l -le $(PROOF_SLOTS) ] || l=$(PROOF_SLOTS); \
+	$(if $(PROOF_SLOTS),[ $$l -le $(PROOF_SLOTS) ] || l=$(PROOF_SLOTS);) \
 	n=$$(($(DISK_GB) * $(GIB) - $${h:-0} + \
 	    l * $(PROOF_LEG_GB) * $(GIB))); \
 	else for f in $(PROOF_DISKS); do \
@@ -3553,10 +3568,10 @@ check-hostboot.box = $(GATE_BOOT)
 check-hostboot.pkgs = $(GATE_BOOT_PKGS)
 check-stub.box = $(GATE_BOOT)
 check-stub.pkgs = $(GATE_BOOT_PKGS)
-install-proof.box = $(GATE_BOOT)
+install-proof.box = $(GATE_BOOT) slots
 install-proof.pkgs = $(GATE_BOOT_PKGS)
 install-proof.build = $(proof_disk_kib)
-check-appliance-tools.box = $(GATE_BOOT) rootfs
+check-appliance-tools.box = $(GATE_BOOT) rootfs slots
 check-appliance-tools.pkgs = $(GATE_VM_PKGS)
 check-appliance-tools.build = $(proof_disk_kib)
 CHECK_ENV_GATED = check-root check-ns check-seat check-container check-ta \
@@ -3597,6 +3612,7 @@ env_tree = for t in '$(CURDIR)' '$(abspath $(BUILDDIR))'; do \
 env_kvm = [ -r /dev/kvm ] && [ -w /dev/kvm ] || \
 	$(call env_say,/dev/kvm to open);
 env_sudo = sudo -n true 2>/dev/null || $(call env_say,sudo -n);
+env_slots = $(if $(PROOF_SLOTS_LACK),$(call env_say,$(PROOF_SLOTS_LACK));)
 env_ovmf = for f in '$(OVMF)' '$(OVMF_VARS)'; do \
 	[ -f "$$f" ] || $(call env_say,$$f (OVMF or OVMF_VARS)); \
 	done;
@@ -3624,7 +3640,7 @@ env_room = for t in "$(abspath $(BUILDDIR)):$(or $(strip $(1)),0)" \
 	done;
 # $(call check_env,<box>,<pkgs>,<build KiB>,<tmp KiB>)
 check_env = m=; \
-	$(foreach n,rootfs tree kvm sudo ovmf,$(if $(filter $(n),$(1)), \
+	$(foreach n,rootfs tree kvm sudo ovmf slots,$(if $(filter $(n),$(1)), \
 	    $(env_$(n)))) \
 	$(if $(2),$(call env_pkgs,$(2))) \
 	$(call env_room,$(3),$(4)) \
@@ -3651,7 +3667,8 @@ $(CHECK_APPLIANCE_PARTS) $(CHECK_APPLIANCE_APART): check-appliance-tools
 check-appliance: check-appliance-tools
 	@echo "check-appliance: $(CHECK_APPLIANCE_PARTS:check-appliance-%=%)," \
 	    "logs in $(CHECK_APPLIANCE_LOG)"
-	@$(MAKE) -k $(CHECK_APPLIANCE_PARTS) && echo "check-appliance: ALL PASS"
+	@$(MAKE) $(PROOF_ARGS) -k $(CHECK_APPLIANCE_PARTS) && \
+	    echo "check-appliance: ALL PASS"
 
 # The install proof alone (mk/proof.mk), on what it runs made first, as
 # check-appliance makes it: the media, the tree, swm-vmm and its tools
@@ -3668,7 +3685,7 @@ install-proof.goal = $(check-appliance.goal)
 install-proof.needs = media all vmm
 install-proof:
 	$(REGRESS)
-	$(MAKE) -k proof-stages
+	$(MAKE) $(PROOF_ARGS) -k proof-stages
 
 # The whole ladder in one word: build everything, and every suite this
 # box can run, at once; each suite's output whole as it ends (-O).

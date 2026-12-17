@@ -400,6 +400,7 @@ static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
 
 static const char	*img, *outdir, *pass1, *pass2, *pass3, *pass4, *ovmf;
 static const char	*ovmf_vars, *bplace;	/* bplace: the boot's place */
+static const char	*mem;		/* a boot's MiB: PROOF_MACHINE_MIB */
 static char		 w[PATH_MAX], place[PATH_MAX + 32], pwf[PATH_MAX + 32];
 static char		 place2[PATH_MAX + 32], pwf4[PATH_MAX + 32];
 static char		 pwnew[PATH_MAX + 32];	/* place world's slot B line */
@@ -1568,7 +1569,7 @@ boot(int k, const char *user, const char *pass, const char *done,
 	if (nokvm)
 		av[n++] = "--no-kvm";
 	av[n++] = "--mem";
-	av[n++] = "6144";
+	av[n++] = mem;
 	av[n++] = "--rtc";
 	av[n++] = rtc;
 	av[n++] = "--expect";
@@ -3560,6 +3561,7 @@ main(int argc, char *argv[])
 	    "/usr/share/qemu/edk2-x86_64-code.fd";
 	ovmf_vars = (e = getenv("OVMF_VARS")) != NULL ? e :
 	    "/usr/share/qemu/edk2-i386-vars.fd";
+	mem = getenv("PROOF_MACHINE_MIB");	/* --mem checks it */
 	if (realpath(REGRESS_DIR "/..", tree) == NULL)
 		tally_skip("no tree at %s/..", REGRESS_DIR);
 	(void)snprintf(driver, sizeof(driver), "%s/build/regress/qemu_console",
@@ -3573,12 +3575,13 @@ main(int argc, char *argv[])
 	(void)snprintf(swmtool, sizeof(swmtool),
 	    "%s/build/regress/swmtool-proof", tree);
 	if (geteuid() != 0 || pass1 == NULL || pass3 == NULL ||
-	    pass4 == NULL || access(img, R_OK | W_OK) != 0 ||
+	    pass4 == NULL || mem == NULL || access(img, R_OK | W_OK) != 0 ||
 	    access(driver, X_OK) != 0 || access(keys_open, X_OK) != 0 ||
 	    access(swmtool, X_OK) != 0 ||
 	    access(ovmf, R_OK) != 0 || access(ovmf_vars, R_OK) != 0)
-		tally_skip("needs root, SWM_WPASS1, 3 and 4, the disk, OVMF, "
-		    "qemu_console, keys_open_disk and swmtool");
+		tally_skip("needs root, SWM_WPASS1, 3 and 4, "
+		    "PROOF_MACHINE_MIB, the disk, OVMF, qemu_console, "
+		    "keys_open_disk and swmtool");
 	nokvm = access("/dev/kvm", R_OK | W_OK) != 0;
 	/* The mounts this run makes are its own, /mnt too. */
 	if (unshare(CLONE_NEWNS) != 0 || mount(NULL, "/", NULL, MS_REC |

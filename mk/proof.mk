@@ -127,24 +127,26 @@ proof-preflight:
 # One machine: OVMF, the media $(2) a read-only USB stick on xHCI, the
 # blank or installed NVMe disk $(3), qemu's user network on the NIC every
 # boot of the disk has, an xHCI with nothing on it (its record sealed at
-# install, for test_travel's devvm), four CPUs and 6 GiB, behind an IOMMU
-# (no dom0 installs without one), in a slot; $(4) the run's own words (fw_cfg,
-# markers); the serial to $(5), qemu_console's to $(6).  An hour, then
-# the guest must power off by itself, qemu exit 0.
+# install, for test_travel's devvm), four CPUs and PROOF_MACHINE_MIB,
+# behind an IOMMU (no dom0 installs without one), in a slot; $(4) the
+# run's own words (fw_cfg, markers); the serial to $(5), qemu_console's
+# to $(6).  An hour, then the guest must power off by itself, qemu
+# exit 0.
 proof_machine = $(call proof_slot,$(QC) --ovmf $(OVMF) --vars $(1) \
     --img $(2) --usb-disk --ro --target $(3) --net --nic e1000e --usb-hcd \
-    --smp 4 --mem 6144 --viommu $(4) --off --timeout 3600 > $(5) 2> $(6))
+    --smp 4 --mem $(PROOF_MACHINE_MIB) --viommu $(4) --off --timeout 3600 \
+    > $(5) 2> $(6))
 
 # --- phase 1 -------------------------------------------------------------
 
 # The proof's settings, written when one changes: a new base, mirror,
-# stick, disk size or firmware makes the installs again.
+# stick, disk size, firmware or machine size makes the installs again.
 PROOF_REPO = $(or $(MIRROR),https://repo-fastly.voidlinux.org/current)
 # PROOF_KBD: the install's keyboard; every key the legs type, at the
 # stub and at the lock, is what its user types (qemu_console, SWM_LAYOUT).
 PROOF_KBD ?= us
 PROOF_SET = $(BASE) $(PROOF_REPO) $(STICK) $(DISK_GB) $(OVMF) $(OVMF_VARS) \
-    $(PROOF_KBD)
+    $(PROOF_KBD) $(PROOF_MACHINE_MIB)
 $(PW)/proof.set: FORCE | $(PW)
 	@printf '%s\n' '$(PROOF_SET)' | cmp -s - $@ 2> /dev/null || \
 	    printf '%s\n' '$(PROOF_SET)' > $@
@@ -307,7 +309,7 @@ proof_verify = DISK_BUS=$(1) MEDIA=$(VERIFY_MEDIA) $(2) \
 # FAIL_ON_SKIP: a leg that cannot run fails the proof, never passes it.
 proof_travel = FAIL_ON_SKIP=1 OVMF=$(OVMF) \
     OVMF_VARS=$(OVMF_VARS) TRAVEL_ONLY=$(1) TRAVEL_NEWBOX=$(2) sudo -n \
-    --preserve-env=SWM_WPASS1,SWM_WPASS2,SWM_WPASS3,SWM_WPASS4,OVMF,OVMF_VARS,FAIL_ON_SKIP,TRAVEL_ONLY,TRAVEL_NEWBOX \
+    --preserve-env=SWM_WPASS1,SWM_WPASS2,SWM_WPASS3,SWM_WPASS4,OVMF,OVMF_VARS,FAIL_ON_SKIP,TRAVEL_ONLY,TRAVEL_NEWBOX,PROOF_MACHINE_MIB \
     $(BUILDDIR)/regress/test_travel $(PROOF_LEG_IMG) $(PROOF_OUT)/$(L)
 PROOF_LEG_IN = $(PROOF_DISK) $(PROOF_IN) $(PROOF_SCRIPTS)
 

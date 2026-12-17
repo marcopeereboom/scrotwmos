@@ -77,7 +77,7 @@
 #     root's, group 510000 named share, 3770, every owner by its session's
 #     name, a file of each the group's, the others' read and appended to,
 #     and one its own, the others denied.  Three VMs beside the container
-#     and the net VM: the dom0 has 6 GiB.
+#     and the net VM: the dom0 has PROOF_MACHINE_MIB.
 # Before the boots, each world's kernel store (one a world, named by its
 # master, KEYS_BLOB_KERNELS), opened off swmdata with keys_data_key of that
 # name (read-boot-log.sh READ_KERNELS=1), holds the kernel index and its
@@ -105,6 +105,7 @@
 #          password).  None: all of them.
 #   env: SWM_WPASS1..4  the slot passwords (marco marcob decoy rescue),
 #                       [a-z0-9] only (the lock leg types them), 1+ chars
+#        PROOF_MACHINE_MIB  a world's machine in MiB (make sets it)
 #        DISK_BUS       usb (default: the stick) or nvme (a disk the
 #                       installer laid down, booted as it is on metal)
 #        MEDIA          the media the disk was installed from (default
@@ -166,6 +167,8 @@ usb | nvme) ;;
 *)	echo "verify-appliance-usb: DISK_BUS '$DISK_BUS': usb or nvme" >&2
 	exit 1 ;;
 esac
+[ -n "${PROOF_MACHINE_MIB:-}" ] || { echo "verify-appliance-usb:" \
+    "PROOF_MACHINE_MIB: the MiB of a world (make sets it)" >&2; exit 1; }
 for f in "$IMG" "$DRIVER" "$SCAN" "$PPM" "$OPEN" "$KMAN" "$OVMF" "$OVMF_VARS"; do
 	[ -e "$f" ] || { echo "verify-appliance-usb: missing $f" >&2; exit 1; }
 done
@@ -705,7 +708,8 @@ world_boot() {
 	SWM_TEST_PASS="$SWM_TEST_PASS" SWM_TEST_WRONG="wrong${SWM_TEST_PASS}x" \
 	    SWM_TEST_SEQ="seq 9999" \
 	    timeout 600 "$DRIVER" --img "$IMG" --$DISK_BUS-disk --net --nic e1000e \
-	    --ovmf "$OVMF" --vars "$W/vars.fd" $KVM --viommu --mem 6144 \
+	    --ovmf "$OVMF" --vars "$W/vars.fd" $KVM --viommu \
+	    --mem "$PROOF_MACHINE_MIB" \
 	    ${OTHER_DISK:+--disk} ${OTHER_DISK:+"$OTHER_DISK"} \
 	    --expect "username: " --send "$_u" \
 	    --expect "password: " --send-env SWM_TEST_PASS \
