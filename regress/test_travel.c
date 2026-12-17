@@ -392,6 +392,15 @@ static const struct disp_owner	disp_byol = { "dev", "meta_l 3", "2e8bc0",
 #define UNTIL_F6_SDA	"--within", "120", "--until", \
 			"panel 6: sda: its use known: new\r"
 /*
+ * F7's accept of its first waiting device: F7 open, then drawn (keys
+ * before its draw do nothing), a, its popup asking, the password.
+ */
+#define F7_ACCEPT	"--key", "meta_l f7", "--within", "60", \
+			"--until-next", "panel 7: open", "--wait", "2", \
+			"--key", "a", "--within", "60", "--until-next", \
+			"panel 7: asking to accept", "--type-env", \
+			"SWM_TEST_PASS"
+/*
  * The session's spawn of MOD+Shift+F6's program (the hour added to
  * travel.log) and MOD+Shift+F5's (the mounted point's travel.log copied
  * to opened.probe), as its compositor logs the spawn: a press taken.
@@ -1960,8 +1969,10 @@ devvm_why(char *why, size_t len)
 static void
 devnet_boot(void)
 {
+	static const char *const	 f7_accept[] = { F7_ACCEPT, NULL };
 	static char	 shot[4][PATH_MAX + 32];
 	const char	*av[96];
+	const char *const	*p;
 	int		 i, n = 0;
 
 	for (i = 0; i < 3; i++)
@@ -1974,16 +1985,8 @@ devnet_boot(void)
 	av[n++] = "--usb-net";
 	av[n++] = "--until";
 	av[n++] = DEVNET_ADAPTER;
-	av[n++] = "--key";
-	av[n++] = "meta_l f7";
-	av[n++] = "--wait";
-	av[n++] = "3";
-	av[n++] = "--key";
-	av[n++] = "a";
-	av[n++] = "--wait";
-	av[n++] = "2";
-	av[n++] = "--type-env";
-	av[n++] = "SWM_TEST_PASS";
+	for (p = f7_accept; *p != NULL; p++)
+		av[n++] = *p;
 	av[n++] = "--until";
 	av[n++] = DEVNET_AUTH;
 	av[n++] = "--key";
@@ -2961,11 +2964,10 @@ hot_legs(void)
 	else {
 		boot(HOT_BOOT, WORLD, pass1, "session ab: launched", 1,
 		    (const char *[]){ "--until", "session vm3: launched",
-		    UNTIL_SETTLED(HOTPLUG_ON), "--plug", "--wait", "5", "--key",
-		    "meta_l f7", "--wait", "3", "--key", "a", "--wait", "2",
-		    "--type-env", "SWM_TEST_PASS", "--until",
-		    ": accept: yes", "--key", "esc", UNTIL_SDA, "--key",
-		    "meta_l f6", UNTIL_F6_SDA, "--key", "down", "--wait", "2",
+		    UNTIL_SETTLED(HOTPLUG_ON), "--plug", "--wait", "5",
+		    F7_ACCEPT, "--until", ": accept: yes", "--key", "esc",
+		    UNTIL_SDA, "--key", "meta_l f6", UNTIL_F6_SDA, "--key",
+		    "down", "--wait", "2",
 		    "--keyshot", shot[0], "--key", "a", "--wait", "2",
 		    "--keyshot", shot[1], "--type-env", "SWM_TEST_PASS",
 		    "--within", "60", "--until", "made a hot-plug disk",
@@ -3670,9 +3672,8 @@ main(int argc, char *argv[])
 		/* The place recorded first, as boot 0 does in a whole run. */
 		boot(0, WORLD, pass1, "session ab: launched", 0,
 		    (const char *[]){ "--until", "session vm3: launched",
-		    "--key", "meta_l f7", "--wait", "3", "--key", "a",
-		    "--wait", "2", "--type-env", "SWM_TEST_PASS", "--until",
-		    ": accept: yes", "--key", "esc", "--powerdown", NULL },
+		    F7_ACCEPT, "--until", ": accept: yes", "--key", "esc",
+		    "--powerdown", NULL },
 		    (const char *[]){ ": its record written", NULL }, NULL);
 		if (boot_why(0)[0] != '\0') {
 			for (k = 0; k < plan; k++)
@@ -3717,10 +3718,9 @@ main(int argc, char *argv[])
 		boot(k, WORLD, pass1, "session ab: launched", 0,
 		    k == 0 ? (const char *[]){ "--until",
 		    "session vm3: launched", "--key", "meta_l shift f6",
-		    "--until", F6_SPAWNED, "--key", "meta_l f7", "--wait",
-		    "3", "--key", "a", "--wait", "2", "--type-env",
-		    "SWM_TEST_PASS", "--until", ": accept: yes", "--key",
-		    "esc", "--until", "monitor: place: scrubbed",
+		    "--until", F6_SPAWNED, F7_ACCEPT, "--until",
+		    ": accept: yes", "--key", "esc", "--until",
+		    "monitor: place: scrubbed",
 		    "--powerdown", NULL } :
 		    (const char *[]){ "--until", "session vm3: launched",
 		    "--key", "meta_l shift f6", "--until", F6_SPAWNED,
@@ -4050,9 +4050,8 @@ main(int argc, char *argv[])
 		bplace = place2;
 		/* Not rescue's yet: held until F7's accept. */
 		boot(13, RESCUE, pass4, "session rescue: launched", 0,
-		    (const char *[]){ "--wait", "10", "--key", "meta_l f7",
-		    "--wait", "3", "--key", "a", "--wait", "2", "--type-env",
-		    "SWM_TEST_PASS", "--until", ": accept: yes", "--key",
+		    (const char *[]){ "--until", "session rescue: launched",
+		    F7_ACCEPT, "--until", ": accept: yes", "--key",
 		    "esc", "--wait", "5", "--key", "meta_l f11",
 		    "--key", "p", "--wait", "2", "--key",
 		    "ret", "--wait", "2", "--type-env", "SWM_TEST_PASS",
@@ -4191,9 +4190,8 @@ devvm_leg:
 		boot(DEVVM_BOOT, WORLD, pass1, "session ab: launched", 0,
 		    (const char *[]){ "--usb-hcd", "--until", "dev.vm: started",
 		    "--until", "dev: on the bus", "--usb-plug", "--until",
-		    DEVVM_MOUSE, "--key", "meta_l f7", "--wait", "3", "--key",
-		    "a", "--wait", "2", "--type-env", "SWM_TEST_PASS",
-		    "--until", DEVVM_AUTH, "--key", "esc", "--wait", "3",
+		    DEVVM_MOUSE, F7_ACCEPT, "--until", DEVVM_AUTH, "--key",
+		    "esc", "--wait", "3",
 		    "--usb-move", "--until", DEVVM_INPUT, "--powerdown",
 		    NULL },
 		    (const char *[]){
