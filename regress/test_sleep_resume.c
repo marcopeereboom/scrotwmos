@@ -33,7 +33,11 @@
  *   E  after the wake, no RCU stall and no soft lockup, in the dom0 or
  *      the net VM, whose lease line (B) proves its log is there: a
  *      sleep of SLEEP_S, past the stall timeout, with a clock that must
- *      not jump (kvm-clock: the host KVM marks each vCPU stopped).
+ *      not jump (kvm-clock: the host KVM marks each vCPU stopped);
+ *   F  a USB keyboard behind a hub (qemu_console --usb-kbd, the
+ *      keyboard qemu gives the keys to), its USB floor's: after the
+ *      wake no USB device is held, and its MOD+F7 opens F7, so
+ *      the floor lets it in again with no wake window (2 rows).
  *
  * The disk is a copy of the one the install proof keeps
  * (build/install-proof/w/target.img), reused run after run, and qemu
@@ -66,7 +70,7 @@
 #include "e2e.h"
 #include "tally.h"
 
-#define PLAN		10
+#define PLAN		12
 #define RUN_MS		(900 * 1000)
 #define STOP_MS		10000
 
@@ -81,6 +85,8 @@
 #define RE_STALL	"detected (expedited )?stalls? on CPUs|self-detected stall|" \
 			"soft lockup"
 #define SLEEP_S		"60"	/* past RCU_CPU_STALL_TIMEOUT, 21 s */
+#define RE_USB_HELD	"usb [0-9.-]+: .*held"
+#define F7_OPEN		"panel 7: open"
 
 static char	dir[] = "/tmp/swm-sleep.XXXXXX";
 static char	logp[64], varsp[64], shotp[64];
@@ -215,14 +221,20 @@ run(const char *qc, const char *img, const char *user, const char *pass,
 	const char	*argv[] = {
 		qc, "--img", img, "--nvme-disk", "--net", "--nic", "e1000e",
 		"--viommu", "--ovmf", ovmf, "--vars", varsp, "--s3",
+		"--usb-kbd",
 		"--mem", "3072",
 		"--expect", "username: ", "--send", user,
 		"--expect", "password: ", "--send-env", "SWM_TEST_PASS",
 		"--done", "session ab: launched", "--nogo", "launch failed",
-		"--timeout", "300", "--wait", "75",
+		"--timeout", "300",
+		/* QEMU's GPU has no native context: its band has the keys. */
+		"--until", "no screen VM this boot", "--key", "esc",
+		"--wait", "75",
 		"--sleep-wake", SLEEP_S,
 		"--until-next", "net: dhcp: eth1 10.0.2.15/24",
 		"--keyshot", shotp,
+		"--key", "meta_l f7", "--within", "30", "--until-next", F7_OPEN,
+		"--key", "esc",
 		"--want", "PM: suspend entry (deep)",
 		"--want", "monitor: awake",
 		"--want", "ends for the sleep",
@@ -392,6 +404,16 @@ main(int argc, char *argv[])
 	if (!tally_check(w >= 0 && h >= 0 && at < 0, "E: no RCU stall or "
 	    "soft lockup after a %s s sleep", SLEEP_S))
 		show(&l, at);
+
+	/* F: the USB keyboard after the wake: none held, its key heard. */
+	at = w < 0 ? -1 : e2e_log_find(&l, RE_USB_HELD, (size_t)w);
+	if (!tally_check(w >= 0 && at < 0, "F: after the wake, no USB "
+	    "device held"))
+		show(&l, at);
+	at = after(&l, F7_OPEN, a);
+	if (!tally_check(at >= 0, "F: after the wake, the USB keyboard's "
+	    "MOD+F7 opens F7"))
+		tally_detail("no \"%s\" after \"%s\"", F7_OPEN, RE_AWAKE);
 
 	e2e_log_close(&l);
 	rc = tally_done();
