@@ -38,6 +38,12 @@
  */
 #define TB_NAME		32
 int	tb_name_ok(const char *name);
+/*
+ * The device name hangs from, by its route (each byte a port, the last
+ * hop the top one): its name into parent ("0-1" for "0-301"), 0; 1 when
+ * it hangs from the host's router; -1 for no device's name.
+ */
+int	tb_parent(const char *name, char *parent, size_t len);
 
 /*
  * A device as read: its ids, its names and its unique_id, each NUL'd, ""

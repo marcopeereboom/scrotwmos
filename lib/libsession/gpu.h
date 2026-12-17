@@ -50,9 +50,14 @@
  */
 #define GPU_NET_WIRED		0x0200
 
+/* A PCI address as sysfs names one, its NUL in: "dddd:bb:dd.f". */
+#define GPU_ADDR_LEN		16
+/* A Thunderbolt device's identity (tb_ident's, USB_ID_LEN). */
+#define GPU_OWNER_LEN		32
+
 /* A PCI function. */
 struct gpu_fn {
-	char		addr[16];	/* dddd:bb:dd.f */
+	char		addr[GPU_ADDR_LEN];	/* dddd:bb:dd.f */
 	unsigned int	vendor;
 	unsigned int	device;
 	unsigned int	cls;		/* 24 bits */
@@ -62,6 +67,7 @@ struct gpu_fn {
 	int		boot;		/* in the display GPU's slot */
 	int		held;
 	int		gone;		/* pulled: what was read is stale */
+	int		fresh;		/* read new by the last dev_box_arrive */
 	char		drv[NAME_MAX + 1];	/* "" for none */
 };
 
@@ -521,6 +527,10 @@ struct dev_one {
 						 * stands in for, or NULL */
 	uint8_t			 named;	/* come on a Thunderbolt path the
 					 * owner approved: check 6 allows it */
+	uint8_t			 owned;	/* tb_own holds its device's identity */
+	uint8_t			 tb_own[GPU_OWNER_LEN];	/* the Thunderbolt
+						 * device whose bridge is
+						 * nearest on its path */
 	uint8_t			 gone;	/* pulled (dev_box_gone) */
 	uint8_t			 wiped;	/* an eGPU's memory wiped since its last
 					 * guest (mon_wipe): an egpu
@@ -588,8 +598,8 @@ int	dev_box_here(struct dev_box *box, size_t g, int on);
  * bridges): check 7's from now on.  A function pulled and here again is
  * read as new, and its unit, once at rest (no VM has it, no descriptor
  * held, no cycle on it), made new: another card may sit at its address.
- * The units made, n, each a bit of *made (bit g, unit g); -1 when the
- * bus does not read.
+ * Each function read new is fresh, each other not.  The units made, n,
+ * each a bit of *made (bit g, unit g); -1 when the bus does not read.
  */
 int	dev_box_arrive(const char *sysroot, struct dev_box *box,
 	    uint32_t *made);
@@ -603,6 +613,13 @@ int	dev_box_back(const struct dev_box *box);
 int	dev_box_gone(struct dev_box *box, const char *addr);
 /* Whether fn[fi]'s path has an Intel Thunderbolt bridge on it.  1 or 0. */
 int	dev_fn_tbt(const char *sysroot, const struct dev_box *box, size_t fi);
+/*
+ * The owner of fn[fi]: what owner_of says (>= 0) of the nearest bridge on
+ * its path it names one of, or -1: none named, or a bridge pulled before
+ * the nearest one.
+ */
+int	dev_fn_owner(const struct dev_box *box, size_t fi,
+	    int (*owner_of)(const struct gpu_fn *, void *), void *arg);
 /*
  * Whether f is tunneled, as the kernel marks it (sysfs removable): below
  * a port the firmware marks external-facing, never the box's own

@@ -3832,6 +3832,110 @@ tb_add(char *buf, size_t len, const char *name)
 	return (n > 0 && (size_t)n < len ? (size_t)n : 0);
 }
 
+static int	fake_topo(const char *, const char *, const char *,
+		    const char *, const char *, const char *, int,
+		    const char *);
+static int	fake_cfg(const char *, const char *, int, int, int,
+		    unsigned int);
+
+/* The VSEC id fake_cfg gives an Intel Thunderbolt bridge. */
+#define FAKE_TBT	0x1234
+/* A Thunderbolt root port, tb_cases', and 0-1's bridges below it. */
+#define TB_PORT		"pci0000:00/0000:00:07.0"
+#define TB_US		TB_PORT "/0000:50:00.0"
+#define TB_DS		TB_US "/0000:51:01.0"
+/* A tick past every turn's wait. */
+#define TB_LATER	(LLONG_MAX / 4)
+
+/* A PCI function's add, at devices/path, into buf. */
+static size_t
+pci_add(char *buf, size_t len, const char *path)
+{
+	int	n;
+
+	n = snprintf(buf, len, "add@/devices/%s%cACTION=add%c"
+	    "DEVPATH=/devices/%s%cSUBSYSTEM=pci%c", path, 0, 0, path, 0, 0);
+	return (n > 0 && (size_t)n < len ? (size_t)n : 0);
+}
+
+/*
+ * An Intel Thunderbolt bridge at devices/path: a device's (removable, as
+ * the kernel marks what is below a Thunderbolt port), or the host's.
+ */
+static int
+tb_bridge(const char *r, const char *path, int removable)
+{
+	char	rel[PATH_MAX];
+
+	(void)snprintf(rel, sizeof(rel), "devices/%s/removable", path);
+	return (fake_topo(r, path, "0x060400", "0x8086", "0x15ef", "", -1,
+	    "pcieport") != 0 || fake_cfg(r, path, 1, 1, 0, FAKE_TBT) != 0 ?
+	    -1 : fake_sys(r, rel, removable ? "removable" : "fixed"));
+}
+
+/* A Thunderbolt device name, 0001:0002, not in, its identity into *id. */
+static int
+tb_new(const char *r, const char *name, const char *uid,
+    struct usb_ident *id)
+{
+	static const char *const	at[] = { "authorized", "0", "vendor",
+		"0x1", "device", "0x2", "unique_id", NULL };
+	struct tb_dev			d;
+	char				rel[PATH_MAX];
+	size_t				i;
+
+	for (i = 0; i < sizeof(at) / sizeof(at[0]); i += 2) {
+		(void)snprintf(rel, sizeof(rel), "bus/thunderbolt/devices/%s/%s",
+		    name, at[i]);
+		if (fake_sys(r, rel, at[i + 1] != NULL ? at[i + 1] : uid) != 0)
+			return (-1);
+	}
+	if (tb_open(r, name, &d) != 0)
+		return (-1);
+	tb_ident(&d, id);
+	tb_close(&d);
+	return (0);
+}
+
+/* A GPU at devices/path, in IOMMU group g. */
+static int
+tb_gpu(const char *r, const char *path, int g)
+{
+	return (fake_topo(r, path, "0x030000", "0x10de", "0x28b0", "", g,
+	    ""));
+}
+
+static const struct dev_one	*box_unit(const char *);
+
+/* path's add sent; then whether the unit at addr is owner's (NULL: none). */
+static int
+tb_owned(const char *r, const char *path, const char *addr,
+    const struct usb_ident *owner)
+{
+	const struct dev_one	*u;
+	char			 ev[256];
+	size_t			 n;
+
+	if ((n = pci_add(ev, sizeof(ev), path)) == 0 ||
+	    device_uevent(r, ev, n, 0) != 0 || (u = box_unit(addr)) == NULL)
+		return (0);
+	return (owner == NULL ? !u->owned : u->owned &&
+	    memcmp(u->tb_own, owner->id, USB_ID_LEN) == 0);
+}
+
+/* The unit at addr in the monitor's box, or NULL. */
+static const struct dev_one *
+box_unit(const char *addr)
+{
+	const struct dev_box	*b = device_box();
+	size_t			 g;
+
+	for (g = 0; g < b->ng; g++)
+		if (strcmp(b->fn[b->g[g].fi].addr, addr) == 0)
+			return (&b->g[g]);
+	return (NULL);
+}
+
 /*
  * A Thunderbolt device (tb.c, device_tb_accept), domain0 held by the
  * firmware: its name a device's (not a domain's, a host link's, the host
@@ -3839,7 +3943,12 @@ tb_add(char *buf, size_t len, const char *name)
  * unique_id's; the host router never listed (tb_each).  With thunderbolt
  * = 0 an ACCEPT refused; on, the PCI bus held, an ACCEPT of another id
  * or another identity refused; accepted (no table: for this boot),
- * authorized, and come again it stays in; one authorized refused; a
+ * authorized; the bridge come after its link its own, a GPU below it its
+ * (device_tb_bridges); a device chained behind it owns the bridge come
+ * below the first's; one accepted in another's turn let in at its end
+ * (device_tb_tick); a bridge where two wait, one past its wait, is
+ * neither's; a device removed owns nothing.  Come again it stays in; one
+ * authorized refused; a
  * REMOVE of another id refused, its REMOVE done, its link down; a REMOVE
  * of it not authorized done.
  * Come in with no record (a tunnel before the boot), or with its
@@ -3849,7 +3958,7 @@ static void
 tb_cases(const char *r)
 {
 	struct tb_dev		d, e;
-	struct usb_ident	a, b;
+	struct usb_ident	a, b, c, e4;
 	static const char *const	at[] = { "authorized", "0", "vendor",
 		"0x1", "device", "0x2", "vendor_name", "Sonnet", "device_name",
 		"eGFX Breakaway", "unique_id",
@@ -3860,6 +3969,7 @@ tb_cases(const char *r)
 	uint8_t			disk[KEYS_DISK_KEY_LEN];
 	uint8_t			blob[KEYS_HANDOFF_LEN];
 	struct tb_rec		tbr[MONITOR_TB_RECS];
+	const struct dev_one	*u;
 	char			rel[PATH_MAX], ev[256];
 	size_t			i, n;
 	int			seen = 0, dfd = -1;
@@ -3907,6 +4017,7 @@ tb_cases(const char *r)
 	    blob) == 0 && monitor_keys_ingest(blob, sizeof(blob)) == 0 &&
 	    device_recs_open(dfd) == 0, "a world, its tables' directory");
 	(void)rmdir("bus/pci/drivers_autoprobe");	/* pci_tb_cases' */
+	ASSERT(tb_bridge(r, TB_PORT, 0) == 0, "a Thunderbolt root port");
 	ASSERT(fake_sys(r, "bus/pci/drivers_autoprobe", "1") == 0 &&
 	    device_pci_hold(r) == 0 && device_tb_accept(r, "0-1", 0x00010003,
 	    a.id, HELPER_DEVICE_TB_ACCEPT) == 1 && device_tb_accept(r, "0-1",
@@ -3919,6 +4030,60 @@ tb_cases(const char *r)
 	    recs_count(dfd) == -1,
 	    "on, the bus held: another id or device refused; accepted, its "
 	    "record in the Thunderbolt table, with no unit, none in USB's");
+	/* Its bridge come, its GPU below: the device's. */
+	ASSERT(tb_bridge(r, TB_US, 1) == 0 && tb_bridge(r, TB_DS, 1) == 0 &&
+	    tb_gpu(r, TB_DS "/0000:52:00.0", 60) == 0 &&
+	    tb_owned(r, TB_US, "0000:52:00.0", &a),
+	    "its bridge come after its link: the GPU below it its");
+	/* A device chained behind it: its bridge below the first's. */
+	ASSERT(tb_new(r, "0-301", "c9030000-0090-8f18-2351-393fea415a03",
+	    &c) == 0, "a chained device");
+	device_tb_tick(r, TB_LATER);
+	ASSERT(device_tb_accept(r, "0-301", 0x00010002, c.id,
+	    HELPER_DEVICE_TB_ACCEPT) == 0 &&
+	    fake_is(r, "bus/thunderbolt/devices/0-301/authorized", "1") &&
+	    tb_bridge(r, TB_DS "/0000:53:00.0", 1) == 0 &&
+	    tb_gpu(r, TB_DS "/0000:53:00.0/0000:54:00.0", 62) == 0 &&
+	    tb_owned(r, TB_DS "/0000:53:00.0", "0000:54:00.0", &c) &&
+	    (u = box_unit("0000:52:00.0")) != NULL && u->owned &&
+	    memcmp(u->tb_own, a.id, USB_ID_LEN) == 0,
+	    "the first's turn over: the chained device's bridge below the "
+	    "first's its, the first's GPU still the first's");
+	/* Another accepted in that turn waits for it to end. */
+	ASSERT(tb_new(r, "0-2", "c9030000-0090-8f18-2351-393fea415a02",
+	    &b) == 0 && device_tb_accept(r, "0-2", 0x00010002, b.id,
+	    HELPER_DEVICE_TB_ACCEPT) == 0 &&
+	    fake_is(r, "bus/thunderbolt/devices/0-2/authorized", "0"),
+	    "a second accepted in another's turn: not in yet");
+	device_tb_tick(r, TB_LATER);
+	ASSERT(fake_is(r, "bus/thunderbolt/devices/0-2/authorized", "1"),
+	    "that turn over, the bus quiet: let in");
+	/*
+	 * Its turn over with no bridge; another let in at the host: a bridge
+	 * come there is neither's.
+	 */
+	device_tb_tick(r, TB_LATER);
+	ASSERT(tb_new(r, "0-4", "c9030000-0090-8f18-2351-393fea415a04",
+	    &e4) == 0 && device_tb_accept(r, "0-4", 0x00010002, e4.id,
+	    HELPER_DEVICE_TB_ACCEPT) == 0 &&
+	    fake_is(r, "bus/thunderbolt/devices/0-4/authorized", "1") &&
+	    tb_bridge(r, TB_PORT "/0000:60:00.0", 1) == 0 &&
+	    tb_gpu(r, TB_PORT "/0000:60:00.0/0000:61:00.0", 61) == 0 &&
+	    tb_owned(r, TB_PORT "/0000:60:00.0", "0000:61:00.0", NULL),
+	    "a bridge where two wait, one past its wait: no owner");
+	ASSERT(device_tb_accept(r, "0-2", 0x00010002, b.id,
+	    HELPER_DEVICE_TB_REMOVE) == 0 && device_tb_accept(r, "0-4",
+	    0x00010002, e4.id, HELPER_DEVICE_TB_REMOVE) == 0 &&
+	    device_tb_accept(r, "0-301", 0x00010002, c.id,
+	    HELPER_DEVICE_TB_REMOVE) == 0 &&
+	    (u = box_unit("0000:54:00.0")) != NULL && !u->owned &&
+	    monitor_keys_tb(dfd, tbr, &n) == 0 && n == 1,
+	    "the others removed: their GPUs not owned, the first's record "
+	    "alone");
+	ASSERT(tb_parent("0-10301", rel, sizeof(rel)) == 0 &&
+	    strcmp(rel, "0-301") == 0 && tb_parent("0-1", rel,
+	    sizeof(rel)) == 1 && tb_parent("domain0", rel, sizeof(rel)) == -1,
+	    "a device's parent by its route");
 	ASSERT((n = tb_add(ev, sizeof(ev), "0-1")) > 0 &&
 	    device_uevent(r, ev, n, 0) == 0 &&
 	    fake_is(r, "bus/thunderbolt/devices/0-1/authorized", "1"),

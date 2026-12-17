@@ -1785,6 +1785,24 @@ dev_fn_tbt(const char *sysroot, const struct dev_box *box, size_t fi)
 	return (dev_fn_path(sysroot, box, fi, &fa));
 }
 
+int
+dev_fn_owner(const struct dev_box *box, size_t fi,
+    int (*owner_of)(const struct gpu_fn *, void *), void *arg)
+{
+	size_t	steps;
+	int	j, k;
+
+	/* At most n steps: a parent index never loops past the box. */
+	for (j = box->fn[fi].parent, steps = 0; j >= 0 && steps < box->n;
+	    j = box->fn[j].parent, steps++) {
+		if (box->fn[j].gone)
+			return (-1);
+		if ((k = owner_of(&box->fn[j], arg)) >= 0)
+			return (k);
+	}
+	return (-1);
+}
+
 /* Unit i's facts read: its group, its card's ATS, the bridges on its path. */
 static void
 dev_box_unit_facts(const char *sysroot, struct dev_box *box, size_t i)
@@ -1855,23 +1873,20 @@ int
 dev_box_arrive(const char *sysroot, struct dev_box *box, uint32_t *made)
 {
 	struct gpu_fn	*now, *all;
-	char		*fresh;
 	size_t		 n, m, i, old = box->n, ng = box->ng;
 	int		 k, units = 0;
 
 	*made = 0;
 	if ((now = gpu_scan(sysroot, &n)) == NULL)
 		return (-1);
-	all = reallocarray(NULL, old + n, sizeof(*all));
-	fresh = calloc(old + n, 1);
-	if (all == NULL || fresh == NULL) {
-		free(all);
-		free(fresh);
+	if ((all = reallocarray(NULL, old + n, sizeof(*all))) == NULL) {
 		free(now);
 		return (-1);
 	}
 	if (old > 0)
 		memcpy(all, box->fn, old * sizeof(*all));
+	for (i = 0; i < old; i++)
+		all[i].fresh = 0;
 	/*
 	 * Each function new, after the kept, and each one pulled and here
 	 * again, at its index: read as now, never as the one pulled was,
@@ -1883,14 +1898,13 @@ dev_box_arrive(const char *sysroot, struct dev_box *box, uint32_t *made)
 		else if (!all[k].gone)
 			continue;
 		all[k] = now[i];
-		fresh[k] = 1;
+		all[k].fresh = 1;
 	}
 	for (i = 0; i < m; i++)
-		if (fresh[i] && all[i].parent >= 0)
+		if (all[i].fresh && all[i].parent >= 0)
 			all[i].parent = (k = dev_fn_at(all, m,
 			    now[all[i].parent].addr)) >= 0 ? k :
 			    GPU_PARENT_UNKNOWN;
-	free(fresh);
 	free(now);
 	free(box->fn);
 	box->fn = all;

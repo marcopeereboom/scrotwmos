@@ -48,6 +48,26 @@ tb_name_ok(const char *name)
 	    strspn(route, "0") != strlen(route));
 }
 
+int
+tb_parent(const char *name, char *parent, size_t len)
+{
+	const char		*route;
+	unsigned long long	 r;
+	int			 shift;
+
+	if (!tb_name_ok(name) || strlen(route = strchr(name, '-') + 1) > 16)
+		return (-1);
+	r = strtoull(route, NULL, 16);
+	/* The top hop: the highest byte not 0. */
+	for (shift = 56; shift > 0 && (r >> shift & 0xff) == 0; shift -= 8)
+		;
+	r &= ~(0xffULL << shift);
+	if (r == 0)
+		return (1);
+	return (snprintf(parent, len, "%.*s-%llx", (int)(route - 1 - name),
+	    name, r) < (int)len ? 0 : -1);
+}
+
 /*
  * The open directory as a path the sysfs readers take: through
  * /proc/self/fd, the open directory itself, never a look-up of its name

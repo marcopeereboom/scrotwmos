@@ -626,6 +626,13 @@ int	device_pci_hold(const char *sysroot);
  */
 int	device_tb_domains(const char *sysroot);
 /*
+ * The loop's tick, at now (monitor ms): the link whose turn it is ends
+ * its turn once its bridge came and the PCI bus was quiet 2 s, or after
+ * 10 s with none (said, and it still waits for its bridge); then each
+ * device left for its turn is let in, the first one now.
+ */
+void	device_tb_tick(const char *sysroot, long long now);
+/*
  * The boot's settle closed: the boot disk, not found by then, none
  * (usb_floor_boot: each disk the settle let in held again), dev.vm's
  * controllers held, the PCI hold
