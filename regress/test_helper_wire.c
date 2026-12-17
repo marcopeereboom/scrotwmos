@@ -3961,7 +3961,7 @@ test_device_vm(void)
 int
 main(void)
 {
-	tally_plan(106);
+	tally_plan(107);
 	printf("=== helper_wire round-trip tests ===\n");
 
 	test_bus_mode_minimal();
@@ -9380,10 +9380,51 @@ test_gpu_hang_lines(void)
 	PASS("gpu: F9's hang part from a fixture status");
 }
 
+/*
+ * The onboard sound at boot: the kernel picks its driver.  pci-stub's
+ * multimedia id removed after every other multimedia function is
+ * pci-stub's by name; the onboard function's override cleared, not a
+ * driver's name.
+ */
+static void
+sound_drv_cases(void)
+{
+	char	r[96], io[96], rel[PATH_MAX];
+
+	ASSERT(gpu_root(r, io, sizeof(r)) == 0 &&
+	    fake_topo(r, "pci0000:00/0000:00:02.0", "0x030000", "0x8086",
+	    "0x9a49", "1", 0, "pci-stub") == 0 &&
+	    fake_topo(r, "pci0000:00/0000:00:1f.3", "0x040100", "0x8086",
+	    "0xa0c8", "", 1, "pci-stub") == 0 &&
+	    fake_topo(r, G_PORT, "0x060400", "0x8086", "0x9a0f", "", 2,
+	    "pcieport") == 0 &&
+	    fake_topo(r, G_PORT "/0000:01:00.0", "0x048000", "0x1234",
+	    "0x5678", "", 2, "pci-stub") == 0, "a box with onboard sound");
+	(void)device_gpu_hold(r, io, NULL);
+	ASSERT_STR(pci_got(r, "0000:01:00.0", "driver_override"), "pci-stub",
+	    "a multimedia function behind a port: pci-stub's by name");
+	/* The fake's file keeps an earlier, longer write's tail. */
+	ASSERT(fake_get(r, "bus/pci/drivers/pci-stub/remove_id", rel,
+	    sizeof(rel)) == 0 && strncmp(rel, "ffffffff ffffffff ffffffff "
+	    "ffffffff 40000 ff0000", 48) == 0,
+	    "pci-stub's multimedia id removed");
+	ASSERT_STR(pci_got(r, "0000:00:1f.3", "driver_override"), "",
+	    "the onboard sound: no driver named");
+	ASSERT(fake_get(r, "bus/pci/drivers/pci-stub/unbind", rel,
+	    sizeof(rel)) == 0 && strcmp(rel, "0000:00:1f.3") == 0,
+	    "the onboard sound: released from pci-stub");
+	ASSERT(fake_get(r, "bus/pci/drivers_probe", rel, sizeof(rel)) == 0 &&
+	    strcmp(rel, "0000:00:1f.3") == 0,
+	    "the onboard sound: probed, for the kernel's pick");
+	PASS("gpu: the onboard sound released to the kernel's pick, every "
+	    "other multimedia function kept");
+}
+
 static void
 test_gpu_hold(void)
 {
 	gpu_cases();
+	sound_drv_cases();
 	box_cases();
 	display_cases();
 	held_cases();

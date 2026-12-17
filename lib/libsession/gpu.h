@@ -40,6 +40,8 @@
 #define GPU_CLASS_ACCEL		0x12
 /* A network function's: its unit is its IOMMU group, not a card. */
 #define GPU_CLASS_NETWORK	0x02
+/* A multimedia function's: sound, a camera, a GPU's HDMI audio. */
+#define GPU_CLASS_MEDIA		0x04
 /* A serial bus controller's, an xHCI's: its unit is its group too. */
 #define GPU_CLASS_SERIAL	0x0c
 /*

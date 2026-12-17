@@ -3664,13 +3664,15 @@ monitor_sensor_list(const char *dir, const char *pre, const char *suf,
 	"ffffffff ffffffff ffffffff ffffffff 30000 ff0000"
 #define GPU_STUB_ACCEL \
 	"ffffffff ffffffff ffffffff ffffffff 120000 ff0000"
-/*
- * The onboard sound's driver.  pci-stub keeps its id for class 0x04 (the
- * multimedia class: a VM GPU's HDMI audio, a camera, a sound card), so
- * the onboard function is given its driver by name: driver_override
- * keeps pci-stub's id from matching it.
- */
-#define SND_ONBOARD_DRIVER	"snd_hda_intel"
+#define GPU_STUB_MEDIA \
+	"ffffffff ffffffff ffffffff ffffffff 40000 ff0000"
+
+/* Whether f's driver is dom0's own: neither none nor pci-stub. */
+static int
+gpu_driven(const struct gpu_fn *f)
+{
+	return (f->drv[0] != '\0' && strcmp(f->drv, "pci-stub") != 0);
+}
 
 /*
  * Hold f: driver_override pci-stub, so no driver of dom0's can bind it,
@@ -3740,9 +3742,10 @@ dev_vm_card_fn(const struct dev_box *box, size_t j)
 }
 
 /*
- * The onboard sound on, given its driver as at boot, or off, held by
- * pci-stub (gpu_hold_fn), each onboard function (gpu_is_onboard_sound)
- * that no VM GPU's slot holds.  The first one's address, NULL for none
+ * The onboard sound on, given its driver as at boot: the kernel's pick
+ * (gpu_release_fn's "\n"), snd_hda_intel or SOF as snd_intel_dspcfg
+ * says; or off, held by pci-stub (gpu_hold_fn).  Each onboard function
+ * (gpu_is_onboard_sound) that no VM GPU's slot holds.  The first one's address, NULL for none
  * and on byol, whose box holds nothing.
  */
 const char *
@@ -3763,12 +3766,12 @@ device_sound_onboard(const char *sysroot, int on)
 		if (first == NULL)
 			first = f->addr;
 		gpu_driver(sysroot, f->addr, f->drv, sizeof(f->drv));
-		if (on && strcmp(f->drv, SND_ONBOARD_DRIVER) != 0) {
-			gpu_release_fn(sysroot, f, SND_ONBOARD_DRIVER);
+		if (on && !gpu_driven(f)) {
+			gpu_release_fn(sysroot, f, "\n");
 			f->held = 0;
 			warnx("monitor: sound: %s on, driver %s", f->addr,
 			    f->drv[0] != '\0' ? f->drv : "none");
-		} else if (!on && strcmp(f->drv, SND_ONBOARD_DRIVER) == 0) {
+		} else if (!on && gpu_driven(f)) {
 			gpu_hold_fn(sysroot, f);
 			warnx("monitor: sound: %s off, held", f->addr);
 		}
@@ -4347,11 +4350,29 @@ device_gpu_hold(const char *sysroot, const char *iomem, const char *cmdline)
 		if (gpu_is_gpu(&fn[i]) && (!found || fn[i].boot) &&
 		    strcmp(fn[i].drv, "pci-stub") == 0)
 			gpu_release_fn(sysroot, &fn[i], "\n");
-	/* The onboard sound to its driver; every other sound kept. */
+	/*
+	 * The onboard sound to the driver the kernel picks, as the display
+	 * GPU: every other multimedia function pci-stub's by name first,
+	 * then pci-stub's id for the class removed.  Not removed, the
+	 * onboard sound stays held: no sound, not a driver named here.
+	 */
 	for (i = 0; i < box->n; i++)
-		if (gpu_is_onboard_sound(&fn[i]) && !fn[i].held &&
-		    strcmp(fn[i].drv, "pci-stub") == 0)
-			gpu_release_fn(sysroot, &fn[i], SND_ONBOARD_DRIVER);
+		if ((fn[i].cls >> 16) == GPU_CLASS_MEDIA &&
+		    !gpu_is_onboard_sound(&fn[i]) &&
+		    strcmp(fn[i].drv, "pci-stub") == 0) {
+			(void)snprintf(p, sizeof(p),
+			    "bus/pci/devices/%s/driver_override", fn[i].addr);
+			(void)device_write(sysroot, p, "pci-stub");
+		}
+	if (device_write(sysroot, "bus/pci/drivers/pci-stub/remove_id",
+	    GPU_STUB_MEDIA) != 0)
+		warnx("gpu: pci-stub's multimedia id not removed: the "
+		    "onboard sound held");
+	else
+		for (i = 0; i < box->n; i++)
+			if (gpu_is_onboard_sound(&fn[i]) && !fn[i].held &&
+			    strcmp(fn[i].drv, "pci-stub") == 0)
+				gpu_release_fn(sysroot, &fn[i], "\n");
 	dev_box_rows(box);
 	return (gpu_report(sysroot, box, released));
 }
