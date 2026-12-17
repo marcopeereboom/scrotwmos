@@ -195,14 +195,14 @@ usb_let(const char *sysroot, const char *port,
     const uint8_t want[SYS_USB_SET])
 {
 	char	path[PATH_MAX];
-	int	net = 0;
 
 	if (snprintf(path, sizeof(path), "%s/bus/usb/devices/%s/authorized",
 	    sysroot, port) >= (int)sizeof(path) || sys_put(path, "1") != 0) {
 		warn("usb %s: authorized", port);
 		return (-1);
 	}
-	if (sys_usb_ifaces_let(sysroot, port, want, &net) != 0) {
+	/* Its record's or the floor's classes, all of them. */
+	if (sys_usb_ifaces_let(sysroot, port, want, NULL) != 0) {
 		warnx("usb %s: its interfaces not let in: put out again",
 		    port);
 		(void)usb_floor_out(sysroot, port);

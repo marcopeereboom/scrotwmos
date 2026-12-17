@@ -229,8 +229,10 @@ int	sys_usb_hold(const char *sysroot);
  * holds, let in: those of any class but HID's first, each authorized,
  * then each probed (a CDC driver claims the data interface beside its
  * own, so none is probed before all are authorized), then each looked at
- * for a network link.  A network adapter (*net 1) keeps its HID
- * interfaces out: one that also types.  Any other device has its HID
+ * for a network link.  With net not NULL (dev.vm's, whose adapter may
+ * be the uplink) a network adapter (*net 1) keeps its HID interfaces
+ * out: one that also types.  Any other device, and every one with net
+ * NULL (the dom0's: its record names the classes), has its HID
  * interfaces let in the same way.  One whose class does not read stays
  * out.  0, or -1 when a write failed.
  */

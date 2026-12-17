@@ -732,8 +732,10 @@ sys_usb_ifaces_let(const char *sysroot, const char *port,
 	DIR		*d;
 	char		 dir[PATH_MAX], p[PATH_MAX], f[PATH_MAX];
 	char		 probe[PATH_MAX];
-	int		 hid, step, cls, rv = 0;
+	int		 hid, step, cls, rv = 0, none = 0;
 
+	if (net == NULL)
+		net = &none;	/* no adapter's rule: each class wanted */
 	if (!sys_usb_port_ok(port) || snprintf(dir, sizeof(dir),
 	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dir) ||
 	    snprintf(probe, sizeof(probe), "%s/bus/usb/drivers_probe",
@@ -755,8 +757,9 @@ sys_usb_ifaces_let(const char *sysroot, const char *port,
 					    sys_put(f, "1");
 				else if (step == 1)
 					rv = sys_put(probe, e->d_name);
-				else if (snprintf(f, sizeof(f), "%s/net", p) <
-				    (int)sizeof(f) && stat(f, &st) == 0)
+				else if (net != &none && snprintf(f, sizeof(f),
+				    "%s/net", p) < (int)sizeof(f) &&
+				    stat(f, &st) == 0)
 					*net = 1;
 			}
 		}

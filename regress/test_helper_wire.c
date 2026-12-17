@@ -3395,14 +3395,18 @@ fake_types(const char *r, const char *port, int ev)
  * floor: plugged in again, with a keyboard kept, it stays out.
  * allow_hotplug: a late keyboard let in, not kept, a late disk held.
  * ACCEPT lets in a device let in in part, whole; one whose interface does
- * not take is put out again.  Every input remove passes.
+ * not take is put out again; a network adapter that types, each class.
+ * A REMOVE of a device inside is refused.  Every input remove passes.
  */
+static int	fake_kbdisk(const char *, const char *, const char *, int);
+
 static void
 floor_cases(const char *r)
 {
 	static const char	rm9[] = "remove@/devices/x\0ACTION=remove\0"
 	    "SUBSYSTEM=input\0DEVNAME=input/event9\0";
-	char			ev[256];
+	static const unsigned char	nic[] = { SYS_USB_HID, 0x02 };
+	char			ev[256], desc[PATH_MAX];
 	size_t			n;
 
 	ASSERT(fake_sys(r, "module/usbcore/parameters/authorized_default",
@@ -3530,6 +3534,20 @@ floor_cases(const char *r)
 	    drawn(r, "1-11")) == 1 &&
 	    fake_is(r, "devices/pci0/usb1/1-11/authorized", "0"),
 	    "ACCEPT: an interface that does not take puts it out again");
+	/* A network adapter that types too: the dom0's ACCEPT lets in both. */
+	(void)snprintf(desc, sizeof(desc), "%s/devices/pci0/usb1/1-14/"
+	    "descriptors", r);
+	ASSERT(fake_kbdisk(r, "1-14", "c539", 24) == 0 &&
+	    usb_desc_write(desc, 0x00, nic, 2, 0, 0) == 0 &&
+	    fake_sys(r, "devices/pci0/usb1/1-14/1-14:1.1/bInterfaceClass",
+	    "02") == 0 &&
+	    fake_sys(r, "devices/pci0/usb1/1-14/1-14:1.1/net/eth9/.keep",
+	    "") == 0 &&
+	    device_accept(r, "1-14", 0x046dc539, HELPER_DEVICE_ACCEPT,
+	    drawn(r, "1-14")) == HELPER_DEVICE_UNRECORDED &&
+	    fake_is(r, "devices/pci0/usb1/1-14/1-14:1.0/authorized", "1") &&
+	    fake_is(r, "devices/pci0/usb1/1-14/1-14:1.1/authorized", "1"),
+	    "ACCEPT of an adapter that types: the dom0's lets in each class");
 	PASS("floor_cases");
 }
 
