@@ -24,8 +24,15 @@
  * never holding it; its microphone's made beside it, its session's own;
  * mix_end lets it go.  The microphone: on for a source alone, off as that
  * source ends.  check-sound plays and records a card.
+ *
+ * A stream's ring (mix_ring.c): it plays once primed and keeps its
+ * writer's frames whole across its end and a byte at a time; a writer
+ * faster or slower than the card by 2000 ppm plays on, a frame slipped
+ * now and then, never a period lost or of silence; a full ring drops its
+ * oldest period.
  */
 
+#include "lib/libsession/mix_ring.h"
 #include "lib/libsession/mon_mix.h"
 #include "vmm/snd_wire.h"
 #include "tally.h"
@@ -45,6 +52,94 @@
 #include <unistd.h>
 
 static struct snd_play	rec;
+static struct mix_ring	ring;
+static uint32_t		next;		/* the ring writer's next frame */
+
+/*
+ * n frames of the ramp into the ring, by at most step bytes a write; a
+ * full ring's oldest period dropped for them, as the mixer does.
+ */
+static void
+ring_feed(uint32_t n, size_t step)
+{
+	int16_t		 f[SND_CHANNELS * 2048];
+	const uint8_t	*b = (const uint8_t *)f;
+	uint8_t		*at;
+	size_t		 len = (size_t)n * SND_FRAME_BYTES, off = 0, room;
+	uint32_t	 k;
+
+	if (n > 2048) {
+		ring_feed(2048, step);
+		ring_feed(n - 2048, step);
+		return;
+	}
+	for (k = 0; k < n; k++)
+		f[2 * k] = f[2 * k + 1] = (int16_t)((next + k) % 30000);
+	next += n;
+	while (off < len) {
+		if ((room = mix_ring_room(&ring, &at)) == 0) {
+			mix_ring_drop(&ring);
+			continue;
+		}
+		if (room > step)
+			room = step;
+		if (room > len - off)
+			room = len - off;
+		memcpy(at, b + off, room);
+		mix_ring_put(&ring, room);
+		off += room;
+	}
+}
+
+/*
+ * periods periods of a writer ppm off the card's clock, its frames
+ * burst at a time (1 for each period, 1024 for PipeWire's quantum),
+ * each frame of the ramp: 1 when each played period went on from the
+ * last by a frame, a skipped one or a frame said again, and none
+ * stopped once it played; *slips the slipped frames.
+ */
+static int
+ring_drift(int ppm, uint32_t burst, int periods, int *slips)
+{
+	int16_t		out[SND_PERIOD_FRAMES * SND_CHANNELS];
+	double		due;
+	int32_t		last = -1, d;
+	uint32_t	fed = 0, per, k;
+	int		i, played = 0;
+
+	mix_ring_reset(&ring);
+	next = 0;
+	*slips = 0;
+	for (i = 0; i < periods; i++) {
+		due = (i + 1) * SND_PERIOD_FRAMES * (1 + ppm * 1e-6) +
+		    MIX_RING_PRIME;
+		per = burst == 1 ? (uint32_t)due - fed : 0;
+		while (burst > 1 && fed + per + burst <= due)
+			per += burst;
+		ring_feed(per, 1000);
+		fed += per;
+		if (mix_ring_due(&ring) == 0) {
+			if (played)
+				return (0);
+			continue;	/* not primed yet */
+		}
+		played = 1;
+		mix_ring_period(&ring, out);
+		for (k = 0; k < SND_PERIOD_FRAMES; k++) {
+			if (out[2 * k] != out[2 * k + 1])
+				return (0);
+			if (last >= 0) {
+				d = (out[2 * k] - last + 30000) % 30000;
+				if (d != 1)
+					(*slips)++;
+				if (d > 2)
+					return (0);
+			}
+			last = out[2 * k];
+		}
+	}
+	return (1);
+}
 
 /* A period to the mixer: 0, or -1. */
 static int
@@ -98,7 +193,7 @@ main(void)
 	int	sv[2], tv[2], k, ok;
 	int64_t	t0;
 
-	tally_plan(19);
+	tally_plan(27);
 	printf("--- test_mon_mix ---\n");
 	if (mix_start("/nonexistent") != 0)
 		errx(1, "no mixer");
@@ -205,6 +300,65 @@ main(void)
 		(void)unlink(p);
 		(void)unlink(m);
 		(void)rmdir(dir);
+	}
+	/* A stream's ring. */
+	{
+		int16_t		out[SND_PERIOD_FRAMES * SND_CHANNELS];
+		uint8_t		*at;
+		uint32_t	j;
+		int		slips;
+
+		mix_ring_reset(&ring);
+		next = 0;
+		ring_feed(MIX_RING_PRIME - 1, SND_FRAME_BYTES * 2048);
+		ok = mix_ring_periods(&ring) == 0;
+		ring_feed(1, SND_FRAME_BYTES * 2048);
+		tally_check(ok && mix_ring_periods(&ring) ==
+		    MIX_RING_PRIME / SND_PERIOD_FRAMES,
+		    "a ring plays once primed, its whole periods");
+
+		/* A byte at a time, its first period across the ring's end. */
+		mix_ring_reset(&ring);
+		ring.first = MIX_RING_FRAMES - 100;
+		next = 1000;
+		ring_feed(MIX_RING_PRIME + 7, 1);
+		ok = mix_ring_periods(&ring) > 0;
+		mix_ring_period(&ring, out);
+		for (j = 1; ok && j < SND_PERIOD_FRAMES - 1; j++)
+			ok = out[2 * j] == (int16_t)(out[0] + j) &&
+			    out[2 * j + 1] == out[2 * j];
+		tally_check(ok, "its frames whole, a byte at a time, across "
+		    "its end");
+
+		tally_check(ring_drift(0, 1, 3000, &slips) && slips == 0,
+		    "a writer on the card's clock: no slip");
+		tally_check(ring_drift(2000, 1, 3000, &slips) && slips > 0 &&
+		    ring.held <= MIX_RING_HIGH + 2 * SND_PERIOD_FRAMES,
+		    "a writer 2000 ppm fast: a frame skipped now and then, no "
+		    "period lost");
+		tally_check(ring_drift(-2000, 1, 3000, &slips) && slips > 0,
+		    "a writer 2000 ppm slow: a frame said twice now and then, "
+		    "no period of silence");
+		ok = ring_drift(1000, 1024, 20000, &slips) && slips > 0 &&
+		    ring.held <= MIX_RING_TOP;
+		tally_check(ok && ring_drift(-1000, 1024, 20000, &slips) &&
+		    slips > 0, "PipeWire's quantum 1000 ppm fast or slow: "
+		    "plays on, a frame slipped now and then");
+
+		mix_ring_reset(&ring);
+		next = 0;
+		ring_feed(MIX_RING_FRAMES, SND_FRAME_BYTES * 2048);
+		ok = mix_ring_room(&ring, &at) == 0 &&
+		    ring.held == MIX_RING_FRAMES;
+		ring_feed(1, SND_FRAME_BYTES * 2048);
+		tally_check(ok && ring.first == SND_PERIOD_FRAMES,
+		    "a full ring: no room, its oldest period dropped only for "
+		    "a new frame");
+		mix_ring_period(&ring, out);
+		tally_check(ring.held <= MIX_RING_PRIME - SND_PERIOD_FRAMES &&
+		    out[0] == (int16_t)(next - ring.held - SND_PERIOD_FRAMES),
+		    "past its top, a stall's backlog: back to the prime at "
+		    "once, the newest kept");
 	}
 	return (tally_done());
 }

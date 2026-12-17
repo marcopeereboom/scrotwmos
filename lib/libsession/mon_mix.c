@@ -20,6 +20,7 @@
 
 #define _GNU_SOURCE	/* pipe2 */
 
+#include "lib/libsession/mix_ring.h"
 #include "lib/libsession/mon_mix.h"
 #include "lib/libsession/mon_sound.h"
 #include "vmm/snd_wire.h"
@@ -50,11 +51,18 @@ struct mix_src {
 	int		wfd;		/* a stream's FIFO's own write end */
 	int		mfd;		/* a stream's microphone FIFO, or -1 */
 	int		stream;		/* raw bytes, no credits: a container's */
-	uint32_t	fill;		/* a stream's bytes of its next period */
 	int		on;
-	uint32_t	first, n;	/* the periods held, a ring */
-	int16_t		q[SND_WINDOW][SND_PERIOD_FRAMES * SND_CHANNELS];
+	uint32_t	first, n;	/* a VM's periods held, a ring */
 };
+
+/*
+ * Each slot's samples, apart from mx: the zeroed BSS, never cleared, so
+ * a slot's pages are made only once a source uses it.
+ */
+static union {
+	int16_t		q[SND_WINDOW][SND_PERIOD_FRAMES * SND_CHANNELS]; /* VM */
+	struct mix_ring	ring;					 /* stream */
+} buf[MIX_SRC_MAX];
 
 static struct {
 	pthread_mutex_t	 mtx;
@@ -72,6 +80,7 @@ static struct {
 	struct snd_play	 rec;
 	struct snd_play	 heard;		/* a period of the capture, SND_REC */
 	int16_t		 out[SND_PERIOD_FRAMES * SND_CHANNELS];
+	uint8_t		 spill[SND_PERIOD_BYTES];	/* a full ring's read */
 } mx;
 
 static uint64_t
@@ -98,9 +107,10 @@ src_add(int slot, int fd, int wfd, int mfd)
 	s->wfd = wfd;
 	s->mfd = mfd;
 	s->stream = wfd >= 0;
-	s->fill = 0;
 	s->on = 1;
 	s->first = s->n = 0;
+	if (s->stream)
+		mix_ring_reset(&buf[slot].ring);
 	return (0);
 }
 
@@ -320,17 +330,30 @@ hear(void)
 		src_end(mx.mic);
 }
 
-/* One credit to s: its period taken.  A peer gone ends it. */
+/* The whole periods slot holds. */
+static uint32_t
+periods(int slot)
+{
+	return (mx.src[slot].stream ? mix_ring_periods(&buf[slot].ring) :
+	    mx.src[slot].n);
+}
+
+/*
+ * Slot's oldest period taken: a stream's dropped, a VM's a credit back.
+ * A peer gone ends it.
+ */
 static void
 take(int slot)
 {
 	struct mix_src		*s = &mx.src[slot];
 	struct snd_credit	 c;
 
+	if (s->stream) {
+		mix_ring_drop(&buf[slot].ring);
+		return;
+	}
 	s->first = (s->first + 1) % SND_WINDOW;
 	s->n--;
-	if (s->stream)
-		return;
 	c.op = SND_CREDIT;
 	c.n = 1;
 	if (send(s->fd, &c, sizeof(c), MSG_DONTWAIT | MSG_NOSIGNAL) !=
@@ -339,33 +362,30 @@ take(int slot)
 }
 
 /*
- * A stream's bytes, as they came: each whole period held, the oldest
- * dropped when the window is full (its writer runs on its own clock).
- * XXX: the container's clock and the card's drift apart; each drift of a
- * period drops one, or plays a period of silence.
+ * A stream's bytes, as they came, into its ring (mix_ring: its writer's
+ * clock and the card's drift apart).
  */
 static void
 read_stream(int slot)
 {
-	struct mix_src	*s = &mx.src[slot];
+	struct mix_ring	*g = &buf[slot].ring;
 	uint8_t		*at;
+	size_t		 room;
 	ssize_t		 r;
 
 	for (;;) {
-		at = (uint8_t *)s->q[(s->first + s->n) % SND_WINDOW] + s->fill;
-		r = read(s->fd, at, SND_PERIOD_BYTES - s->fill);
-		if (r <= 0)
-			return;		/* EAGAIN, or no writer: ours stays */
-		s->fill += (uint32_t)r;
-		if (s->fill < SND_PERIOD_BYTES)
+		if ((room = mix_ring_room(g, &at)) == 0) {
+			/* Full: the oldest period goes only for new bytes. */
+			if ((r = read(mx.src[slot].fd, mx.spill,
+			    sizeof(mx.spill))) <= 0)
+				break;
+			mix_ring_drop(g);
+			mix_ring_fill(g, mx.spill, (size_t)r);
 			continue;
-		s->fill = 0;
-		if (s->n == SND_WINDOW) {
-			memcpy(s->q[s->first], s->q[(s->first + s->n) %
-			    SND_WINDOW], sizeof(s->q[0]));
-			s->first = (s->first + 1) % SND_WINDOW;
-		} else
-			s->n++;
+		}
+		if ((r = read(mx.src[slot].fd, at, room)) <= 0)
+			break;		/* EAGAIN, or no writer: ours stays */
+		mix_ring_put(g, (size_t)r);
 	}
 }
 
@@ -391,8 +411,8 @@ recv_one(int slot)
 		src_end(slot);
 		return;
 	}
-	memcpy(s->q[(s->first + s->n) % SND_WINDOW], mx.rec.pcm,
-	    sizeof(s->q[0]));
+	memcpy(buf[slot].q[(s->first + s->n) % SND_WINDOW], mx.rec.pcm,
+	    sizeof(buf[slot].q[0]));
 	s->n++;
 }
 
@@ -403,9 +423,30 @@ have_dropped(void)
 	int	i;
 
 	for (i = 0; i < MIX_SRC_MAX; i++)
-		if (mx.src[i].fd >= 0 && mx.src[i].n > 0 &&
+		if (mx.src[i].fd >= 0 && periods(i) > 0 &&
 		    (!mx.src[i].on || mx.card < 0 || mx.refused))
 			return (1);
+	return (0);
+}
+
+/*
+ * The card's period of slot into one, taken: a stream's as its ring
+ * gives it (mix_ring: a frame slipped for its clock's drift).  0, or -1
+ * when it has none due.
+ */
+static int
+next_period(int slot, int16_t *one)
+{
+	if (mx.src[slot].stream) {
+		if (mix_ring_due(&buf[slot].ring) == 0)
+			return (-1);
+		mix_ring_period(&buf[slot].ring, one);
+		return (0);
+	}
+	if (mx.src[slot].n == 0)
+		return (-1);
+	memcpy(one, buf[slot].q[mx.src[slot].first], sizeof(buf[slot].q[0]));
+	take(slot);
 	return (0);
 }
 
@@ -417,18 +458,17 @@ static void
 mix_one(void)
 {
 	int32_t	sum[SND_PERIOD_FRAMES * SND_CHANNELS];
+	int16_t	one[SND_PERIOD_FRAMES * SND_CHANNELS];
 	size_t	k;
 	int	i;
-	struct mix_src *s;
 
 	memset(sum, 0, sizeof(sum));
 	for (i = 0; i < MIX_SRC_MAX; i++) {
-		s = &mx.src[i];
-		if (s->fd < 0 || !s->on || s->n == 0)
+		if (mx.src[i].fd < 0 || !mx.src[i].on ||
+		    next_period(i, one) != 0)
 			continue;
 		for (k = 0; k < SND_PERIOD_FRAMES * SND_CHANNELS; k++)
-			sum[k] += s->q[s->first][k];
-		take(i);
+			sum[k] += one[k];
 	}
 	for (k = 0; k < SND_PERIOD_FRAMES * SND_CHANNELS; k++)
 		mx.out[k] = (int16_t)(sum[k] > INT16_MAX ? INT16_MAX :
@@ -509,7 +549,7 @@ drop(uint64_t t)
 	while (mx.tick <= t) {
 		for (i = 0; i < MIX_SRC_MAX; i++) {
 			s = &mx.src[i];
-			if (s->fd >= 0 && s->n > 0 &&
+			if (s->fd >= 0 && periods(i) > 0 &&
 			    (!s->on || mx.card < 0 || mx.refused))
 				take(i);
 		}
