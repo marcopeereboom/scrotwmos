@@ -64,6 +64,12 @@ Nobody runs it by hand.
 The guest's vCPUs are its threads, and the guest's memory is its own.
 When the process ends, everything the guest held is gone.
 .Pp
+On byol the guest's memory is not locked.
+The host can write its pages to the swap, as it does for any process.
+byol's swap is encrypted with a key made new at each boot.
+A page written there stays after the guest ends, but nobody can read
+it after the next power off.
+.Pp
 The guest's devices are virtio devices.
 With
 .Fl V ,
