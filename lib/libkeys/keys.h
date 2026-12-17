@@ -1470,6 +1470,8 @@ int	keys_world_open(const uint8_t *in, size_t len,
 /* The onboard sound's volume: n - 1 percent, 0 to 100; not set, 60. */
 #define KEYS_SET_VOLUME_MAX	101
 #define KEYS_SET_VOLUME_DEFAULT	61
+/* The microphone's: n - 1 percent of 0 dB, 0 to 100; not set, 100. */
+#define KEYS_SET_MIC_DEFAULT	101
 struct keys_settings {
 	uint8_t		speed;		/* 1 to KEYS_SET_SPEED_MAX */
 	uint8_t		profile;	/* KEYS_SET_FLAT, _ADAPTIVE */
@@ -1484,7 +1486,7 @@ struct keys_settings {
 	uint8_t		sound;		/* KEYS_SET_OFF: the onboard sound off */
 	uint8_t		volume;		/* 1 to KEYS_SET_VOLUME_MAX */
 	uint8_t		mute;		/* KEYS_SET_ON: muted */
-	uint8_t		zero;		/* 0: no padding on the wire */
+	uint8_t		mic;		/* 1 to KEYS_SET_VOLUME_MAX */
 };
 int	keys_settings_ok(const struct keys_settings *s);
 #define KEYS_PLACE_NONE		0

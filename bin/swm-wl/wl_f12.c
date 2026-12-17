@@ -58,7 +58,7 @@ const struct panel_keys	f12_keys = {
 static const char *const	f12_name[F12_ROWS] = {
 	"speed", "acceleration", "natural scroll", "tap to click",
 	"left-handed", "cursor size", "repeat delay", "repeat rate",
-	"output", "volume", "mute"
+	"output", "volume", "mute", "mic volume"
 };
 
 /* The first line of F12's own: past the failed save and its blank. */
@@ -170,6 +170,9 @@ f12_line(char *raw, size_t len, int idx, const struct keys_settings *s,
 	case F12_VOLUME:
 		(void)snprintf(v, sizeof(v), "%u%%", s->volume - 1);
 		break;
+	case F12_MIC_VOLUME:
+		(void)snprintf(v, sizeof(v), "%u%%", s->mic - 1);
+		break;
 	default:
 		(void)snprintf(v, sizeof(v), "%s", f12_on(s->mute));
 		break;
@@ -229,6 +232,11 @@ f12_step(struct keys_settings *s, int row, int dir)
 	case F12_VOLUME:
 		v = s->volume + dir * F12_VOLUME_STEP;
 		s->volume = (uint8_t)(v < 1 ? 1 : v > KEYS_SET_VOLUME_MAX ?
+		    KEYS_SET_VOLUME_MAX : v);
+		break;
+	case F12_MIC_VOLUME:
+		v = s->mic + dir * F12_VOLUME_STEP;
+		s->mic = (uint8_t)(v < 1 ? 1 : v > KEYS_SET_VOLUME_MAX ?
 		    KEYS_SET_VOLUME_MAX : v);
 		break;
 	default:

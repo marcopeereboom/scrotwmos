@@ -1435,7 +1435,8 @@ static const struct keys_settings	f12_s = { 21, KEYS_SET_ADAPTIVE,
 					    KEYS_SET_OFF, 25, 600, 24, 0, 0,
 					    KEYS_SET_ON,
 					    KEYS_SET_VOLUME_DEFAULT,
-					    KEYS_SET_OFF, 0 };
+					    KEYS_SET_OFF,
+					    KEYS_SET_MIC_DEFAULT };
 
 static void
 f12_body(int at, const char *msg)
@@ -1520,10 +1521,22 @@ test_f12(void)
 	ok = ok && strcmp(raw, "  volume          60%") == 0;
 	f12_line(raw, sizeof(raw), f12_sel_line(F12_MUTE, false), &s, "", &ns);
 	ok = ok && strcmp(raw, "  mute            off") == 0;
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_MIC_VOLUME, false), &s, "",
+	    &ns);
+	ok = ok && strcmp(raw, "  mic volume      100%") == 0;
 	f12_line(raw, sizeof(raw), f12_sel_line(F12_OUTPUT, false) - 1, &s,
 	    "", &ns);
 	tally_check(ok && strcmp(raw, "SOUND") == 0,
-	    "F12: SOUND, then output, volume and mute at their defaults");
+	    "F12: SOUND, then output, volume, mute and mic volume at their "
+	    "defaults");
+	f12_step(&s, F12_MIC_VOLUME, 1);
+	ok = s.mic == KEYS_SET_VOLUME_MAX;
+	for (row = 0; row < 30; row++)
+		f12_step(&s, F12_MIC_VOLUME, -1);
+	tally_check(ok && s.mic == 1 && s.volume == f12_s.volume,
+	    "F12: the mic volume stops at its top and at 0, the volume as it "
+	    "was");
+	s = f12_s;
 	for (row = 0; row < 30; row++)
 		f12_step(&s, F12_VOLUME, 1);
 	ok = s.volume == KEYS_SET_VOLUME_MAX;
@@ -3825,7 +3838,7 @@ main(int argc, char *argv[])
 	while ((ch = getopt(argc, argv, "r")) != -1)
 		if (ch == 'r')
 			print = true;
-	tally_plan(171);
+	tally_plan(172);
 	test_keys();
 	test_help();
 	test_popup();

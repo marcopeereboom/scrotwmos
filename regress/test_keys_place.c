@@ -826,7 +826,7 @@ test_settings(void)
 		{ offsetof(struct keys_settings, volume), 1, 102,
 		    "volume 102" },
 		{ offsetof(struct keys_settings, mute), 1, 3, "mute 3" },
-		{ offsetof(struct keys_settings, zero), 1, 1, "zero 1" },
+		{ offsetof(struct keys_settings, mic), 1, 102, "mic 102" },
 	};
 	struct keys_place_rec	r, s;
 	struct keys_settings	set;
@@ -849,6 +849,7 @@ test_settings(void)
 	set.sound = KEYS_SET_OFF;
 	set.volume = KEYS_SET_VOLUME_MAX;
 	set.mute = KEYS_SET_ON;
+	set.mic = 1;
 	memset(&r, 0, sizeof(r));
 	r.settings = set;
 	tally_check(keys_place_rec_build(&r, buf) == 0 &&

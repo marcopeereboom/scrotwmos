@@ -179,9 +179,9 @@ sound_unity(int fd, const struct snd_ctl_elem_id *id, long lo, long hi)
 	return (v < lo ? lo : v > hi ? hi : v);
 }
 
-/* The volume control id at 0 dB on every channel: 0, or -1. */
+/* The volume control id at pct percent of 0 dB on every channel: 0, or -1. */
 static int
-sound_volume_unity(int fd, const struct snd_ctl_elem_id *id)
+sound_volume_of_unity(int fd, const struct snd_ctl_elem_id *id, int pct)
 {
 	struct snd_ctl_elem_info	info;
 	struct snd_ctl_elem_value	v;
@@ -200,6 +200,7 @@ sound_volume_unity(int fd, const struct snd_ctl_elem_id *id)
 	}
 	u = sound_unity(fd, &info.id, info.value.integer.min,
 	    info.value.integer.max);
+	u = info.value.integer.min + (u - info.value.integer.min) * pct / 100;
 	memset(&v, 0, sizeof(v));
 	v.id = info.id;
 	for (i = 0; i < info.count; i++)
@@ -218,9 +219,6 @@ sound_capture(const char *devdir, int card, int on)
 	    (int)sizeof(p) || (fd = open(p, O_RDWR | O_CLOEXEC |
 	    O_NOFOLLOW)) < 0)
 		return (-1);
-	/* Its volume at 0 dB as it opens: a driver starts it at its floor. */
-	if (on && sound_ctl(fd, SOUND_CAPTURE_VOLUME, &id) == 0)
-		(void)sound_volume_unity(fd, &id);
 	rv = sound_ctl(fd, SOUND_CAPTURE_SWITCH, &id) == 0 ?
 	    sound_switch(fd, &id, on) : -1;
 	(void)close(fd);
@@ -257,9 +255,10 @@ int
 mon_sound_apply(const char *sysroot, const char *devdir, const char *addr,
     const struct keys_settings *s)
 {
-	struct timespec	 ts = { 0, SOUND_CARD_STEP_MS * 1000000L };
-	char		 p[PATH_MAX];
-	int		 card, fd, i, pct;
+	struct timespec		 ts = { 0, SOUND_CARD_STEP_MS * 1000000L };
+	struct snd_ctl_elem_id	 id;
+	char			 p[PATH_MAX];
+	int			 card, fd, i, pct;
 
 	if (addr == NULL || s->sound == KEYS_SET_OFF)
 		return (-1);
@@ -282,6 +281,14 @@ mon_sound_apply(const char *sysroot, const char *devdir, const char *addr,
 		warn("monitor: sound: card %d's master", card);
 	else
 		warnx("monitor: sound: card %d set", card);
+	/*
+	 * The microphone's level, of 0 dB: a driver starts it at its
+	 * floor.  A card with no capture has none to set.
+	 */
+	pct = (s->mic != 0 ? s->mic : KEYS_SET_MIC_DEFAULT) - 1;
+	if (sound_ctl(fd, SOUND_CAPTURE_VOLUME, &id) == 0 &&
+	    sound_volume_of_unity(fd, &id, pct) != 0)
+		warn("monitor: sound: card %d's capture volume", card);
 	(void)close(fd);
 	return (card);
 }

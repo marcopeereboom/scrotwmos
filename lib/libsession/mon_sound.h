@@ -29,8 +29,8 @@
 
 /*
  * s put to the card of the onboard function addr (NULL: none) under
- * sysroot (/sys) and devdir (/dev): the master's volume and mute, when s
- * has the sound on.  Each failure said in the log, never a value; the
+ * sysroot (/sys) and devdir (/dev): the master's volume and mute, and the
+ * capture's volume (the microphone's), when s has the sound on.  Each failure said in the log, never a value; the
  * box plays on as it was.  The card's number, the mixer's to play on, or
  * -1 for none: no card, or the sound off.
  */
@@ -46,8 +46,8 @@ int	sound_master(int fd, int pct, int mute);
 
 /*
  * The capture switch of card under devdir on (the microphone heard) or
- * off: 0, or -1 with errno (ENOENT: the card has none).  On sets the
- * capture's volume to 0 dB first, by the control's dB table.
+ * off: 0, or -1 with errno (ENOENT: the card has none).  Its volume is
+ * the settings' (mon_sound_apply).
  */
 int	sound_capture(const char *devdir, int card, int on);
 

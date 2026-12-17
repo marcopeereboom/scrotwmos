@@ -3382,7 +3382,7 @@ disp_legs(void)
  * world's settings put on its card at login; the volume down and the
  * mute keys, then F12's volume, each set it; F12's output off holds the
  * function, a volume key then changes nothing, on gives it its driver
- * and the card is set again.
+ * and the card is set again; F12's mic volume sets it once more.
  */
 static void
 snd_legs(void)
@@ -3414,7 +3414,8 @@ snd_legs(void)
 	    "--within", "60", "--until", "monitor: sound: " SND_FN
 	    " on, driver snd_hda_intel", "--wait", "5",
 	    "--key", "down", "--key", "down", "--key", "down",
-	    "--key", "minus",
+	    "--key", "minus", "--wait", "5",
+	    "--key", "down", "--key", "minus",
 	    "--within", "30", "--until", SND_YANK,
 	    "--key", "equal",
 	    "--within", "30", "--until", SND_BACK, "--wait", "3",
@@ -3431,19 +3432,25 @@ snd_legs(void)
 	bplace = was;
 	(void)unlink(blank);
 	tally_check(boots[SND_BOOT].ok, "sound: the world's settings on the "
-	    "onboard card at login; the volume down and mute keys and F12's "
-	    "volume each set it; F12's output off holds it and on gives it "
+	    "onboard card at login; the volume down and mute keys, F12's "
+	    "volume and its mic volume each set it; F12's output off holds it and on gives it "
 	    "its driver back; F12's first session row yanks and gives back "
 	    "its sound%s%s", boots[SND_BOOT].ok ? "" : ": ",
 	    boot_why(SND_BOOT));
 	log = boots[SND_BOOT].ok ? slurp(boots[SND_BOOT].log) : NULL;
 	sets = log != NULL ? occurs(log, SND_SET) : -1;
 	saves = log != NULL ? occurs(log, "monitor: settings saved") : -1;
-	/* Login, down, mute, F12's volume, on: five; off sets no card. */
-	tally_check(sets == 5, "sound: the card set five times, never while "
+	/*
+	 * Login, down, mute, F12's volume, on, the mic volume: six; off
+	 * sets no card.
+	 */
+	tally_check(sets == 6, "sound: the card set six times, never while "
 	    "off: %d", sets);
-	/* Down, mute, F12's volume, off, on: the key while off saves none. */
-	tally_check(saves == 5, "sound: five saves, none for the volume key "
+	/*
+	 * Down, mute, F12's volume, off, on, the mic volume: the key while
+	 * off saves none.
+	 */
+	tally_check(saves == 6, "sound: six saves, none for the volume key "
 	    "while the sound is off: %d", saves);
 	/* The session VM got its sound, and the yank is no setting. */
 	tally_check(log != NULL && occurs(log, SND_YANK) == 1 &&

@@ -20,7 +20,7 @@
  *
  * The body: a failed save's line and a blank first, when there is one;
  * then POINTER and its six rows, a blank, KEYBOARD and its two, a blank,
- * SOUND and its three, then a row for each running session with sound
+ * SOUND and its four, then a row for each running session with sound
  * (struct f12_snd), on or off, then the microphone's: off, or on for one
  * of them.  + and - step the selected row; - on a session's row yanks
  * its sound, + gives it back; on the microphone's they step through the
@@ -49,7 +49,8 @@
 #define F12_OUTPUT	8
 #define F12_VOLUME	9
 #define F12_MUTE	10
-#define F12_ROWS	11
+#define F12_MIC_VOLUME	11
+#define F12_ROWS	12
 #define F12_POINTER	6	/* the rows under POINTER, then KEYBOARD's */
 #define F12_SOUND	8	/* the first row under SOUND */
 /* The keys line, the failed save and its blank, three headers, two blanks. */

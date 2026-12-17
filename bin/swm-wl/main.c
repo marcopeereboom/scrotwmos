@@ -7032,6 +7032,8 @@ settings_now(struct keys_settings *s)
 		s->sound = KEYS_SET_ON;
 	if (s->volume == 0)
 		s->volume = KEYS_SET_VOLUME_DEFAULT;
+	if (s->mic == 0)
+		s->mic = KEYS_SET_MIC_DEFAULT;
 	if (s->mute == 0)
 		s->mute = KEYS_SET_OFF;
 }
