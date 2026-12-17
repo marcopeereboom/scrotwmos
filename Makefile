@@ -3413,13 +3413,15 @@ $(REL)/repo/$(WORLD_ARCH)-repodata: mk/world-repo.mk \
 # other checkouts share them.  A slot holds the proof's largest machine,
 # PROOF_MACHINE_MIB (exported: each machine of that size takes it).
 # The count is mk/proof-slots.awk's, at its first use: the slots the
-# free memory holds, one at the least; or the PROOF_SLOTS given,
+# free memory holds, no more than the CPUs run machines of PROOF_SMP,
+# one at the least; or the PROOF_SLOTS given,
 # checked; else PROOF_SLOTS_LACK says why none runs.  The makes the
 # proof starts are given the count, or the value given that the lack
 # came of (PROOF_ARGS), and find the same.
 PROOF_MACHINE_MIB ?= 6144
 PROOF_QEMU_MIB ?= 512
 PROOF_BOX_MIB ?= 2048
+PROOF_SMP ?= 4
 export PROOF_MACHINE_MIB
 proof_given := $(PROOF_SLOTS)
 proof_count = $(eval proof_count := $(shell \
@@ -3427,6 +3429,7 @@ proof_count = $(eval proof_count := $(shell \
 	m='$(subst ','\'',$(PROOF_MACHINE_MIB))' \
 	q='$(subst ','\'',$(PROOF_QEMU_MIB))' \
 	h='$(subst ','\'',$(PROOF_BOX_MIB))' \
+	s='$(subst ','\'',$(PROOF_SMP))' c="$$(getconf _NPROCESSORS_ONLN)" \
 	awk -f mk/proof-slots.awk /proc/meminfo))$(proof_count)
 override PROOF_SLOTS = $(strip $(if $(filter lack:, \
 	$(firstword $(proof_count))),,$(proof_count)))

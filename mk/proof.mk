@@ -134,8 +134,8 @@ proof-preflight:
 # exit 0.
 proof_machine = $(call proof_slot,$(QC) --ovmf $(OVMF) --vars $(1) \
     --img $(2) --usb-disk --ro --target $(3) --net --nic e1000e --usb-hcd \
-    --smp 4 --mem $(PROOF_MACHINE_MIB) --viommu $(4) --off --timeout 3600 \
-    > $(5) 2> $(6))
+    --smp $(PROOF_SMP) --mem $(PROOF_MACHINE_MIB) --viommu $(4) --off \
+    --timeout 3600 > $(5) 2> $(6))
 
 # --- phase 1 -------------------------------------------------------------
 

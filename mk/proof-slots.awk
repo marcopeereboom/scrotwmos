@@ -18,7 +18,9 @@
 # MiB, as the Makefile's PROOF_SLOTS takes it (its block says the rule):
 # the count, or "lack:" and why no slot runs.  From the environment: u,
 # the PROOF_SLOTS given (none: count); m, q and h, PROOF_MACHINE_MIB,
-# PROOF_QEMU_MIB and PROOF_BOX_MIB.
+# PROOF_QEMU_MIB and PROOF_BOX_MIB; c, the box's CPUs, and s, a
+# machine's (PROOF_SMP): no more slots than the CPUs run machines, as a
+# guest starved of CPU stops past its steps' waits.
 
 function whole(v) {
 	return (v ~ /^[1-9][0-9]*$/)
@@ -29,6 +31,8 @@ BEGIN {
 	m = ENVIRON["m"]
 	q = ENVIRON["q"]
 	h = ENVIRON["h"]
+	c = ENVIRON["c"]
+	s = ENVIRON["s"]
 }
 
 /^MemTotal:/ { t = int($2 / 1024) }
@@ -38,6 +42,9 @@ END {
 	if (!whole(m) || !whole(q) || !whole(h))
 		print "lack: PROOF_MACHINE_MIB, PROOF_QEMU_MIB and" \
 		    " PROOF_BOX_MIB: whole numbers of MiB"
+	else if (!whole(c) || !whole(s))
+		print "lack: PROOF_SMP and the box's CPUs (getconf" \
+		    " _NPROCESSORS_ONLN): whole numbers"
 	else if (a == "" || t == "")
 		print "lack: no MemTotal or MemAvailable in /proc/meminfo" \
 		    " to count the proof slots by"
@@ -49,6 +56,8 @@ END {
 		    " number of 1 or more")
 	else {
 		k = int((a - h) / (m + q))
+		if (k > int(c / s))
+			k = int(c / s)
 		print (k < 1 ? 1 : k)
 	}
 }
