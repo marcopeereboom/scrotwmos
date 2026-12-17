@@ -415,12 +415,14 @@ void	privsep_async_device(const char *name, const struct bus_dev_usb *vm,
 	    const uint8_t *tb, const uint8_t *cls, uint32_t mode, uint32_t id,
 	    const char *pass, privsep_done_fn, void *);
 /*
- * DEVICE RECORD of the dom0's USB device at port: done's 0 with cls
- * (HELPER_DEVICE_CLS bytes) the classes it is recorded with, 1 for no
- * record, -1 not asked or not answered; cls zeroed but on a 0.
+ * DEVICE RECORD of the dom0's USB device at port, or with vm not NULL of
+ * that dev.vm device (port ""): done's 0 with cls (HELPER_DEVICE_CLS
+ * bytes) the classes it is recorded with, 1 for no record, -1 not asked
+ * or not answered; cls zeroed but on a 0.
  */
-void	privsep_async_device_record(const char *port, uint8_t *cls,
-	    privsep_done_fn, void *);
+void	privsep_async_device_record(const char *port,
+	    const struct bus_dev_usb *vm, uint8_t *cls, privsep_done_fn,
+	    void *);
 void	privsep_async_screen_scene(const char *const *names, size_t n,
 	    privsep_done_fn, void *);
 void	privsep_async_gpu_approve(const char *addr, uint16_t vendor,

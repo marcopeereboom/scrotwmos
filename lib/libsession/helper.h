@@ -794,10 +794,11 @@ _Static_assert(sizeof(struct helper_gpu_top) == 64 + 40 * HELPER_GPU_ENGINES +
  * other mode.  With vm (its port not "") the device is dev.vm's, its
  * record as the compositor holds it, name "": CHECK and KEPT on its
  * record, ACCEPT of one not authorized, REMOVE of one authorized, each
- * of that id; the compositor sends its AUTH on a yes; RECORD is the
- * dom0's alone.  The reply but RECORD's is a plain helper_resp, status
- * 0 for done, 1 for no (a bad body, another id, not the box's init), or
- * for an ACCEPT HELPER_DEVICE_UNRECORDED: let in, its record not
+ * of that id; the compositor sends its AUTH on a yes; RECORD the
+ * classes its record holds.  The reply but RECORD's is a plain
+ * helper_resp, status 0 for done, 1 for no (a bad body, another id, not
+ * the box's init), or for an ACCEPT HELPER_DEVICE_UNRECORDED: let in, its
+ * record not
  * written, so for this boot only; no fd, no error.  An ACCEPT carries
  * the world's password, pass, checked under the screen's backoff before
  * anything is done: HELPER_DEVICE_PASS_WRONG, or HELPER_DEVICE_PASS_WAIT

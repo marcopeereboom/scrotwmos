@@ -1574,8 +1574,8 @@ f7_row(const char *port, bool vm, bool waiting)
 }
 
 /*
- * The monitor's records of the dom0's waiting devices (wl_f7.h), each
- * asked never waited on (f7_rec_done), and only while its strings read
+ * The monitor's records of the waiting devices (wl_f7.h), each asked
+ * never waited on (f7_rec_done), a dom0 one only while its strings read
  * without its lock: the monitor reads them to match, and refuses
  * otherwise.
  */
@@ -1596,19 +1596,23 @@ f7_rec_done(int rc, const char *err, void *arg)
 	}
 }
 
-/* A dom0 waiting row r: whether its classes are its record's; asked. */
+/*
+ * A waiting row r, the dom0's or dev.vm's: whether its classes are its
+ * record's; asked.  dev.vm's as its DEV_USB said them, no sysfs read.
+ */
 static void
 f7_rec_of(struct f7_usb *r)
 {
 	enum f7_rec_is	is;
 
-	is = f7_rec_look(&f7r, r->port, r->devnum, r->set, r->was);
+	is = f7_rec_look(&f7r, r->vm, r->port, r->devnum, r->set, r->was);
 	r->changed = is == F7_REC_CHANGED;
 	if (is != F7_REC_UNKNOWN || privsep_async_pending(f7_rec_done) ||
-	    !sys_usb_strings_safe("/sys", r->port))
+	    (!r->vm && !sys_usb_strings_safe("/sys", r->port)))
 		return;
-	f7_rec_ask(&f7r, r->port, r->devnum, r->set);
-	privsep_async_device_record(r->port, f7r_in, f7_rec_done, NULL);
+	f7_rec_ask(&f7r, r->vm, r->port, r->devnum, r->set);
+	privsep_async_device_record(r->vm ? "" : r->port, r->vm ? &r->rec :
+	    NULL, f7r_in, f7_rec_done, NULL);
 }
 
 /* The bus a row's device is on, as the log names it. */
@@ -1734,13 +1738,16 @@ f7_sample(void)
 		    NULL, 16);
 		/*
 		 * dev.vm's first, so a cut takes classes, not it; its
-		 * classes as dev.vm read them, what its record keeps.
-		 * XXX: one whose record has other classes says so, each +
-		 * and -, as the dom0's (DEVICE RECORD of dev.vm's).
+		 * classes as dev.vm read them, what its record keeps.  One
+		 * waiting whose record has other classes says so, each +
+		 * and -, as the dom0's.
 		 */
 		(void)strlcpy(r->what, "in dev.vm: ", sizeof(r->what));
 		f7_class_words(r->rec.cls, NULL, what, sizeof(what));
 		(void)strlcat(r->what, what, sizeof(r->what));
+		memcpy(r->set, r->rec.cls, sizeof(r->set));
+		if (r->waiting)
+			f7_rec_of(r);
 	}
 	tb_each("/sys", f7_tb_row, NULL);
 	for (i = 0; i < f7u_n; i++)

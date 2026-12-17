@@ -717,13 +717,13 @@ f7_class_words(const uint8_t set[SYS_USB_SET],
 
 /* r's entry for the device, or NULL. */
 static const struct f7_rec *
-f7_rec_find(const struct f7_recs *r, const char *port, unsigned int devnum,
-    const uint8_t set[SYS_USB_SET])
+f7_rec_find(const struct f7_recs *r, bool vm, const char *port,
+    unsigned int devnum, const uint8_t set[SYS_USB_SET])
 {
 	int	i;
 
 	for (i = 0; i < r->n; i++)
-		if (strcmp(r->r[i].port, port) == 0 &&
+		if (r->r[i].vm == vm && strcmp(r->r[i].port, port) == 0 &&
 		    r->r[i].devnum == devnum &&
 		    memcmp(r->r[i].set, set, SYS_USB_SET) == 0)
 			return (&r->r[i]);
@@ -731,10 +731,11 @@ f7_rec_find(const struct f7_recs *r, const char *port, unsigned int devnum,
 }
 
 enum f7_rec_is
-f7_rec_look(const struct f7_recs *r, const char *port, unsigned int devnum,
-    const uint8_t set[SYS_USB_SET], uint8_t was[SYS_USB_SET])
+f7_rec_look(const struct f7_recs *r, bool vm, const char *port,
+    unsigned int devnum, const uint8_t set[SYS_USB_SET],
+    uint8_t was[SYS_USB_SET])
 {
-	const struct f7_rec	*e = f7_rec_find(r, port, devnum, set);
+	const struct f7_rec	*e = f7_rec_find(r, vm, port, devnum, set);
 
 	if (e == NULL || !e->answered)
 		return (F7_REC_UNKNOWN);
@@ -745,7 +746,7 @@ f7_rec_look(const struct f7_recs *r, const char *port, unsigned int devnum,
 }
 
 void
-f7_rec_ask(struct f7_recs *r, const char *port, unsigned int devnum,
+f7_rec_ask(struct f7_recs *r, bool vm, const char *port, unsigned int devnum,
     const uint8_t set[SYS_USB_SET])
 {
 	struct f7_rec	*e;
@@ -754,6 +755,7 @@ f7_rec_ask(struct f7_recs *r, const char *port, unsigned int devnum,
 		r->n = 0;
 	e = &r->r[r->n];
 	memset(e, 0, sizeof(*e));
+	e->vm = vm;
 	(void)strlcpy(e->port, port, sizeof(e->port));
 	e->devnum = devnum;
 	memcpy(e->set, set, SYS_USB_SET);

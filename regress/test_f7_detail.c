@@ -325,7 +325,7 @@ main(void)
 	bool			ok;
 	int			i;
 
-	tally_plan(18);
+	tally_plan(19);
 	(void)snprintf(root, sizeof(root), "%s/test_f7_detail.XXXXXX",
 	    tmp != NULL && tmp[0] != '\0' ? tmp : "/var/tmp");
 	if (mkdtemp(root) == NULL) {
@@ -458,50 +458,66 @@ main(void)
 
 	/* set: a keyboard and a disk; was: a keyboard and audio. */
 	memset(&recs, 0, sizeof(recs));
-	ok = f7_rec_look(&recs, "1-4", 7, set, got) == F7_REC_UNKNOWN;
-	f7_rec_ask(&recs, "1-4", 7, set);
-	ok = ok && f7_rec_look(&recs, "1-4", 7, set, got) == F7_REC_UNKNOWN &&
+	ok = f7_rec_look(&recs, false, "1-4", 7, set, got) == F7_REC_UNKNOWN;
+	f7_rec_ask(&recs, false, "1-4", 7, set);
+	ok = ok &&
+	    f7_rec_look(&recs, false, "1-4", 7, set, got) == F7_REC_UNKNOWN &&
 	    f7_rec_answer(&recs, 0, was) &&
-	    f7_rec_look(&recs, "1-4", 7, set, got) == F7_REC_CHANGED &&
+	    f7_rec_look(&recs, false, "1-4", 7, set, got) == F7_REC_CHANGED &&
 	    memcmp(got, was, sizeof(was)) == 0 &&
 	    !f7_rec_answer(&recs, 0, was);
 	tally_check(ok, "records: unknown till answered, then not its classes");
 
-	ok = f7_rec_look(&recs, "1-4", 8, set, got) == F7_REC_UNKNOWN &&
-	    f7_rec_look(&recs, "1-5", 7, set, got) == F7_REC_UNKNOWN &&
-	    f7_rec_look(&recs, "1-4", 7, was, got) == F7_REC_UNKNOWN;
-	f7_rec_ask(&recs, "1-4", 8, set);
+	ok = f7_rec_look(&recs, false, "1-4", 8, set, got) == F7_REC_UNKNOWN &&
+	    f7_rec_look(&recs, false, "1-5", 7, set, got) == F7_REC_UNKNOWN &&
+	    f7_rec_look(&recs, false, "1-4", 7, was, got) == F7_REC_UNKNOWN;
+	f7_rec_ask(&recs, false, "1-4", 8, set);
 	ok = ok && f7_rec_answer(&recs, 0, set) &&
-	    f7_rec_look(&recs, "1-4", 8, set, got) == F7_REC_SAME;
-	f7_rec_ask(&recs, "1-5", 3, set);
+	    f7_rec_look(&recs, false, "1-4", 8, set, got) == F7_REC_SAME;
+	f7_rec_ask(&recs, false, "1-5", 3, set);
 	ok = ok && f7_rec_answer(&recs, 1, set) &&
-	    f7_rec_look(&recs, "1-5", 3, set, got) == F7_REC_SAME;
+	    f7_rec_look(&recs, false, "1-5", 3, set, got) == F7_REC_SAME;
 	tally_check(ok, "records: a replug, another port or other classes "
 	    "asked again; its own classes or none: the same");
 
-	f7_rec_ask(&recs, "1-6", 2, set);
+	f7_rec_ask(&recs, false, "1-6", 2, set);
 	ok = !f7_rec_answer(&recs, -1, set) &&
-	    f7_rec_look(&recs, "1-6", 2, set, got) == F7_REC_UNKNOWN &&
+	    f7_rec_look(&recs, false, "1-6", 2, set, got) == F7_REC_UNKNOWN &&
 	    recs.n == 3 &&
-	    f7_rec_look(&recs, "1-4", 7, set, got) == F7_REC_CHANGED;
-	f7_rec_ask(&recs, "1-6", 2, set);
+	    f7_rec_look(&recs, false, "1-4", 7, set, got) == F7_REC_CHANGED;
+	f7_rec_ask(&recs, false, "1-6", 2, set);
 	ok = ok && !f7_rec_answer(&recs, HELPER_DEVICE_NOT_READ, set) &&
 	    recs.n == 3 &&
-	    f7_rec_look(&recs, "1-6", 2, set, got) == F7_REC_UNKNOWN;
-	f7_rec_ask(&recs, "1-6", 2, set);
+	    f7_rec_look(&recs, false, "1-6", 2, set, got) == F7_REC_UNKNOWN;
+	f7_rec_ask(&recs, false, "1-6", 2, set);
 	f7_rec_drop(&recs);
 	ok = ok && !f7_rec_answer(&recs, 0, was) &&
-	    f7_rec_look(&recs, "1-4", 7, set, got) == F7_REC_UNKNOWN &&
-	    f7_rec_look(&recs, "1-6", 2, set, got) == F7_REC_UNKNOWN;
+	    f7_rec_look(&recs, false, "1-4", 7, set, got) == F7_REC_UNKNOWN &&
+	    f7_rec_look(&recs, false, "1-6", 2, set, got) == F7_REC_UNKNOWN;
 	for (i = 0; i <= F7_RECS; i++) {
-		f7_rec_ask(&recs, "1-7", (unsigned int)i, set);
+		f7_rec_ask(&recs, false, "1-7", (unsigned int)i, set);
 		ok = ok && f7_rec_answer(&recs, 1, set);
 	}
 	ok = ok && recs.n == 1 &&
-	    f7_rec_look(&recs, "1-7", F7_RECS, set, got) == F7_REC_SAME &&
-	    f7_rec_look(&recs, "1-7", 0, set, got) == F7_REC_UNKNOWN;
+	    f7_rec_look(&recs, false, "1-7", F7_RECS, set, got) ==
+	    F7_REC_SAME &&
+	    f7_rec_look(&recs, false, "1-7", 0, set, got) == F7_REC_UNKNOWN;
 	tally_check(ok, "records: an answer not come dropped, asked again; "
 	    "an answer after a drop taken by none; full, all dropped");
+
+	/* dev.vm's 1-4 is not the dom0's 1-4: each its own answer. */
+	memset(&recs, 0, sizeof(recs));
+	f7_rec_ask(&recs, true, "1-4", 0, set);
+	ok = f7_rec_answer(&recs, 0, was) &&
+	    f7_rec_look(&recs, true, "1-4", 0, set, got) == F7_REC_CHANGED &&
+	    memcmp(got, was, sizeof(was)) == 0 &&
+	    f7_rec_look(&recs, false, "1-4", 0, set, got) == F7_REC_UNKNOWN;
+	f7_rec_ask(&recs, false, "1-4", 0, set);
+	ok = ok && f7_rec_answer(&recs, 1, set) &&
+	    f7_rec_look(&recs, false, "1-4", 0, set, got) == F7_REC_SAME &&
+	    f7_rec_look(&recs, true, "1-4", 0, set, got) == F7_REC_CHANGED;
+	tally_check(ok, "records: dev.vm's device and the dom0's at one "
+	    "port name each their own");
 
 	ok = f7_ask_fill(&a, root, "2-1", 0x07815583, NULL, 0, false) == 0 &&
 	    !a.accept && a.id == 0x07815583 &&

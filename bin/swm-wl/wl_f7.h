@@ -130,9 +130,10 @@ void	f7_class_words(const uint8_t [SYS_USB_SET],
 	    const uint8_t [SYS_USB_SET], char *, size_t);
 
 /*
- * The monitor's records of the dom0's waiting devices, as F7 asked them
- * (DEVICE RECORD), one ask out at a time.  A device is its port, its
- * devnum (each plug's own) and the classes drawn: a replug, or other
+ * The monitor's records of the waiting devices, the dom0's and dev.vm's,
+ * as F7 asked them (DEVICE RECORD), one ask out at a time.  A device is
+ * whose it is (vm), its port, its devnum (each plug's own; dev.vm's 0,
+ * its DEV_USB has none) and the classes drawn: a replug, or other
  * classes, is a device not yet asked.  An answer that did not come (the
  * monitor busy or gone), or a device not read (its probe holding it), is
  * dropped, so the device is asked again.
@@ -141,6 +142,7 @@ void	f7_class_words(const uint8_t [SYS_USB_SET],
  */
 #define F7_RECS		32
 struct f7_rec {
+	bool		vm;			/* dev.vm's: its ports */
 	char		port[SYS_USB_PORT];
 	unsigned int	devnum;
 	uint8_t		set[SYS_USB_SET];	/* drawn when asked */
@@ -157,11 +159,11 @@ enum f7_rec_is { F7_REC_UNKNOWN, F7_REC_SAME, F7_REC_CHANGED };
  * classes, not set; F7_REC_SAME, none or set's; F7_REC_UNKNOWN, not
  * asked or not answered.
  */
-enum f7_rec_is	f7_rec_look(const struct f7_recs *, const char *,
+enum f7_rec_is	f7_rec_look(const struct f7_recs *, bool, const char *,
 		    unsigned int, const uint8_t [SYS_USB_SET],
 		    uint8_t [SYS_USB_SET]);
 /* The device asked: its entry, the one f7_rec_answer fills. */
-void	f7_rec_ask(struct f7_recs *, const char *, unsigned int,
+void	f7_rec_ask(struct f7_recs *, bool, const char *, unsigned int,
 	    const uint8_t [SYS_USB_SET]);
 /*
  * The ask's answer, privsep_async_device_record's rc and its classes:

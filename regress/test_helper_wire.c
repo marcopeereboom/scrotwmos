@@ -2684,7 +2684,8 @@ test_device_wire(void)
 	for (i = 0; i < 2; i++) {
 		memset(got[i], 0xee, sizeof(got[i]));
 		device_rc = -2;
-		privsep_async_device_record("1-4", got[i], device_done, NULL);
+		privsep_async_device_record("1-4", NULL, got[i], device_done,
+		    NULL);
 		for (rv[0] = 0; device_rc == -2 && rv[0] < 50; rv[0]++) {
 			pfd.revents = 0;
 			if (poll(&pfd, 1, 100) == 1)
@@ -3073,7 +3074,9 @@ recs_count(int dfd)
  * port with a serial, in its own port alone without one; a Bluetooth
  * keyboard behind it is not; a REMOVE drops it, and the device stays
  * out (an i8042 keyboard kept: it is no first keyboard).  dev.vm's the
- * same.  No table: an ACCEPT is for this boot only.
+ * same: one come back with other classes held, F7's RECORD its record's
+ * classes, and REMOVE takes the record of it held.  No table: an ACCEPT
+ * is for this boot only.
  */
 static void
 record_cases(const char *r)
@@ -3195,7 +3198,8 @@ record_cases(const char *r)
 	b.mode = HELPER_DEVICE_RECORD;
 	b.name[0] = '\0';
 	(void)strlcpy(b.vm.port, "1-1", sizeof(b.vm.port));
-	ASSERT(device_look(r, &b, cls) == 1, "RECORD of dev.vm's: no");
+	ASSERT(device_look(r, &b, cls) == 1,
+	    "RECORD of dev.vm's not valid, with no record: no");
 	b.vm.port[0] = '\0';
 	(void)strlcpy(b.name, "3-4", sizeof(b.name));
 	b.mode = HELPER_DEVICE_CHECK;
@@ -3236,6 +3240,17 @@ record_cases(const char *r)
 	SYS_USB_ADD(b.vm.cls, SYS_USB_DISK);
 	ASSERT(device_look(r, &b, cls) == 1,
 	    "dev.vm's KEPT of it come back a disk too: not kept");
+	b.mode = HELPER_DEVICE_RECORD;
+	ASSERT(device_look(r, &b, cls) == 0 && SYS_USB_HAS(cls, SYS_USB_HID) &&
+	    !SYS_USB_HAS(cls, SYS_USB_DISK),
+	    "dev.vm's RECORD of it come back a disk too: its record's classes");
+	ASSERT(device_vm_accept(&b.vm, 0x046dc077, rem) == 0 &&
+	    recs_count(dfd) == 1 && device_look(r, &b, cls) == 1,
+	    "dev.vm's REMOVE of it held: its record out, no RECORD");
+	ASSERT(device_vm_accept(&b.vm, 0x046dc077, rem) == 1,
+	    "dev.vm's REMOVE of one held with no record: refused");
+	ASSERT(device_vm_accept(&u, 0x046dc077, acc) == 0 &&
+	    recs_count(dfd) == 2, "dev.vm's ACCEPT of it again: recorded");
 	u.authorized = 1;
 	ASSERT(device_vm_accept(&u, 0x046dc077, rem) == 0 &&
 	    recs_count(dfd) == 1, "dev.vm's REMOVE: its record out");

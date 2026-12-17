@@ -2204,13 +2204,15 @@ privsep_async_device(const char *name, const struct bus_dev_usb *vm,
 }
 
 void
-privsep_async_device_record(const char *port, uint8_t *cls,
-    privsep_done_fn done, void *arg)
+privsep_async_device_record(const char *port, const struct bus_dev_usb *vm,
+    uint8_t *cls, privsep_done_fn done, void *arg)
 {
 	struct helper_device	body;
 
 	memset(&body, 0, sizeof(body));
 	body.mode = HELPER_DEVICE_RECORD;
+	if (vm != NULL)
+		body.vm = *vm;
 	if (strlcpy(body.name, port, sizeof(body.name)) >= sizeof(body.name)) {
 		privsep_async_refuse(done, arg, cls, HELPER_DEVICE_CLS,
 		    "a name too long");

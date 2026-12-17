@@ -2972,6 +2972,18 @@ out:
 	return (rv);
 }
 
+/* dev.vm's device u's record's index in device_recs, or -1 for none. */
+static int
+device_vm_rec(const struct bus_dev_usb *u)
+{
+	struct usb_ident	r;
+
+	if (bus_msg_validate_dev_usb(u) != 0 || !sys_usb_port_ok(u->port))
+		return (-1);
+	device_rec_id(u, "devvm", &r);
+	return (device_rec_find(&r));
+}
+
 /*
  * Whether dev.vm's device u has a record with its classes exactly (as
  * dev.vm read them, its DEV_USB's): 0, or 1 for no.
@@ -2979,13 +2991,9 @@ out:
 static int
 device_vm_kept(const struct bus_dev_usb *u)
 {
-	struct usb_ident	r;
-	int			i;
+	int	i;
 
-	if (bus_msg_validate_dev_usb(u) != 0 || !sys_usb_port_ok(u->port))
-		return (1);
-	device_rec_id(u, "devvm", &r);
-	if ((i = device_rec_find(&r)) < 0)
+	if ((i = device_vm_rec(u)) < 0)
 		return (1);
 	if (memcmp(device_recs[i].cls, u->cls, sizeof(u->cls)) != 0) {
 		warnx("monitor: usb dev.vm %s: its classes are not its "
@@ -3000,15 +3008,21 @@ int
 device_look(const char *sysroot, const struct helper_device *b,
     uint8_t cls[SYS_USB_SET])
 {
-	int	vm = b->vm.port[0] != '\0';
+	int	vm = b->vm.port[0] != '\0', i;
 
 	memset(cls, 0, SYS_USB_SET);
 	if (b->id != 0 || (b->mode != HELPER_DEVICE_KEPT &&
-	    b->mode != HELPER_DEVICE_RECORD) ||
-	    (vm && b->mode == HELPER_DEVICE_RECORD))
+	    b->mode != HELPER_DEVICE_RECORD))
 		return (1);
-	if (vm)
+	if (vm && b->mode == HELPER_DEVICE_KEPT)
 		return (device_vm_kept(&b->vm));
+	/* dev.vm's: no sysfs of the dom0's read, its record's classes. */
+	if (vm) {
+		if ((i = device_vm_rec(&b->vm)) < 0)
+			return (1);
+		memcpy(cls, device_recs[i].cls, SYS_USB_SET);
+		return (0);
+	}
 	if (!sys_usb_strings_safe(sysroot, b->name))
 		return (HELPER_DEVICE_NOT_READ);
 	if (b->mode == HELPER_DEVICE_KEPT)
@@ -3033,11 +3047,11 @@ monitor_uplink_id(const struct bus_dev_usb *u, uint8_t id[SHA256_LEN])
 
 /*
  * ACCEPT, REMOVE of dev.vm's device u, as device_accept of the dom0's:
- * one not authorized (ACCEPT) or authorized (REMOVE), still the id F7
- * drew, recorded with the classes dev.vm read (u's; none read, refused),
- * or its record dropped; dev.vm is told by the compositor on a yes, and
- * lets in those classes alone.  0, 1 for no, or
- * HELPER_DEVICE_UNRECORDED.
+ * one not authorized (ACCEPT), or authorized or held with a record (its
+ * classes changed) (REMOVE), still the id F7 drew, recorded with the
+ * classes dev.vm read (u's; none read, refused), or its record dropped;
+ * dev.vm is told by the compositor on a yes, and lets in those classes
+ * alone.  0, 1 for no, or HELPER_DEVICE_UNRECORDED.
  */
 int
 device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode)
@@ -3046,7 +3060,8 @@ device_vm_accept(const struct bus_dev_usb *u, uint32_t id, uint32_t mode)
 	int		on = mode == HELPER_DEVICE_ACCEPT;
 
 	if (bus_msg_validate_dev_usb(u) != 0 || (mode != HELPER_DEVICE_ACCEPT &&
-	    mode != HELPER_DEVICE_REMOVE) || (u->authorized != 0) == on)
+	    mode != HELPER_DEVICE_REMOVE) || (on && u->authorized) ||
+	    (!on && !u->authorized && device_vm_rec(u) < 0))
 		return (1);
 	have = (uint32_t)strtoul(u->attr[BUS_DEV_VENDOR], NULL, 16) << 16 |
 	    (uint32_t)strtoul(u->attr[BUS_DEV_PRODUCT], NULL, 16);
