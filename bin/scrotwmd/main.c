@@ -49,6 +49,7 @@
 #include "bin/swm-wl/wl_close.h"
 #include "bin/swm-wl/wl_menu.h"
 #include "bin/swm-wl/wl_log.h"
+#include "lib/libbus/bus_chan.h"
 #include "lib/libbus/bus_conn.h"
 #include "lib/libbus/bus_ctl.h"
 #include "lib/libbus/bus_msg.h"
@@ -3251,6 +3252,216 @@ open_listen(void)
 		wlr_log(WLR_ERROR, "open: %s not watched", path);
 }
 
+/* --- the control channels (bus_msg.h's CTL_CHAN_*) --------------------- */
+
+/*
+ * scrotwmctl(1) in a VM session: its connection to the control socket
+ * here, each a channel to the compositor over the bus, at most
+ * CTL_CHANS at once.  The compositor decides; this moves bytes.
+ */
+#define CTL_CHANS	8
+struct ctl_chan {
+	struct bus_chan		 c;
+	struct wl_event_source	*src;
+	int			 used;
+};
+static struct ctl_chan	 ctl_chans[CTL_CHANS];
+static uint64_t		 ctl_chan_next = 1;
+/* A pump the bus had no room for: each channel pumped again soon. */
+static struct wl_event_source	*ctl_chan_later;
+#define CTL_CHAN_LATER_MS	10
+
+static void	ctl_chans_pump(void);
+
+static int
+ctl_chan_later_fired(void *data)
+{
+	(void)data;
+	ctl_chans_pump();
+	return (0);
+}
+
+/*
+ * bus_chan_pump's send: the bus, as a job's output goes on it (room by
+ * spawn_job_room, never a send that waits); 1 while it has none, the
+ * channels pumped again in CTL_CHAN_LATER_MS.
+ */
+static int
+ctl_chan_send(void *arg, const struct bus_msg *msg)
+{
+	(void)arg;
+	if (!bus.handshake_done)
+		return (-1);
+	if (!spawn_job_room()) {
+		if (ctl_chan_later == NULL)
+			ctl_chan_later = wl_event_loop_add_timer(event_loop,
+			    ctl_chan_later_fired, NULL);
+		if (ctl_chan_later != NULL)
+			(void)wl_event_source_timer_update(ctl_chan_later,
+			    CTL_CHAN_LATER_MS);
+		return (1);
+	}
+	return (bus_conn_send(&bus, msg) != 0 ? -1 : 0);
+}
+
+/*
+ * Channel id's CLOSE, never dropped: bus_conn_send waits for room (up to
+ * its second), as the compositor holds the channel's client until it
+ * comes.
+ */
+static void
+ctl_chan_close(uint64_t id)
+{
+	struct bus_msg	msg;
+
+	bus_chan_msg(&msg, id, 0);
+	if (!bus.handshake_done || bus_conn_send(&bus, &msg) != 0)
+		wlr_log(WLR_ERROR, "ctl: channel %llu's close not sent",
+		    (unsigned long long)id);
+}
+
+/* Channel k ended: CLOSE told when tell, its fd closed. */
+static void
+ctl_chan_end(struct ctl_chan *k, int tell)
+{
+	if (tell)
+		ctl_chan_close(k->c.id);
+	if (k->src != NULL)
+		wl_event_source_remove(k->src);
+	(void)close(k->c.fd);
+	memset(k, 0, sizeof(*k));
+}
+
+/* Channel k pumped, its fd watched for what it waits for; ended past. */
+static void
+ctl_chan_pump(struct ctl_chan *k)
+{
+	uint32_t	w, mask = 0;
+
+	if (bus_chan_pump(&k->c, ctl_chan_send, NULL) != 0) {
+		ctl_chan_end(k, 1);
+		return;
+	}
+	w = bus_chan_wants(&k->c);
+	if (w & BUS_CHAN_READ)
+		mask |= WL_EVENT_READABLE;
+	if (w & BUS_CHAN_WRITE)
+		mask |= WL_EVENT_WRITABLE;
+	(void)wl_event_source_fd_update(k->src, mask);
+}
+
+/* Its fd: pumped; hung up with nothing to read, the channel ends. */
+static int
+ctl_chan_ready(int fd, uint32_t mask, void *data)
+{
+	(void)fd;
+	if ((mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) &&
+	    !(mask & WL_EVENT_READABLE)) {
+		ctl_chan_end(data, 1);
+		return (0);
+	}
+	ctl_chan_pump(data);
+	return (0);
+}
+
+/* A scrotwmctl connected: a channel opened for it, or refused. */
+static int
+ctl_chan_accept(int lfd, uint32_t mask, void *data)
+{
+	struct ctl_chan	*k;
+	struct bus_msg	 msg;
+	int		 cfd, i;
+
+	(void)mask;
+	(void)data;
+	while ((cfd = accept4(lfd, NULL, NULL, SOCK_NONBLOCK |
+	    SOCK_CLOEXEC)) >= 0) {
+		for (i = 0; i < CTL_CHANS && ctl_chans[i].used; i++)
+			;
+		if (i == CTL_CHANS) {
+			wlr_log(WLR_ERROR, "ctl: %d connections at once: "
+			    "refused", CTL_CHANS);
+			close(cfd);
+			continue;
+		}
+		k = &ctl_chans[i];
+		bus_chan_init(&k->c, ctl_chan_next++, cfd);
+		bus_chan_msg(&msg, k->c.id, 1);
+		if (ctl_chan_send(NULL, &msg) != 0) {
+			wlr_log(WLR_ERROR, "ctl: channel not opened: refused");
+			close(cfd);
+			memset(k, 0, sizeof(*k));
+			continue;
+		}
+		k->used = 1;
+		/* Opened: one not watched is closed, its CLOSE told. */
+		if ((k->src = wl_event_loop_add_fd(event_loop, cfd,
+		    WL_EVENT_READABLE, ctl_chan_ready, k)) == NULL) {
+			wlr_log(WLR_ERROR, "ctl: channel %llu not watched",
+			    (unsigned long long)k->c.id);
+			ctl_chan_end(k, 1);
+		}
+	}
+	return (0);
+}
+
+/* The control socket here, in a VM session of a compositor that takes it. */
+static void
+ctl_chan_listen(void)
+{
+	char	path[BUS_CTL_PATH_MAX];
+	int	fd;
+
+	if (!guest || bus.peer_minor < BUS_MINOR_CTL_CHAN)
+		return;
+	if (bus_ctl_path(path, sizeof(path)) != 0 ||
+	    (fd = bus_ctl_listen(path)) < 0) {
+		wlr_log(WLR_ERROR, "ctl: no control socket: %s",
+		    strerror(errno));
+		return;
+	}
+	if (wl_event_loop_add_fd(event_loop, fd, WL_EVENT_READABLE,
+	    ctl_chan_accept, NULL) == NULL)
+		wlr_log(WLR_ERROR, "ctl: %s not watched", path);
+	else
+		wlr_log(WLR_INFO, "ctl: listening on %s", path);
+}
+
+/* The compositor's CTL_CHAN_DATA, _TAKEN or _CLOSE. */
+static void
+bus_handle_ctl_chan(const struct bus_msg *msg)
+{
+	struct ctl_chan	*k = NULL;
+	uint64_t	 id = bus_chan_msg_id(msg);
+	int		 i, rv;
+
+	for (i = 0; i < CTL_CHANS; i++)
+		if (ctl_chans[i].used && ctl_chans[i].c.id == id)
+			k = &ctl_chans[i];
+	if (k == NULL)
+		return;		/* one this end closed: its last words */
+	if ((rv = bus_chan_recv(&k->c, msg)) != 0) {
+		if (rv < 0)
+			wlr_log(WLR_ERROR, "ctl: a bad %s: channel %llu "
+			    "closed", bus_msg_type_name(msg->hdr.type),
+			    (unsigned long long)id);
+		ctl_chan_end(k, rv < 0);
+		return;
+	}
+	ctl_chan_pump(k);
+}
+
+/* The bus has room again: each channel pumped. */
+static void
+ctl_chans_pump(void)
+{
+	int	i;
+
+	for (i = 0; i < CTL_CHANS; i++)
+		if (ctl_chans[i].used)
+			ctl_chan_pump(&ctl_chans[i]);
+}
+
 static void
 bus_handle_open_taken(struct bus_msg *msg)
 {
@@ -4523,6 +4734,11 @@ bus_handle_msg(struct bus_msg *msg)
 		break;
 	case BUS_MSG_OPEN_HERE:
 		bus_handle_open_here(msg);
+		break;
+	case BUS_MSG_CTL_CHAN_DATA:
+	case BUS_MSG_CTL_CHAN_TAKEN:
+	case BUS_MSG_CTL_CHAN_CLOSE:
+		bus_handle_ctl_chan(msg);
 		break;
 	case BUS_MSG_SHUTDOWN:
 		bus_handle_shutdown();
@@ -7221,6 +7437,8 @@ main(int argc, char *argv[])
 	/* Its programs' MIME handler, and where it asks (open_place). */
 	open_place();
 	open_listen();
+	/* scrotwmctl in a VM session: its control socket, a channel each. */
+	ctl_chan_listen();
 	/* A disposable's downloads, where save_out reads. */
 	disp_downloads();
 
