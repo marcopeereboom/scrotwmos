@@ -1844,7 +1844,7 @@ ctl_chan_msg(struct bus_session *bs, const struct bus_msg *msg)
 }
 
 int
-ctl_start(struct wl_display *dpy)
+ctl_start(struct wl_display *dpy, bool sock)
 {
 	struct wl_event_loop	*loop = wl_display_get_event_loop(dpy);
 	struct swm_session	*ss;
@@ -1852,8 +1852,8 @@ ctl_start(struct wl_display *dpy)
 
 	/*
 	 * Opt-in: none at all unless a session takes jobs (session_jobs),
-	 * the socket here; or lists a shape (session_disposable), its
-	 * scrotwmctl's channels alone.
+	 * the socket here when sock; or lists a shape (session_disposable),
+	 * its scrotwmctl's channels.
 	 */
 	TAILQ_FOREACH(ss, &wscr.base.sessions, entry) {
 		jobs |= ctl_takes(ss);
@@ -1872,7 +1872,7 @@ ctl_start(struct wl_display *dpy)
 		ctl_dpy = NULL;
 		return (-1);
 	}
-	if (!jobs) {
+	if (!jobs || !sock) {
 		warnx("ctl: the sessions' channels alone, no socket");
 		return (0);
 	}

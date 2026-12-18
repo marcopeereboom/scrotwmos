@@ -11543,13 +11543,15 @@ main(int argc, char **argv)
 	session_bus_launch_configured();
 
 	/*
-	 * The control socket, for its owner's programs (wl_ctl.c).  Not on
-	 * the appliance's dom0, where no program of its owner runs.
+	 * The control (wl_ctl.c): the sessions' scrotwmctl channels, and the
+	 * socket for its owner's programs -- not on the appliance's dom0,
+	 * where no program of its owner runs.
 	 */
 #ifdef SWM_DOM0
-	if (!swm_is_pid1)
+	(void)ctl_start(wl_dpy, !swm_is_pid1);
+#else
+	(void)ctl_start(wl_dpy, true);
 #endif
-		(void)ctl_start(wl_dpy);
 
 	/* Start the external bar script if bar_action is set. */
 	bar_extra_setup();
