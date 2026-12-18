@@ -292,8 +292,14 @@ fill(int floor, const char *dir, struct fill *f)
 	    (int)getpid());
 	if (pipe(in) != 0 || pipe(out) != 0 || (d = fork()) < 0)
 		return (-1);
-	if (d == 0)
+	if (d == 0) {
+		(void)close(in[1]);
+		(void)close(out[0]);
 		dom0(file, in[0], out[1]);
+	}
+	/* The child's ends closed: its exit reads as an end, not a hang. */
+	(void)close(in[0]);
+	(void)close(out[1]);
 	(void)snprintf(value, sizeof(value), "%d", (int)d);
 	if (floor) {
 		if (session_dom0_floor(root, HOST_MEM, d) != 0)
@@ -338,12 +344,16 @@ fill(int floor, const char *dir, struct fill *f)
 		f->ms = got[0];
 		f->inblock = got[1];
 	}
+	(void)close(in[1]);
+	(void)close(out[0]);
 	(void)waitpid(d, &st, 0);
 	(void)unlink(file);
 	unmk();
 	return (0);
 fail:
 	(void)kill(d, SIGKILL);
+	(void)close(in[1]);
+	(void)close(out[0]);
 	(void)waitpid(d, &st, 0);
 	(void)unlink(file);
 	unmk();
@@ -417,7 +427,9 @@ main(int argc, char **argv)
 	const char	*tmp;
 
 	if (argc == 3 && strcmp(argv[1], "-r") == 0)
-		return (fills(argv[2]));
+		/* A dead child's pipe a failed write, not a killed test. */
+		return (signal(SIGPIPE, SIG_IGN) == SIG_ERR ? 1 :
+		    fills(argv[2]));
 	tally_plan(8);
 	tmp = getenv("TMPDIR");
 	if (snprintf(root, sizeof(root), "%s/dom0floor.XXXXXX",
