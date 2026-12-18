@@ -30,5 +30,5 @@ CONFIG_ARM_SMMU_DISABLE_BYPASS_BY_DEFAULT=y
 CONFIG_ACPI_IORT=y
 CONFIG_ARM_GIC_V3_ITS=y
 
-# No sound in an arm64 dom0.  XXX: its onboard sound, as x86_64's.
+# No sound in an arm64 dom0.
 # CONFIG_SOUND is not set
