@@ -262,7 +262,7 @@
 #define NFS_PLAN	6		/* TRAVEL_ONLY=nfs: its checks */
 #define HOT_PLAN	4		/* TRAVEL_ONLY=hotdisk: its checks */
 #define DEVVM_PLAN	2		/* TRAVEL_ONLY=devvm: its checks */
-#define DISP_PLAN	6		/* TRAVEL_ONLY=disposable: its checks */
+#define DISP_PLAN	7		/* TRAVEL_ONLY=disposable: its checks */
 #define SND_PLAN	5		/* TRAVEL_ONLY=sound: its checks */
 #define PLAN		(LOCAL_PLAN + NFS_PLAN + HOT_PLAN + DISP_PLAN + SND_PLAN)
 #define BOOTS		40
@@ -322,7 +322,23 @@
 #define DISP_NAME	"viewer-1"
 #define DISP_OPEN	"viewer-2"	/* the start the open makes */
 #define DISP_TEXT	"disp open"	/* the file the owner opens: its text */
-#define DISP_TAIL	10		/* the steps after the list, its NULL */
+#define DISP_TAIL	(DISP_CTL_STEPS + 10)	/* after the list, its NULL */
+/*
+ * A dom0 session's own scrotwmctl (bus_msg.h's CTL_CHAN_*): vm1's
+ * MOD+Shift+Home spawns a job in its viewer (appliance.c's
+ * APPLIANCE_CTLPROBE); MOD+Shift+u's panel approves its client from the
+ * keyboard; scrotwmctl ends 0, the job's output back.
+ */
+#define DISP_CTL_CLIENT	"(scrotwmctl in session vm1), waits for the " \
+			"keyboard's approval"
+#define DISP_CTL_OK	"'swm-ctl-ok') exited normally"
+static const char *const disp_ctl_steps[] = {
+	"--key", "meta_l shift home",
+	"--within", "60", "--until", DISP_CTL_CLIENT,
+	"--key", "meta_l shift u", "--wait", "2", "--key", "up",
+	"--key", "ret", "--wait", "1", "--key", "esc",
+	"--within", "240", "--until", DISP_CTL_OK, NULL };
+#define DISP_CTL_STEPS	(sizeof(disp_ctl_steps) / sizeof(disp_ctl_steps[0]) - 1)
 #define DISP_RUN	64
 /*
  * The session the disposable leg drives, which lists the viewer: its
@@ -3381,6 +3397,7 @@ disp_legs(void)
 {
 	const char	*was = bplace, *o = downer->name, *steps[128];
 	const char	**p;
+	const char *const	*cp;
 	char		 shot[PATH_MAX + 32], blank[PATH_MAX + 32], why[512];
 	char		 keys[PATH_MAX + 32], done[64], up[64], open[64];
 	char		 copy[64], save[64], nolist[64];
@@ -3458,8 +3475,13 @@ disp_legs(void)
 		}
 		steps[n++] = *p;
 	}
-	/* A dom0's probe is on the share: ab's MOD+Shift+F2 takes it home. */
+	/*
+	 * A dom0's: vm1's own scrotwmctl; then its probe, on the share:
+	 * ab's MOD+Shift+F2 takes it home.
+	 */
 	if (!byol) {
+		for (cp = disp_ctl_steps; *cp != NULL; cp++)
+			steps[n++] = *cp;
 		steps[n++] = "--key";
 		steps[n++] = "meta_l 1";
 		steps[n++] = "--wait";
@@ -3529,6 +3551,17 @@ disp_legs(void)
 	    "disposable: at power-down, every disk unmounted%s",
 	    log == NULL ? ": not started" : log_has(log, "monitor: umount") ?
 	    ": a disk busy" : "");
+	if (byol)
+		tally_skip_note(1, "disposable: a session's own scrotwmctl: "
+		    "dom0's (a byol's is the host's)");
+	else
+		tally_check(log != NULL && log_has(log, DISP_CTL_CLIENT) &&
+		    log_has(log, "(scrotwmctl in session vm1), approved by the "
+		    "keyboard") && log_has(log, ": echo, 2 words, ") &&
+		    log_has(log, DISP_CTL_OK),
+		    "disposable: vm1's own scrotwmctl: a job in its viewer, "
+		    "its client approved from the keyboard, its output back%s",
+		    log == NULL ? ": not started" : "");
 	free(log);
 }
 

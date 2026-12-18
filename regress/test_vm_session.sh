@@ -56,7 +56,7 @@ SWM_WL="${1:?usage: $0 <swm-wl>}"
 # its network the host's cap of its own, a networked one started,
 # its uid's host files (vm_disp_files 2), its kernel the disposable
 # flavor, and one its session_timeout ends.
-PLAN=176
+PLAN=181
 . "$(cd "$(dirname "$0")" && pwd)/tally.sh"
 
 set -u
@@ -333,6 +333,11 @@ session_verity[dop]	= $PIN
 session_program[dop]	= openarg
 session_disposable[vm1]	= dop
 viewer[text/plain]	= dop
+# vm1's own scrotwmctl (vm_chan_job): through its scrotwmd's channel,
+# a job in dsp, a shape it lists; vm2 lists none, refused.  Each takes
+# the host's jobs, the test's way in.
+session_jobs[vm1]	= 1
+session_jobs[vm2]	= 1
 program[openarg]	= sh -c 'echo "swmopenarg=\$1 \$2 \$(cat "\$2")"; . ~/.config/user-dirs.dirs; d=\$XDG_DOWNLOAD_DIR; echo swmdl=\$d; printf swm-download >\$d/dl; :>\$d/ph; :>\$d/ph.part; exec wl_testapp -t dcp -e "focus;copy swm-copy-out"' sh
 program[openit]		= sh -c 'printf a,b > /tmp/o.csv; printf swm-open-ok > /tmp/o.txt; gio open /tmp/o.csv; gio open /tmp/o.txt'
 bind[openit]		= MOD+Shift+F8
@@ -1318,6 +1323,86 @@ vm_shape_job() {
 	else
 		grep -E "jbt" "$LOG" | tail -4 | sed 's/^/    /'
 		fail "the timed-out start not ended ($_leg)"
+	fi
+}
+
+# A VM session's own scrotwmctl (bus_msg.h's CTL_CHAN_*): the static one
+# (build/agent/scrotwmctl) goes into vm1 as a host job's stdin and runs
+# there, spawn dsp -- uname -m: a client of vm1's through its scrotwmd,
+# approved from the keyboard, its job a disposable vm1 owns, the output
+# back.  In vm2, which lists no shape, the channel is refused.
+vm_chan_job() {
+	_leg="$1"
+	_ctl="$ROOT/build/bin/scrotwmctl/scrotwmctl"
+	_in="$ROOT/build/agent/scrotwmctl"
+	_sock=$(sed -n 's/.*Running on Wayland display \(.*\)$/\1/p' "$LOG" | head -1)
+	if [ ! -x "$_in" ]; then
+		skip_note "no static scrotwmctl (make agent): a session's own not run ($_leg)" 5
+		return
+	fi
+	_run='cat > /tmp/sc && [ -s /tmp/sc ] && chmod 700 /tmp/sc && exec /tmp/sc "$@"'
+	ctl_approver "$WORKDIR" "$_sock" "$_ctl" logo Insert &
+	_ap=$!
+	XDG_RUNTIME_DIR="$WORKDIR" timeout 300 "$_ctl" spawn vm1 --stdin-file "$_in" -- \
+	    sh -c "$_run" sh spawn dsp -- uname -m \
+	    > "$WORKDIR/ch.out" 2> "$WORKDIR/ch.err"
+	_rc=$?
+	ctl_approver_stop "$_ap" "$WORKDIR" "$_sock"
+	if [ "$_rc" = 0 ] && [ "$(cat "$WORKDIR/ch.out")" = "$(uname -m)" ]; then
+		pass "vm1's own scrotwmctl: a job in its shape, its output back ($_leg)"
+	else
+		sed 's/^/    /' "$WORKDIR/ch.err"
+		grep -E "ctl:|channel" "$LOG" | tail -8 | sed 's/^/    /'
+		fail "vm1's own scrotwmctl: rc $_rc, '$(cat "$WORKDIR/ch.out")' ($_leg)"
+	fi
+	if grep -qE "ctl: client [0-9]+, pid 0, uid [0-9]+ \(scrotwmctl in session vm1\), approved by the keyboard" "$LOG"; then
+		pass "vm1's own scrotwmctl: a client of vm1's, approved from the keyboard ($_leg)"
+	else
+		grep -E "ctl: client" "$LOG" | tail -6 | sed 's/^/    /'
+		fail "vm1's own scrotwmctl: no client of vm1's approved ($_leg)"
+	fi
+	if sudo -n "$_ctl" record "$WORKDIR/jobs.rec" 2>/dev/null |
+	    grep -q "exe scrotwmctl in session vm1 session dsp as dsp-[0-9]* argc 2\$"; then
+		pass "the record: vm1's job in dsp ($_leg)"
+	else
+		fail "the record has no job of vm1's in dsp ($_leg)"
+	fi
+	# A job of the host's, in vm2: vm1's own scrotwmctl cannot stop it.
+	ctl_approver "$WORKDIR" "$_sock" "$_ctl" logo Insert &
+	_ap=$!
+	XDG_RUNTIME_DIR="$WORKDIR" timeout 300 "$_ctl" spawn vm2 -- \
+	    sleep 120 > /dev/null 2> "$WORKDIR/sl.err" &
+	_sl=$!
+	_n=0
+	while [ $_n -lt 600 ] && ! grep -q "^job " "$WORKDIR/sl.err"; do
+		sleep 0.2
+		_n=$((_n + 1))
+	done
+	_sid=$(sed -n 's/^job //p' "$WORKDIR/sl.err")
+	XDG_RUNTIME_DIR="$WORKDIR" timeout 300 "$_ctl" spawn vm1 --stdin-file "$_in" -- \
+	    sh -c "$_run" sh stop "${_sid:-0}" < "$_in" > /dev/null \
+	    2> "$WORKDIR/ch3.err"
+	_rc=$?
+	if [ -n "$_sid" ] && [ "$_rc" != 0 ] &&
+	    grep -q "no job $_sid" "$WORKDIR/ch3.err" &&
+	    kill -0 "$_sl" 2>/dev/null; then
+		pass "vm1's own scrotwmctl cannot stop the host's job ($_leg)"
+	else
+		sed 's/^/    /' "$WORKDIR/ch3.err"
+		fail "vm1's own scrotwmctl and job ${_sid:-none}: rc $_rc ($_leg)"
+	fi
+	XDG_RUNTIME_DIR="$WORKDIR" "$_ctl" stop "${_sid:-0}" > /dev/null 2>&1
+	wait "$_sl" 2>/dev/null
+	XDG_RUNTIME_DIR="$WORKDIR" timeout 120 "$_ctl" spawn vm2 --stdin-file "$_in" -- \
+	    sh -c "$_run" sh spawn dsp -- true < "$_in" > /dev/null \
+	    2> "$WORKDIR/ch2.err"
+	_rc=$?
+	ctl_approver_stop "$_ap" "$WORKDIR" "$_sock"
+	if [ "$_rc" != 0 ] && grep -qE "ctl: session vm2: channel [0-9]+ refused: it lists no disposable" "$LOG"; then
+		pass "vm2, which lists no shape: its channel refused ($_leg)"
+	else
+		sed 's/^/    /' "$WORKDIR/ch2.err"
+		fail "vm2's channel: rc $_rc, not refused ($_leg)"
 	fi
 }
 
@@ -2699,6 +2784,7 @@ else
 	vm_disposable privsep
 	vm_open privsep
 	vm_shape_job privsep
+	vm_chan_job privsep
 	vm_load privsep
 
 	VM_PID=$(sed -n 's/^.*session vm1: launched (pid \([0-9][0-9]*\), bus fd.*$/\1/p' "$LOG" | head -1)

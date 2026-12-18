@@ -98,6 +98,14 @@ static const uint8_t	*const release_pk = NULL;
 	"$XDG_RUNTIME_DIR/scrotwm/scrotwmd -o ~/o.txt'\n" \
 	"bind[openprobe]\t\t= MOD+Shift+F1\n"
 /*
+ * And a session's own scrotwmctl, MOD+Shift+Home: a job in the viewer,
+ * a shape it lists, through its scrotwmd's channel (bus_msg.h's
+ * CTL_CHAN_*), the keyboard's approval its MOD+Shift+u panel's.
+ */
+#define APPLIANCE_CTLPROBE \
+	"program[ctlprobe]\t= scrotwmctl spawn viewer -- echo swm-ctl-ok\n" \
+	"bind[ctlprobe]\t\t= MOD+Shift+Home\n"
+/*
  * And its MOD+Shift+End: the session's clipboard and its ~/Downloads,
  * what a disposable copied and saved out to it, after "== disp", to
  * out, run in the directory cd goes to.
@@ -569,7 +577,8 @@ slot_conf(const struct install_answer *ans, const struct install_world *w,
 	 * MOD+Shift+F1: a file of its home opened through its MIME handler,
 	 * scrotwmd -o, so in a disposable when it lists the viewer; and its
 	 * MOD+Shift+End: its clipboard and its ~/Downloads, what a disposable
-	 * copied and saved out to it, added to /share/hot.dlog.
+	 * copied and saved out to it, added to /share/hot.dlog.  Its
+	 * MOD+Shift+Home: a job of its own scrotwmctl (APPLIANCE_CTLPROBE).
 	 */
 	fprintf(f,
 	    "boot_log\t\t= 1\n"
@@ -578,6 +587,7 @@ slot_conf(const struct install_answer *ans, const struct install_world *w,
 	    "root-rw; else echo root-ro; fi >> \"$HOME/mnt.probe\"'\n"
 	    "bind[probe]\t\t= MOD+Shift+F9\n"
 	    APPLIANCE_OPENPROBE
+	    APPLIANCE_CTLPROBE
 	    "program[netprobe]\t= sh -c '{ cat /etc/resolv.conf "
 	    "/proc/net/route; ping -c1 -W3 10.0.2.2; for i in 1 2 3 4 5 6 7 8 "
 	    "9 10; do curl -s -m 3 http://10.0.2.100/ && break; sleep 1; "
