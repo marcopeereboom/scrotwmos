@@ -681,7 +681,6 @@ file_hash(const char *f)
 #define HP_WAIT_MAX	3600	/* SWM_HP_WAIT's s at most: its ms an int */
 #define SESSION_UP_MS	3000	/* past the marker: the session comes up */
 #define HOTKBD_DRAIN_MS	6000	/* the serial read past a hot-added keyboard */
-#define POWER_DRAIN_MS	40000	/* a powerdown or a cut: qemu's end waited */
 #define TERM_MS		5000	/* an ended qemu waited for, SIGKILL past */
 #define TERM_STEP_MS	100	/* a look at it this often */
 #define SETTLE_MS	3000	/* a step's reaction waited for at most */
@@ -1145,12 +1144,13 @@ run_step(const char *qmpsock, const struct step *s, int serial_fd,
 		break;
 	}
 	/*
-	 * A powerdown drains until qemu exits (EOF), or at most 40 s, more
-	 * than the dom0 gives its sessions to stop (19 s); a wait for as long
-	 * as it says (a page loading, say).
+	 * A powerdown drains until qemu exits (EOF), or at most OFF_SECS, as
+	 * --off waits for the guest's own power-off: the dom0 gives its
+	 * sessions 19 s to stop, and a box a full proof loads takes more; a
+	 * wait for as long as it says (a page loading, say).
 	 */
 	if (s->kind == STEP_POWER || s->kind == STEP_CUT)
-		return (drain_ms(serial_fd, POWER_DRAIN_MS, NULL, 0));
+		return (drain_ms(serial_fd, OFF_SECS * 1000, NULL, 0));
 	if (s->kind == STEP_WAIT)
 		return (drain_ms(serial_fd, s->secs * 1000, NULL, 0));
 	/*
