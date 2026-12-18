@@ -29,9 +29,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PLAN=6
 AGENT="$ROOT/build/agent/scrotwmd"
 TOOL="$ROOT/build/installer/swmtool"
+CTL="$ROOT/build/agent/scrotwmctl"
 
 [ -x "$AGENT" ] || skip "no agent (make agent)"
 [ -x "$TOOL" ] || skip "no swmtool (make)"
+[ -x "$CTL" ] || skip "no static scrotwmctl (make agent)"
 for _c in xbps-create xbps-rindex xbps-install xbps-query; do
 	command -v "$_c" > /dev/null 2>&1 || skip "no $_c"
 done
@@ -45,7 +47,7 @@ ver() { xbps-query -r "$W/root" "$1" 2>/dev/null | sed -n 's/^pkgver: //p'; }
 repo() {
 	printf '7 %s 1700000000\n' "$3" > "$1.ver"
 	make -s --no-print-directory -f "$ROOT/mk/world-repo.mk" world-repo \
-	    OUT="$1" AGENT="$2" TOOL="$TOOL" VER="$1.ver"
+	    OUT="$1" AGENT="$2" TOOL="$TOOL" VER="$1.ver" CTL="$CTL"
 }
 
 repo "$W/r1" "$AGENT" 1 > "$W/r1.log" 2>&1 &&
@@ -54,7 +56,9 @@ repo "$W/r1" "$AGENT" 1 > "$W/r1.log" 2>&1 &&
     case $(ver scrotwmd) in scrotwmd-0.*_1) true ;; *) false ;; esac &&
     cmp -s "$AGENT" "$W/root/opt/scrotwmd/scrotwmd" &&
     cmp -s "$TOOL" "$W/root/usr/local/bin/swmtool" &&
-    pass "revision 1: the agent and the tool install, byte for byte" ||
+    cmp -s "$CTL" "$W/root/usr/local/bin/scrotwmctl" &&
+    pass "revision 1: the agent, scrotwmctl and the tool install, byte for \
+byte" ||
     { cat "$W/r1.log" "$W/i1.log"; fail "revision 1 does not install"; }
 
 # A second later: each file's time the version file's, not the build's.

@@ -19,7 +19,10 @@
 
 include ../../mk/cc.mk
 CFLAGS += $(TREE_CFLAGS)
-LDFLAGS += -L$(BUILDDIR)/lib/libbus -L$(BUILDDIR)/lib/libcompat -Wl,--gc-sections
+# CTL_STATIC -static: the sessions' copy, built with the agent
+# (the top Makefile's AGENT_BUILD), its own libc in it.
+LDFLAGS += -L$(BUILDDIR)/lib/libbus -L$(BUILDDIR)/lib/libcompat -Wl,--gc-sections \
+	$(CTL_STATIC)
 PROG = scrotwmctl
 # The job record's format, shared with swm-wl (lib/libsession).
 SRCS = main.c ../../lib/libsession/job_record.c ../../lib/libdigest/sha256.c

@@ -273,7 +273,7 @@ check-root.needs = libswm libbus libsession libcompat libkeys agent \
 # The guest agent: scrotwmd, static, linked in the musl root against
 # the dom0 prefix (the musl root section, below).  The blob and
 # make guestrd's initramfs carry it as /init.
-agent: $(BUILDDIR)/agent/scrotwmd
+agent: $(BUILDDIR)/agent/scrotwmd $(BUILDDIR)/agent/scrotwmctl
 
 # --- the kernels -----------------------------------------------------------
 #
@@ -2101,13 +2101,14 @@ AGENT_SRCS := Makefile bin/swm-wl/wlr-layer-shell-unstable-v1.xml mk/part.mk \
 	mk/cc.mk \
 	regress/test_vdrm.c regress/test_egl_name.c \
 	$(shell find bin/scrotwmd bin/swm-wl/wl_clip.[ch] bin/swm-wl/wl_log.[ch] \
-	bin/swm-wl/wl_menu.[ch] kernel \
+	bin/swm-wl/wl_menu.[ch] kernel bin/scrotwmctl lib/libdigest \
 	lib/libbus lib/libcompat lib/libsession -maxdepth 1 -type f \
 	\( -name '*.[ch]' -o -name Makefile \))
 AGENT_BUILD = for l in libcompat libbus; do \
 		make -C lib/$$l BUILDDIR=$(MUSL_TBD); \
 	done; \
-	make -C bin/scrotwmd static $(MUSL_DOM0) NVSDK=$(nvsdk_root)
+	make -C bin/scrotwmd static $(MUSL_DOM0) NVSDK=$(nvsdk_root) && \
+	make -C bin/scrotwmctl BUILDDIR=$(MUSL_TBD) CTL_STATIC=-static
 # What runs before main in the guest's PID 1, as dom0's: Mesa's and
 # libstdc++'s constructors, 158 with Mesa 26.2.3, zink and the Venus
 # driver adding none.  Its own bound: a new constructor in the agent is
@@ -2164,6 +2165,16 @@ $(MUSL_AGENT_FULL): $(MUSL_PREFIX_DONE) $(AGENT_SRCS) mk/mesa-links.mk \
 	@size $@ | sed 1d | { read t d b rest; echo "scrotwmd: $$(wc -c \
 	    < $@) bytes, text $$t data $$d bss $$b"; }
 $(MUSL_SCREEN_FULL): $(MUSL_AGENT_FULL) ;
+# scrotwmctl, static, made by the same build: a session's, in the
+# scrotwmd package (mk/world-repo.mk), through its scrotwmd's channel.
+MUSL_CTL = $(MUSLTREE)/bin/scrotwmctl/scrotwmctl
+$(MUSL_CTL): $(MUSL_AGENT_FULL) ;
+$(BUILDDIR)/agent/scrotwmctl: $(MUSL_CTL)
+	@[ -s $< ] || { echo "agent: no $< beside the agent" >&2; exit 1; }
+	@[ "$$(readelf -l $< 2>/dev/null | grep -c INTERP)" = 0 ] || \
+	    { echo "agent: $< is not static" >&2; exit 1; }
+	mkdir -p $(@D)
+	objcopy --strip-all $< $@
 # swm-screen stripped, as the agent is: the screen image's /init.
 $(BUILDDIR)/agent/swm-screen: $(MUSL_SCREEN_FULL)
 	@[ -s $< ] || { echo "agent: no $< beside the agent" >&2; exit 1; }
@@ -3401,11 +3412,12 @@ REPO_LINE := $(shell git rev-list --count HEAD 2>/dev/null) \
 	$(or $(SWM_PKG_REV),1) $(COMMIT_TIME)
 $(REL)/repo/$(WORLD_ARCH)-repodata: mk/world-repo.mk \
     $(BUILDDIR)/agent/scrotwmd $(SWMTOOL_STATIC) \
-    $(call value_file,$(REL)/.repo,REPO_LINE) share/pipewire/swm-sound.conf
+    $(call value_file,$(REL)/.repo,REPO_LINE) $(BUILDDIR)/agent/scrotwmctl \
+    share/pipewire/swm-sound.conf
 	@[ $(words $(REPO_LINE)) -eq 3 ] || { echo "release: no commit" \
 	    "count or time from git: no version for the worlds' repo" >&2; \
 	    exit 1; }
-	$(call world_repo,$(@D),$(word 2,$^),$(word 3,$^),$(word 4,$^))
+	$(call world_repo,$(@D),$(word 2,$^),$(word 3,$^),$(word 4,$^),$(word 5,$^))
 
 # A machine slot: $(1) run holding one of the box's PROOF_SLOTS, a lock
 # file each; a command waits, said once, until one is free, and the lock

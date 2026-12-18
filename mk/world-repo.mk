@@ -25,12 +25,17 @@
 #   swmtool    the install and rescue tool, /usr/local/bin/swmtool:
 #              rescue's root's
 #
+# The scrotwmd package carries scrotwmctl, static, too, at
+# /usr/local/bin/scrotwmctl: a VM session's asks the compositor through
+# its scrotwmd (bus_msg.h's CTL_CHAN_*).
+#
 # Each is versioned 0.<commits>_<rev>, so a newer build wins xbps's
 # version compare, as the dom0's scrotwmos package is (make pkg).  The
 # repo is a local one, on the release (and the stick, and in rescue's
 # root): xbps checks each package against the index's sha256.
 #
-# $(call world_repo,<dir>,<agent>,<swmtool>,<version file>) is the
+# $(call world_repo,<dir>,<agent>,<swmtool>,<version file>,<scrotwmctl>)
+# is the
 # recipe: the repo made again in <dir>.  The version file holds
 # "<commits> <rev> <time>" (the top make's $(REL)/.repo; a test's second
 # build takes rev 2, to be the update): <time>, the commit's in seconds,
@@ -67,6 +72,7 @@ define world_repo
     2>&1 || $(call world_repo_no,no $$c); done
 @[ -x $(2) ] || $(call world_repo_no,no agent at $(2) (make agent))
 @[ -x $(3) ] || $(call world_repo_no,no swmtool at $(3))
+@[ -x $(5) ] || $(call world_repo_no,no scrotwmctl at $(5))
 @[ "$$(readelf -l $(2) 2>/dev/null | grep -c INTERP)" = 0 ] || \
     $(call world_repo_no,the agent $(2) is not static)
 @case '$(word 1,$(file <$(4)))' in '' | *[!0-9]*) \
@@ -79,6 +85,7 @@ rm -rf $(1) $(1).work
 mkdir -p $(1)
 install -D -m 0644 $(WORLD_REPO_TOP)/share/pipewire/swm-sound.conf \
     $(1).work/scrotwmd/usr/share/pipewire/pipewire.conf.d/50-swm-sound.conf
+install -D -m 0755 $(5) $(1).work/scrotwmd/usr/local/bin/scrotwmctl
 $(call world_repo_pkg,$(1),scrotwmd,scrotwmos session \
     agent (static),$(2),opt/scrotwmd/scrotwmd,$(4))
 $(call world_repo_pkg,$(1),swmtool,scrotwmos install and \
@@ -93,4 +100,4 @@ endef
 
 .PHONY: world-repo
 world-repo:
-	$(call world_repo,$(OUT),$(AGENT),$(TOOL),$(VER))
+	$(call world_repo,$(OUT),$(AGENT),$(TOOL),$(VER),$(CTL))
