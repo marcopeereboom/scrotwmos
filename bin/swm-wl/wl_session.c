@@ -374,13 +374,16 @@ bus_session_drain(struct bus_session *bs)
 int
 bus_session_job_send(struct bus_session *bs, const struct bus_msg *msg)
 {
-	size_t	len = sizeof(msg->hdr) + (size_t)msg->hdr.len;
+	size_t		len = sizeof(msg->hdr) + (size_t)msg->hdr.len;
+	uint64_t	minor = BUS_MSG_IS_CTL_CHAN(msg->hdr.type) ?
+			    BUS_MINOR_CTL_CHAN : BUS_MINOR_SPAWN_JOB;
 
 	if (!bs->ready)
 		return (1);
-	if (bs->conn.peer_minor < BUS_MINOR_SPAWN_JOB) {
-		warnx("session %s: minor %llu takes no job; refused",
-		    bs->name, (unsigned long long)bs->conn.peer_minor);
+	if (bs->conn.peer_minor < minor) {
+		warnx("session %s: minor %llu takes no %s; refused",
+		    bs->name, (unsigned long long)bs->conn.peer_minor,
+		    bus_msg_type_name(msg->hdr.type));
 		return (-1);
 	}
 	if (bus_conn_queued(&bs->conn) + len > BUS_OUT_MAX / 2) {
@@ -2610,6 +2613,9 @@ bus_session_msg(void *arg, struct bus_msg *msg)
 	    msg->hdr.type == BUS_MSG_SPAWN_IN_TAKEN ||
 	    msg->hdr.type == BUS_MSG_SPAWN_EXIT)
 		return (ctl_session_msg(bs, msg));
+	/* Its scrotwmctl's control channels (wl_ctl.c). */
+	if (BUS_MSG_IS_CTL_CHAN(msg->hdr.type))
+		return (ctl_chan_msg(bs, msg));
 	/* A file it opens in a disposable, or a disposable took (wl_open.c). */
 	if (msg->hdr.type == BUS_MSG_OPEN ||
 	    msg->hdr.type == BUS_MSG_OPEN_DATA ||
@@ -5211,10 +5217,10 @@ session_bus_launch(struct swm_session *ss)
 
 /*
  * Start shape for owner: a session of its own, named for the shape and
- * a count, its windows owner's (ws_accepts_session); owner NULL for a
- * job's (wl_ctl.c), which has no window and ends with its job
- * (session_bus_dispose_end).  The session, held until its start is
- * answered, or NULL.
+ * a count, its windows owner's (ws_accepts_session), its net owner's at
+ * most; owner NULL for a job of a program of the compositor's uid
+ * (wl_ctl.c).  A job's ends with its job (session_bus_dispose_end).  The
+ * session, held until its start is answered, or NULL.
  */
 struct bus_session *
 session_bus_dispose(struct swm_session *shape, struct swm_session *owner)

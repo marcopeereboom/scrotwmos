@@ -711,7 +711,11 @@ const char *bus_session_name(const struct bus_session *);
 /* The session a buffer was given to by dom0 (minor 7), or NULL: any other. */
 const struct bus_session *bus_buffer_given(struct wlr_buffer *);
 int	bus_session_send_spawn(struct bus_session *, const char *cmd, int ws);
-/* A job's messages to its session (wl_ctl.c, bus_session_job_send). */
+/*
+ * A job's or a control channel's messages to its session (wl_ctl.c):
+ * 0 sent, 1 not now (its bus full: ctl_session_drain when it has room),
+ * -1 refused.
+ */
 int	bus_session_job_send(struct bus_session *, const struct bus_msg *);
 
 /* --- main.c: the spawn's route ------------------------------------------- */
@@ -747,6 +751,8 @@ int	ctl_record_take(int fd);
 int	ctl_start(struct wl_display *);
 void	ctl_stop(void);
 int	ctl_session_msg(struct bus_session *, const struct bus_msg *);
+/* A session's CTL_CHAN_*: its scrotwmctl, a client of that session's. */
+int	ctl_chan_msg(struct bus_session *, const struct bus_msg *);
 int	ctl_session_owed(const struct bus_session *);
 void	ctl_session_drain(struct bus_session *);
 void	ctl_session_gone(struct bus_session *);

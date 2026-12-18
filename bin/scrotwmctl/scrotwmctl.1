@@ -84,6 +84,21 @@ set in
 and only those sessions take jobs.
 The appliance's dom0 has no control socket.
 .Pp
+In a VM session,
+.Nm
+connects to the same path in the session, the session's
+.Xr scrotwmd 8 .
+It moves the connection's bytes over the session's bus to the
+compositor, which takes them as a client of that session.
+Such a client sees and runs a job only in a disposable that its
+session lists with
+.Ic session_disposable ;
+each job's disposable is the session's, with at most its network.
+It cannot read the job record or list the clients that wait.
+A session that lists no disposable has each connection closed.
+This is how a session of dom0, which has no control socket, runs a
+headless job.
+.Pp
 Any program of the user can connect, so
 .Cm sessions ,
 .Cm spawn
@@ -225,6 +240,8 @@ Print each connection that waits for approval, oldest first, one to a
 line: its client number, its process id and its program, as
 .Pa /proc/ Ns Ar pid Ns Pa /exe
 names it.
+A connection from a VM session has process id 0, and its program is
+.Dq scrotwmctl in session Ar name .
 .It Cm record Ar file Op Ar job kind
 Read the job record,
 .Ar file ,
@@ -462,6 +479,10 @@ An approved connection is a shell into each session that sets
 it runs any command there, as that session's uid, until it
 disconnects.
 Approve only a program that you started.
+A connection from a VM session shows as
+.Dq scrotwmctl in session Ar name :
+approved, it runs any command in each disposable that session lists,
+until it disconnects.
 .Pp
 Approval stops a program of the user's that connects without the
 user's knowledge: it waits, and
