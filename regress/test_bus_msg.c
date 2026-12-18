@@ -2545,8 +2545,9 @@ test_spawn_job(void)
 	tally_check(bus_msg_validate_spawn_in(&d) == 0,
 	    "spawn in: n 0, the end of stdin");
 	tally_check(bus_msg_validate_spawn_out(&d) == -1 &&
-	    bus_msg_validate_spawn_arg(&d) == -1,
-	    "spawn out, arg: n 0 refused");
+	    bus_msg_validate_spawn_arg(&d) == -1 &&
+	    bus_msg_validate_ctl_chan_data(&d) == -1,
+	    "spawn out, arg, a channel's data: n 0 refused");
 	d.n = BUS_SPAWN_CHUNK;
 	memset(d.data, 'x', sizeof(d.data));
 	tally_check(bus_msg_validate_spawn_in(&d) == 0 &&
@@ -2554,11 +2555,14 @@ test_spawn_job(void)
 	    "spawn in, arg: a whole chunk, fd 0");
 	tally_check(bus_msg_validate_spawn_out(&d) == -1,
 	    "spawn out: fd 0 refused");
+	tally_check(bus_msg_validate_ctl_chan_data(&d) == 0,
+	    "a control channel's data: a whole chunk, fd 0");
 	d.fd = STDOUT_FILENO;
 	tally_check(bus_msg_validate_spawn_out(&d) == 0 &&
 	    bus_msg_validate_spawn_in(&d) == -1 &&
-	    bus_msg_validate_spawn_arg(&d) == -1,
-	    "spawn out: stdout; in and arg refuse an fd");
+	    bus_msg_validate_spawn_arg(&d) == -1 &&
+	    bus_msg_validate_ctl_chan_data(&d) == -1,
+	    "spawn out: stdout; in, arg and a channel's data refuse an fd");
 	d.fd = STDERR_FILENO;
 	tally_check(bus_msg_validate_spawn_out(&d) == 0,
 	    "spawn out: stderr");
@@ -3014,8 +3018,8 @@ test_ctl_records(void)
 	    "ctl wait: client 0 refused");
 	cw.id = 1;
 	cw.pid = 0;
-	tally_check(bus_msg_validate_ctl_wait(&cw) == -1,
-	    "ctl wait: pid 0 refused");
+	tally_check(bus_msg_validate_ctl_wait(&cw) == 0,
+	    "ctl wait: pid 0, a session's client, taken");
 	cw.pid = (uint64_t)INT_MAX + 1;
 	tally_check(bus_msg_validate_ctl_wait(&cw) == -1,
 	    "ctl wait: a pid past INT_MAX refused");
@@ -3049,7 +3053,7 @@ test_ctl_records(void)
 int
 main(void)
 {
-	tally_plan(577);
+	tally_plan(578);
 	fprintf(stderr, "--- test_bus_msg ---\n");
 
 	test_payload_len_known();

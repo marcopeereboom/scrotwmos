@@ -19,5 +19,5 @@
 include ../../mk/cc.mk
 CFLAGS += $(TREE_CFLAGS)
 LIB = bus
-SRCS = bus_msg.c bus_conn.c bus_port.c bus_ctl.c
+SRCS = bus_msg.c bus_conn.c bus_port.c bus_ctl.c bus_chan.c
 include ../../mk/bsd.lib.mk

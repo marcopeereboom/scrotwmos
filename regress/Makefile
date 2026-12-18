@@ -80,7 +80,7 @@ TESTS = $(B)/test_libswm $(B)/test_e2elib $(B)/test_safe_text $(B)/test_panel_ga
 	$(B)/test_plan \
 	$(B)/test_disk $(B)/test_execute $(B)/test_vm_conf $(B)/test_vm_nic $(B)/test_vm_addr $(B)/test_vm_top $(B)/test_vm_deps $(B)/test_vm_image_fedora $(B)/test_vm_build $(B)/test_vm_range $(B)/test_ct $(B)/test_vm_ns $(B)/test_vm_image_openbsd $(B)/test_keys $(B)/test_keys_layout $(B)/test_keys_place $(B)/test_firmware \
 	$(B)/test_media_done $(B)/test_tpm2
-BUS_TESTS = $(B)/test_bus_msg $(B)/test_bus_conn
+BUS_TESTS = $(B)/test_bus_msg $(B)/test_bus_conn $(B)/test_bus_chan
 SESSION_TESTS = $(B)/test_session $(B)/test_dom0_paths $(B)/test_driver $(B)/test_helper_wire $(B)/test_seat $(B)/test_net_tap $(B)/test_net_nat $(B)/test_net_router $(B)/test_net_isolation $(B)/test_byol_ctr_net $(B)/test_net_dns $(B)/test_net_time $(B)/test_swap_part $(B)/test_swm_ntp $(B)/test_net_switch $(B)/test_net_trunk $(B)/test_mon_sync $(B)/test_mon_async $(B)/test_mon_gfx $(B)/test_dom0_floor $(B)/test_mon_gfxvm $(B)/test_mon_screen $(B)/test_job_record $(B)/test_mon_log $(B)/test_mon_netfw $(B)/test_net_wifi $(B)/test_mon_wifi $(B)/test_gpu_top $(B)/test_mon_points $(B)/test_mon_tm $(B)/test_qz $(B)/test_libtt $(B)/test_mon_place_wire $(B)/test_backup_place $(B)/test_backup_wire $(B)/test_points_root $(B)/test_libtt_root $(B)/test_net_dhcp $(B)/test_dmcrypt $(B)/test_monitor_keys $(B)/test_provision $(B)/test_appliance $(B)/test_appliance_release
 NET_DHCP = $(B)/net_dhcp_run $(B)/dhcp_serve $(B)/ntp_serve $(B)/ntp_launch $(B)/test_dhcp_link $(B)/test_net_dhcp_wire
 SCROTWMD_TESTS = $(B)/test_shm_alloc $(B)/test_gkms
@@ -467,6 +467,7 @@ $(B)/test_keys_place: $(LIBKEYS)
 $(B)/test_keys_place: private CFLAGS += -D_GNU_SOURCE
 
 $(B)/test_bus_msg: $(LIBBUS) $(LIBCOMPAT)
+$(B)/test_bus_chan: $(LIBBUS) $(LIBCOMPAT)
 
 # The compositors' wlroots log sink, against the host's wlroots.
 WLR_PC = $(call once,WLR_PC,pkg-config --cflags wlroots-0.20 2>/dev/null)
@@ -2427,6 +2428,7 @@ SUITES = test_tally \
 	test_panel_menu \
 	test_bus_msg \
 	test_bus_conn \
+	test_bus_chan \
 	test_wl_log \
 	test_session \
 	test_driver \
@@ -3134,6 +3136,12 @@ $(OK)/test_wl_screen: $(B)/test_wl_screen | $(OK)
 $(OK)/test_bus_msg: $(B)/test_bus_msg | $(OK)
 	@echo "=== Running bus_msg unit tests ==="
 	@$(B)/test_bus_msg
+	@echo ""
+	@touch $@
+
+$(OK)/test_bus_chan: $(B)/test_bus_chan | $(OK)
+	@echo "=== Running bus_chan unit tests ==="
+	@$(B)/test_bus_chan
 	@echo ""
 	@touch $@
 

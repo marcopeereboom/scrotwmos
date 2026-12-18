@@ -170,6 +170,14 @@ static const struct msg_info msg_table[] = {
 	    "CTL_ARG",		BUS_DIR_CTL_TO_SERVER },
 	{ BUS_MSG_CTL_READ,		sizeof(struct bus_ctl_read),
 	    "CTL_READ",		BUS_DIR_CTL_TO_SERVER },
+	{ BUS_MSG_CTL_CHAN_OPEN,	sizeof(struct bus_spawn_id),
+	    "CTL_CHAN_OPEN",	BUS_DIR_TO_COMPOSITOR },
+	{ BUS_MSG_CTL_CHAN_DATA,	sizeof(struct bus_spawn_data),
+	    "CTL_CHAN_DATA",	BUS_DIR_TO_COMPOSITOR | BUS_DIR_TO_SESSION },
+	{ BUS_MSG_CTL_CHAN_TAKEN,	sizeof(struct bus_spawn_taken),
+	    "CTL_CHAN_TAKEN",	BUS_DIR_TO_COMPOSITOR | BUS_DIR_TO_SESSION },
+	{ BUS_MSG_CTL_CHAN_CLOSE,	sizeof(struct bus_spawn_id),
+	    "CTL_CHAN_CLOSE",	BUS_DIR_TO_COMPOSITOR | BUS_DIR_TO_SESSION },
 	{ BUS_MSG_NET_PORT_ADD,		sizeof(struct bus_net_port_add),
 	    "NET_PORT_ADD",	BUS_DIR_TO_SESSION },
 	{ BUS_MSG_NET_PORT_DEL,		sizeof(struct bus_net_port_del),
@@ -449,6 +457,12 @@ bus_msg_validate_spawn_out(const struct bus_spawn_data *d)
 }
 
 int
+bus_msg_validate_ctl_chan_data(const struct bus_spawn_data *d)
+{
+	return (spawn_data(d, 0, 0, 0, 1));
+}
+
+int
 bus_msg_validate_spawn_taken(const struct bus_spawn_taken *t)
 {
 	if (t == NULL || t->id == 0 || t->n < 1 || t->n > BUS_SPAWN_WINDOW)
@@ -619,7 +633,7 @@ bus_msg_validate_ctl_done(const struct bus_ctl_done *cd)
 int
 bus_msg_validate_ctl_wait(const struct bus_ctl_wait *cw)
 {
-	if (cw == NULL || cw->id == 0 || cw->pid < 1 || cw->pid > INT_MAX ||
+	if (cw == NULL || cw->id == 0 || cw->pid > INT_MAX ||
 	    ctl_string(cw->exe, sizeof(cw->exe)) != 0)
 		return (-1);
 	return (0);

@@ -40,7 +40,7 @@
 
 /* Protocol version.  Bump major on breaking changes. */
 #define BUS_VERSION_MAJOR	3
-#define BUS_VERSION_MINOR	25	/* 1: NET_PORT_ADD, _DEL; 2:
+#define BUS_VERSION_MINOR	26	/* 1: NET_PORT_ADD, _DEL; 2:
 					 * NET_PORT_DROPPED, every DEL
 					 * answered; 3: NET_TIME; 4:
 					 * CLIP_SYNC; 5: BUF_*; 6: frames
@@ -67,7 +67,8 @@
 					 * NET_UPLINK_MODE's devvm; 24:
 					 * SPAWN_OWN's FILE_LIST, FILE_OUT
 					 * of a file named; 25: DEV_USB's
-					 * and DEV_AUTH's cls */
+					 * and DEV_AUTH's cls; 26:
+					 * CTL_CHAN_* */
 /* The minor the net VM's Wi-Fi types need, both ways (see below). */
 #define BUS_MINOR_NET_WIFI	10
 /* The minor NET_UPLINK needs from the compositor (see below). */
@@ -160,6 +161,12 @@
  * ends; copy_out does not change.
  */
 #define BUS_MINOR_FILE_LIST	24
+/*
+ * The minor of a session's control channels (CTL_CHAN_*, below), both
+ * ways: a session's scrotwmd opens none to a compositor below it, and a
+ * compositor takes none from a session below it.
+ */
+#define BUS_MINOR_CTL_CHAN	26
 
 /* --- Message types ------------------------------------------------------- */
 
@@ -347,8 +354,10 @@
 
 /*
  * The control socket (bin/swm-wl/wl_ctl.c, scrotwmctl(1)): a program of
- * the compositor's own uid asks it, never a session.  These go on no bus,
- * and no bus message goes on it but the handshake and PING.  SESSIONS is
+ * the compositor's own uid asks it; a session's program asks through a
+ * channel of its bus (CTL_CHAN_*, below), its bytes the same stream.
+ * These go on no bus as themselves, and no bus message goes on it but
+ * the handshake and PING.  SESSIONS is
  * answered by a CTL_SESSION per session, then CTL_DONE.  SPAWN takes the
  * words its CTL_ARGs sent before it; it is answered by CTL_JOB, then the
  * job's CTL_OUT and one CTL_EXIT, or by CTL_DONE when refused.  STOP is
@@ -373,6 +382,28 @@
 /* 0x090b, 0x090c: a client's approval, gone -- a real keyboard's alone */
 #define BUS_MSG_CTL_ARG		0x090d	/* client -> compositor */
 #define BUS_MSG_CTL_READ	0x090e	/* client -> compositor */
+
+/*
+ * A session's control channels: scrotwmctl(1) in a VM session asks the
+ * compositor through its session's scrotwmd, never a socket of dom0's.
+ * scrotwmd takes the connection on the control socket in the session
+ * and opens a channel (CTL_CHAN_OPEN, id the session's own count, never
+ * reused while open); the connection's bytes go each way as
+ * CTL_CHAN_DATA (bus_spawn_data, fd 0, n 1 to BUS_SPAWN_CHUNK), at most
+ * BUS_SPAWN_WINDOW not yet taken (CTL_CHAN_TAKEN); CTL_CHAN_CLOSE from
+ * either end ends it, and the other end sends nothing more on it.  The
+ * compositor reads the channel's bytes as a control client's (the
+ * stream above), the client its session's: the shapes the session
+ * lists (session_disposable) alone, each job a disposable the session
+ * owns, a real keyboard's approval for each channel, the record not
+ * read.  A session that lists no shape has each OPEN closed.
+ */
+#define BUS_MSG_CTL_CHAN_OPEN	0x0910	/* session -> compositor */
+#define BUS_MSG_CTL_CHAN_DATA	0x0911	/* both ways */
+#define BUS_MSG_CTL_CHAN_TAKEN	0x0912	/* both ways */
+#define BUS_MSG_CTL_CHAN_CLOSE	0x0913	/* both ways */
+#define BUS_MSG_IS_CTL_CHAN(t)	((t) >= BUS_MSG_CTL_CHAN_OPEN && \
+				    (t) <= BUS_MSG_CTL_CHAN_CLOSE)
 
 /*
  * The net VM's ports -- between the compositor and the net VM's agent
@@ -1110,9 +1141,10 @@ struct bus_ctl_done {
 
 /*
  * BUS_MSG_CTL_WAIT -- a client that waits for the user: its id, not 0,
- * never used again; its pid (SO_PEERCRED's); the program it runs, from
- * /proc/<pid>/exe, NUL-terminated, the rest zeros, cut at
- * BUS_CTL_EXE_MAX - 1 bytes.
+ * never used again; its pid (SO_PEERCRED's), 0 for a session's client,
+ * which has no process here (CTL_CHAN_*); the program it runs, from
+ * /proc/<pid>/exe, or "scrotwmctl in session <name>", NUL-terminated,
+ * the rest zeros, cut at BUS_CTL_EXE_MAX - 1 bytes.
  */
 #define BUS_CTL_EXE_MAX		256
 struct bus_ctl_wait {
@@ -1496,6 +1528,9 @@ struct bus_msg {
 		struct bus_open			open_own;
 		struct bus_spawn_own		spawn_own;
 		struct bus_ctl_session		ctl_session;
+		struct bus_spawn_id		ctl_chan;
+		struct bus_spawn_data		ctl_chan_data;
+		struct bus_spawn_taken		ctl_chan_taken;
 		struct bus_ctl_spawn		ctl_spawn;
 		struct bus_spawn_data		ctl_arg;
 		struct bus_ctl_read		ctl_read;
@@ -1813,6 +1848,8 @@ int		bus_msg_validate_spawn_arg(const struct bus_spawn_data *d);
 int		bus_msg_validate_ctl_arg(const struct bus_spawn_data *d);
 int		bus_msg_validate_spawn_in(const struct bus_spawn_data *d);
 int		bus_msg_validate_spawn_out(const struct bus_spawn_data *d);
+/* A CTL_CHAN_DATA: fd 0, 1 to BUS_SPAWN_CHUNK bytes. */
+int		bus_msg_validate_ctl_chan_data(const struct bus_spawn_data *d);
 int		bus_msg_validate_spawn_taken(const struct bus_spawn_taken *t);
 int		bus_msg_validate_spawn_id(const struct bus_spawn_id *si);
 int		bus_msg_validate_spawn_exit(const struct bus_spawn_exit *e,
