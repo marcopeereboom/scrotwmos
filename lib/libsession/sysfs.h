@@ -183,9 +183,12 @@ uint32_t	sys_usb_id(const struct bus_dev_usb *u);
  * 0, or -1 (none read, no device descriptor first, or a read that
  * failed), set all zeros then.
  */
+#define SYS_USB_CDC		0x02
 #define SYS_USB_HID		0x03
 #define SYS_USB_DISK		0x08
 #define SYS_USB_HUB		0x09
+#define SYS_USB_CDC_DATA	0x0a
+#define SYS_USB_VENDOR		0xff
 #define SYS_USB_SET		32
 #define SYS_USB_HAS(s, c)	(((s)[(c) >> 3] >> ((c) & 7)) & 1)
 #define SYS_USB_ADD(s, c)	((s)[(c) >> 3] |= (uint8_t)(1U << ((c) & 7)))

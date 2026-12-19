@@ -61,7 +61,8 @@ usb_why_words(enum usb_why w)
 {
 	static const char *const	words[] = { "held", "inside",
 		"recorded", "a hub", "the floor", "the boot's settle",
-		"the first keyboard", "a keyboard after boot" };
+		"the first keyboard", "a keyboard after boot",
+		"a network adapter" };
 
 	return ((size_t)w < sizeof(words) / sizeof(words[0]) ? words[w] :
 	    "held");
@@ -206,13 +207,16 @@ usb_hold(const char *sysroot)
 /*
  * The device at port let in: authorized, then its interfaces of want's
  * classes (sys_usb_ifaces_let); one an interface of failed is put out
- * again, whole.  0, or -1 (said).
+ * again, whole.  nic: it is to be a network adapter (the stick's), put
+ * out again when no interface of it gave a network link.  0, or -1
+ * (said).
  */
 static int
 usb_let(const char *sysroot, const char *port,
-    const uint8_t want[SYS_USB_SET])
+    const uint8_t want[SYS_USB_SET], int nic)
 {
 	char	path[PATH_MAX];
+	int	net = 0;
 
 	if (snprintf(path, sizeof(path), "%s/bus/usb/devices/%s/authorized",
 	    sysroot, port) >= (int)sizeof(path) || sys_put(path, "1") != 0) {
@@ -220,9 +224,14 @@ usb_let(const char *sysroot, const char *port,
 		return (-1);
 	}
 	/* Its record's or the floor's classes, all of them. */
-	if (sys_usb_ifaces_let(sysroot, port, want, NULL) != 0) {
+	if (sys_usb_ifaces_let(sysroot, port, want, nic ? &net : NULL) != 0) {
 		warnx("usb %s: its interfaces not let in: put out again",
 		    port);
+		(void)usb_floor_out(sysroot, port);
+		return (-1);
+	}
+	if (nic && !net) {
+		warnx("usb %s: no network link: put out again", port);
 		(void)usb_floor_out(sysroot, port);
 		return (-1);
 	}
@@ -265,6 +274,26 @@ usb_within(const uint8_t have[SYS_USB_SET], const uint8_t want[SYS_USB_SET])
 		if ((have[i] & ~want[i]) != 0)
 			return (0);
 	return (1);
+}
+
+/*
+ * Whether have holds a class, and every class it holds is a network
+ * adapter's: CDC's control and data, a vendor's (r8152's, ax88179's).
+ */
+static int
+usb_nic_only(const uint8_t have[SYS_USB_SET])
+{
+	uint8_t	nic[SYS_USB_SET];
+	size_t	i;
+
+	memset(nic, 0, sizeof(nic));
+	SYS_USB_ADD(nic, SYS_USB_CDC);
+	SYS_USB_ADD(nic, SYS_USB_CDC_DATA);
+	SYS_USB_ADD(nic, SYS_USB_VENDOR);
+	for (i = 0; i < SYS_USB_SET; i++)
+		if (have[i] != 0)
+			return (usb_within(have, nic));
+	return (0);
 }
 
 /* port's index in the settle's disks, or -1. */
@@ -456,6 +485,9 @@ usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 	} else if (SYS_USB_HAS(have, SYS_USB_HID) && f->late) {
 		SYS_USB_ADD(want, SYS_USB_HID);
 		why = USB_LATE;
+	} else if (f->nic && usb_nic_only(have)) {
+		memcpy(want, have, sizeof(want));
+		why = USB_NIC;
 	} else {
 		/* A boot keyboard's ids and strings on another port: said. */
 		if (SYS_USB_HAS(have, SYS_USB_HID) &&
@@ -475,7 +507,7 @@ usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 	/* Held or not, before it is let in; not held, it binds whole. */
 	f->held = usb_hold(sysroot) == 0;
 	if ((!f->held && !usb_within(have, want)) ||
-	    usb_let(sysroot, port, want) != 0)
+	    usb_let(sysroot, port, want, why == USB_NIC) != 0)
 		return (USB_HELD);
 	if (onto)
 		floor_add(f, port, &u);
@@ -638,5 +670,5 @@ usb_floor_let(struct usb_floor *f, const char *sysroot, const char *port,
 	 * one that binds whole, its hub not held, binds those alone.
 	 */
 	(void)usb_hold(sysroot);
-	return (usb_let(sysroot, port, cls));
+	return (usb_let(sysroot, port, cls, 0));
 }

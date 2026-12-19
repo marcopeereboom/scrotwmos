@@ -3750,6 +3750,37 @@ boot_more_cases(const char *r)
 	ASSERT(usb_floor_scan(&f, r, "test") >= 0 && f.again == 0 &&
 	    fake_is(r, "devices/pci0/usb1/1-30/1-30:1.1/authorized", "1"),
 	    "its record opened: the next scan judges it again, its disk in");
+
+	/*
+	 * The stick's network adapter (nic), after the settle: one of a
+	 * vendor's class that gives a network link let in whole; one that
+	 * gives none put out again; with no nic, the installed box's
+	 * floor, held; a disk not let in by it.
+	 */
+	memset(&f, 0, sizeof(f));
+	f.nic = 1;
+	ASSERT(fake_usb(r, "1-40", "8157", "N40", 60, "0") == 0 &&
+	    fake_class(r, "1-40", 0xff) == 0 &&
+	    fake_sys(r, "devices/pci0/usb1/1-40/1-40:1.0/net/eth9/.keep",
+	    "") == 0 && usb_floor_admit(&f, r, "1-40") == USB_NIC &&
+	    fake_auth(r, "1-40") == '1' &&
+	    fake_is(r, "devices/pci0/usb1/1-40/1-40:1.0/authorized", "1"),
+	    "the stick: a network adapter with a link let in whole");
+	ASSERT(fake_usb(r, "1-41", "8158", "N41", 61, "0") == 0 &&
+	    fake_class(r, "1-41", 0xff) == 0 &&
+	    usb_floor_admit(&f, r, "1-41") == USB_HELD &&
+	    fake_auth(r, "1-41") == '0',
+	    "the stick: a vendor's device that gives no link put out again");
+	ASSERT(fake_usb(r, "1-42", "5598", "D42", 62, "0") == 0 &&
+	    fake_class(r, "1-42", 0x08) == 0 &&
+	    usb_floor_admit(&f, r, "1-42") == USB_HELD &&
+	    fake_auth(r, "1-42") == '0',
+	    "the stick after the settle: a disk is no network adapter, held");
+	f.nic = 0;
+	ASSERT(fake_sys(r, "devices/pci0/usb1/1-40/authorized", "0") == 0 &&
+	    usb_floor_admit(&f, r, "1-40") == USB_HELD &&
+	    fake_auth(r, "1-40") == '0',
+	    "the installed box: a network adapter held for F7");
 }
 
 /*

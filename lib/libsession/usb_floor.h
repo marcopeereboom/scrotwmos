@@ -84,7 +84,10 @@ int	usb_dev_listed(const char *sysroot, const char *port,
  * has an owner's record (the monitor's, 0 for yes, the classes it was
  * let in with into cls), or NULL for none (the stick).  late: a
  * keyboard plugged in after the settle is let in, its HID interfaces,
- * not onto the floor (allow_hotplug).  held:
+ * not onto the floor (allow_hotplug).  nic: the install stick's rule: a
+ * device whose classes are a network adapter's alone (CDC's, a
+ * vendor's) is let in whole, at any time, and put out again when it
+ * gives no network link: the stick fetches over it.  held:
  * each root hub holds its devices' interfaces at their coming, as the
  * last scan found it.  boot: whether the boot disk is known
  * (usb_floor_boot), its USB device's port boot_port ("" for a disk
@@ -104,6 +107,7 @@ enum usb_boot {
 struct usb_floor {
 	int			 settle;
 	int			 late;
+	int			 nic;
 	int			 held;
 	int			 again;
 	int			(*recorded)(const char *, const char *,
@@ -151,7 +155,8 @@ enum usb_why {
 	USB_FLOOR,		/* the floor's keyboard come again: HID */
 	USB_SETTLE,		/* in the boot's settle: HID and disk */
 	USB_FIRST,		/* no keyboard kept: HID, the first one */
-	USB_LATE		/* allow_hotplug: HID, a late keyboard */
+	USB_LATE,		/* allow_hotplug: HID, a late keyboard */
+	USB_NIC			/* the stick: a network adapter, whole */
 };
 const char	*usb_why_words(enum usb_why);
 
@@ -170,6 +175,8 @@ const char	*usb_why_words(enum usb_why);
  *   no keyboard kept     its HID interfaces, onto the floor: the first
  *                        keyboard that comes to a box with none
  *   late                 its HID interfaces, not onto the floor
+ *   nic                  a network adapter's classes alone: whole, put
+ *                        out again when it gives no network link
  *   any other            held, unauthorized, for an approval
  * A HID device the settle let in, or the first, goes onto the floor.
  * When the hold fails, a
