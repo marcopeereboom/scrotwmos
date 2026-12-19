@@ -24,8 +24,9 @@
 #             another answer said, with the letters, and asked again;
 #             Enter update.
 #   network   w, i and n, and the words: wired's address, Wi-Fi joined
-#             first, none (an update's alone); i with no radio said and
-#             asked again; one choice alone not asked; no card, a wait.
+#             first, none (an update's and a shell's); i with no radio
+#             said and asked again; one choice alone not asked; no card,
+#             a wait.
 #   address   a typed address: a wrong route or name server said and
 #             asked again alone; no /n, the address asked again.
 #   erase     the disk erased only by its name (sda, /dev/sda); Enter, n
@@ -46,7 +47,7 @@ set -u
 MEDIA_INIT="$(cd "$(dirname "$0")" && pwd)/../scripts/appliance/media-init"
 
 . "$(dirname "$0")/tally.sh"
-PLAN=61
+PLAN=62
 
 [ -r "$MEDIA_INIT" ] || skip "no media-init"
 
@@ -182,6 +183,12 @@ ask 'n\n' net_ask
 ask 'none\n' net_ask
 [ "$RC" = 12 ] && pass "network: the word none" ||
     fail "network: none (exit $RC)"
+T=shell
+ask 'n\n' net_ask
+[ "$RC" = 12 ] && grep -q '(W)ired or (N)o network? \[w\]' "$W/out" &&
+    pass "network: the shell is offered none" ||
+    fail "network: shell, n (exit $RC): $(cat "$W/out")"
+T=update
 ask 'w\n' net_ask
 [ "$RC" = 0 ] && grep -q "address on eth0" "$W/out" &&
     pass "network: w is wired" || fail "network: w (exit $RC)"

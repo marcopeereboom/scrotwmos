@@ -27,7 +27,8 @@
 #   on metal, nothing on the stick: the keyboard asked first, the console
 #   in it from then on, so every later answer, a password's too, is typed
 #   in it; then the task (update, dom0, byol or a shell), then the
-#   network (none for none); update runs swmtool update, no wizard; an
+#   network (none for an update or a shell); update runs swmtool update,
+#   no wizard; the shell has the network asked for; an
 #   install needs the mirror: the wizard (swmtool plan -B -K) runs on the
 #   first console, the erase of the disk it names is confirmed, and
 #   swmtool install asks each world's password twice.
@@ -572,7 +573,7 @@ net_ask() {
 		if [ -n "$(wifi_if)" ]; then
 			_a="$_a, i" _c=$_c/wifi _q="$_q, W(i)-Fi"
 		fi
-		if [ "$TASK" = update ]; then
+		if [ "$TASK" = update ] || [ "$TASK" = shell ]; then
 			_a="$_a, n" _c=$_c/none _q="$_q, (N)o network"
 		fi
 		set -- $(echo "$_a" | tr -d ,)
@@ -1305,15 +1306,21 @@ while :; do
 		[ "$_rc" != 0 ] || KBD=$(cat /run/keyboard)
 		[ "$_rc" != 0 ] || { step task; _rc=$?; }
 		[ "$_rc" != 0 ] || TASK=$(cat /run/task)
+		[ "$_rc" != "$TOSHELL" ] || TASK=shell
 	fi
-	# none is offered to an update alone: an install needs the mirror.
-	if [ "$_rc" = 0 ] && [ "$NET" != up ]; then
+	# none is offered to an update and a shell: an install needs the
+	# mirror.  The shell asked for has its network too (swmtool firmware
+	# fetches); a stop in the network step still gives it its shell.
+	if { [ "$_rc" = 0 ] || [ "$_rc" = "$TOSHELL" ]; } &&
+	    [ "$NET" != up ]; then
+		_ask=$_rc
 		step net
 		_rc=$?
 		case $_rc in
 		0)	NET=up ;;
 		"$NONET") NET=none; _rc=0 ;;
 		esac
+		[ "$_ask" != "$TOSHELL" ] || _rc=$TOSHELL
 	fi
 	if [ "$_rc" = 0 ] && [ "$TASK" = update ]; then
 		# swmtool update asks the box's passwords in its layout.
