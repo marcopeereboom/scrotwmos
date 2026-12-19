@@ -96,7 +96,7 @@ E2E_TESTS = $(B)/test_e2e
 # pixel-window hand-off, and the guest's cmdline, count and
 # module-list parsers, and the brk heap under the VMM's own
 # filter.  They run on every arch, including the ones with no VMM.
-VMM_TESTS = $(B)/test_virtqueue $(B)/test_vgpu $(B)/test_vgfx $(B)/test_vgfx_i915 $(B)/test_vgfx_vkr $(B)/test_vgfx_vkr_gfxvm $(B)/test_vcon $(B)/test_vmm_serial $(B)/test_vblk $(B)/test_vballoon $(B)/test_vnet $(B)/test_vgfx_trunk $(B)/test_gfxvm_agent $(B)/test_gfxvm_map $(B)/test_vfs_fuse $(B)/test_virtio_fs $(B)/test_acpi $(B)/test_pci $(B)/test_vrng $(B)/test_vsnd $(B)/test_mon_mix $(B)/test_sha256 $(B)/test_seccomp $(B)/test_vmm_fb $(B)/test_fb_cmdline $(B)/test_resolv $(B)/test_count $(B)/test_modules $(B)/test_osrelease $(B)/test_vmm_brk
+VMM_TESTS = $(B)/test_virtqueue $(B)/test_vgpu $(B)/test_vgfx $(B)/test_vgfx_i915 $(B)/test_vgfx_vkr $(B)/test_vgfx_vkr_gfxvm $(B)/test_vcon $(B)/test_vmm_serial $(B)/test_vblk $(B)/test_vballoon $(B)/test_vnet $(B)/test_vgfx_trunk $(B)/test_gfxvm_agent $(B)/test_gfxvm_map $(B)/test_vfs_fuse $(B)/test_virtio_fs $(B)/test_acpi $(B)/test_pci $(B)/test_vrng $(B)/test_vsnd $(B)/test_mon_mix $(B)/test_mon_sound $(B)/test_sha256 $(B)/test_seccomp $(B)/test_vmm_fb $(B)/test_fb_cmdline $(B)/test_resolv $(B)/test_count $(B)/test_modules $(B)/test_osrelease $(B)/test_vmm_brk
 
 # The halt reaching a guest that never exits: /dev/kvm and the x86_64
 # backend, so only check-kernel builds it, and only there.
@@ -1351,6 +1351,12 @@ $(B)/test_vrng: $(VRNG_SRCS) $(RO)/virtqueue.o ../vmm/virtio_pci.h \
     ../vmm/pci.h ../vmm/vmm.h ../vmm/virtqueue.h ../vmm/virtio_mmio.h $(MKDEPS) | $(B)
 	$(cmd_cc)
 
+# The onboard function's card on a fake sysfs.
+$(B)/test_mon_sound: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ test_mon_sound.c ../lib/libsession/mon_sound.c tally.c
+$(B)/test_mon_sound: test_mon_sound.c ../lib/libsession/mon_sound.c \
+    ../lib/libsession/mon_sound.h $(MKDEPS) | $(B)
+	$(cmd_cc)
+
 # The monitor's mixer with no card, the test a VMM on a socketpair.
 $(B)/test_mon_mix: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -pthread -o $@ test_mon_mix.c ../lib/libsession/mon_mix.c ../lib/libsession/mix_ring.c ../lib/libsession/mon_sound.c tally.c
 $(B)/test_mon_mix: test_mon_mix.c ../lib/libsession/mon_mix.c ../lib/libsession/mon_sound.c \
@@ -2504,6 +2510,7 @@ SUITES = test_tally \
 	test_vrng \
 	test_vsnd \
 	test_mon_mix \
+	test_mon_sound \
 	test_vmm_serial \
 	test_sha256 \
 	test_seccomp \
@@ -3611,6 +3618,12 @@ $(OK)/test_vrng: $(B)/test_vrng | $(OK)
 $(OK)/test_mon_mix: $(B)/test_mon_mix | $(OK)
 	@echo "=== Running test_mon_mix ==="
 	@$(B)/test_mon_mix
+	@echo ""
+	@touch $@
+
+$(OK)/test_mon_sound: $(B)/test_mon_sound | $(OK)
+	@echo "=== Running test_mon_sound ==="
+	@$(B)/test_mon_sound
 	@echo ""
 	@touch $@
 

@@ -45,6 +45,17 @@
 
 #define SOUND_MASTER_VOLUME	"Master Playback Volume"
 #define SOUND_MASTER_SWITCH	"Master Playback Switch"
+/*
+ * A SoundWire card's (SOF's topology): no master, a PCM a path, the
+ * speaker's its own volume and switch.  XXX: the headphone jack's PCM
+ * ("Jack Out") is never played; F12 picks no output yet.  XXX: its
+ * microphone has no "Capture Switch" or "Capture Volume": its level is
+ * the card's own.
+ */
+#define SOUND_SPEAKER		"Speaker"
+#define SOUND_SPEAKER_VOLUME	"Post Mixer Speaker Playback Volume"
+#define SOUND_SPEAKER_SWITCH	"Speaker Switch"
+#define SOUND_MICROPHONE	"Microphone"
 #define SOUND_CAPTURE_SWITCH	"Capture Switch"
 #define SOUND_CAPTURE_VOLUME	"Capture Volume"
 
@@ -86,8 +97,10 @@ sound_master(int fd, int pct, int mute)
 	struct snd_ctl_elem_id		id;
 	long				lo, hi;
 	unsigned int			i;
+	int				master;
 
-	if (sound_ctl(fd, SOUND_MASTER_VOLUME, &id) != 0)
+	master = sound_ctl(fd, SOUND_MASTER_VOLUME, &id) == 0;
+	if (!master && sound_ctl(fd, SOUND_SPEAKER_VOLUME, &id) != 0)
 		return (-1);
 	memset(&info, 0, sizeof(info));
 	info.id = id;
@@ -108,7 +121,8 @@ sound_master(int fd, int pct, int mute)
 	if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &v) != 0)
 		return (-1);
 	/* A codec with no master switch mutes at the volume's floor. */
-	if (sound_ctl(fd, SOUND_MASTER_SWITCH, &id) != 0) {
+	if (sound_ctl(fd, master ? SOUND_MASTER_SWITCH :
+	    SOUND_SPEAKER_SWITCH, &id) != 0) {
 		if (!mute)
 			return (0);
 		for (i = 0; i < info.count; i++)
@@ -225,30 +239,87 @@ sound_capture(const char *devdir, int card, int on)
 	return (rv);
 }
 
-/* The card number of the PCI function addr under sysroot: N, or -1. */
+/*
+ * The card number of the PCI function addr under sysroot: N, or -1.
+ * Its card anywhere beneath it: an HD Audio card is the function's own
+ * (addr/sound/card0), a SoundWire one its machine driver's
+ * (addr/sof_sdw/sound/card0).
+ */
 static int
 sound_card(const char *sysroot, const char *addr)
 {
-	char		 p[PATH_MAX], *end;
+	char		 p[PATH_MAX], fn[PATH_MAX], at[PATH_MAX], to[PATH_MAX];
+	char		*end;
 	struct dirent	*d;
 	DIR		*dir;
+	size_t		 fl;
 	long		 n;
 	int		 card = -1;
 
-	if (snprintf(p, sizeof(p), "%s/bus/pci/devices/%s/sound", sysroot,
-	    addr) >= (int)sizeof(p) || (dir = opendir(p)) == NULL)
+	if (snprintf(p, sizeof(p), "%s/bus/pci/devices/%s", sysroot,
+	    addr) >= (int)sizeof(p) || realpath(p, fn) == NULL ||
+	    snprintf(p, sizeof(p), "%s/class/sound", sysroot) >=
+	    (int)sizeof(p) || (dir = opendir(p)) == NULL)
 		return (-1);
+	fl = strlen(fn);
 	while (card < 0 && (d = readdir(dir)) != NULL) {
 		if (strncmp(d->d_name, "card", 4) != 0)
 			continue;
 		errno = 0;
 		n = strtol(d->d_name + 4, &end, 10);
-		if (errno == 0 && end != d->d_name + 4 && *end == '\0' &&
-		    n >= 0 && n < INT_MAX)
+		if (errno != 0 || end == d->d_name + 4 || *end != '\0' ||
+		    n < 0 || n >= INT_MAX || snprintf(at, sizeof(at),
+		    "%s/%s", p, d->d_name) >= (int)sizeof(at) ||
+		    realpath(at, to) == NULL)
+			continue;
+		if (strncmp(to, fn, fl) == 0 && to[fl] == '/')
 			card = (int)n;
 	}
 	(void)closedir(dir);
 	return (card);
+}
+
+/*
+ * Whether a PCM's id is name: ASoC names a front end "<stream> (*)",
+ * its stream's name, the id's own.
+ */
+static int
+sound_pcm_is(const unsigned char *id, size_t len, const char *name)
+{
+	size_t	n = strlen(name);
+
+	return (strnlen((const char *)id, len) < len &&
+	    strncmp((const char *)id, name, n) == 0 &&
+	    (id[n] == '\0' || strcmp((const char *)id + n, " (*)") == 0));
+}
+
+int
+sound_pcm(const char *devdir, int card, char dir)
+{
+	struct snd_pcm_info	info;
+	char			p[PATH_MAX];
+	int			fd, dev = -1, first = -1, pick = -1;
+
+	if (snprintf(p, sizeof(p), "%s/snd/controlC%d", devdir, card) >=
+	    (int)sizeof(p) || (fd = open(p, O_RDONLY | O_CLOEXEC |
+	    O_NOFOLLOW)) < 0)
+		return (0);
+	while (pick < 0 &&
+	    ioctl(fd, SNDRV_CTL_IOCTL_PCM_NEXT_DEVICE, &dev) == 0 && dev >= 0) {
+		memset(&info, 0, sizeof(info));
+		info.device = (unsigned int)dev;
+		info.stream = dir == 'p' ? SNDRV_PCM_STREAM_PLAYBACK :
+		    SNDRV_PCM_STREAM_CAPTURE;
+		if (ioctl(fd, SNDRV_CTL_IOCTL_PCM_INFO, &info) != 0)
+			continue;	/* not of that stream */
+		if (first < 0)
+			first = dev;
+		if (sound_pcm_is(info.id, sizeof(info.id), dir == 'p' ?
+		    SOUND_SPEAKER : SOUND_MICROPHONE))
+			pick = dev;
+	}
+	(void)close(fd);
+	return (pick >= 0 ? pick : first >= 0 ? first : 0);
 }
 
 int

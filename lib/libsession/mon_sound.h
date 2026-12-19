@@ -39,10 +39,18 @@ int	mon_sound_apply(const char *sysroot, const char *devdir,
 
 /*
  * The master on the control node fd: its volume at pct percent of the
- * control's range on every channel, its switch off when mute.  0, or -1
- * with errno (ENOENT: the card has no master).
+ * control's range on every channel, its switch off when mute.  A card
+ * with no master, a SoundWire one: its speaker's volume and switch.  0,
+ * or -1 with errno (ENOENT: the card has neither).
  */
 int	sound_master(int fd, int pct, int mute);
+
+/*
+ * The PCM device of card under devdir the mixer opens, for playback (dir
+ * 'p') or capture ('c'): the one named "Speaker" or "Microphone", a
+ * SoundWire card's, else the card's first of that stream, else 0.
+ */
+int	sound_pcm(const char *devdir, int card, char dir);
 
 /*
  * The capture switch of card under devdir on (the microphone heard) or

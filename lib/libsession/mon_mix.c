@@ -214,9 +214,9 @@ pcm_setup(char dir)
 	char				p[PATH_MAX];
 	int				v = SNDRV_PCM_VERSION, k, fd = -1;
 
-	if (snprintf(p, sizeof(p), "%s/snd/pcmC%dD0%c", mx.devdir, mx.card,
-	    dir) >= (int)sizeof(p) || (fd = open(p, O_RDWR | O_NONBLOCK |
-	    O_CLOEXEC | O_NOFOLLOW)) < 0)
+	if (snprintf(p, sizeof(p), "%s/snd/pcmC%dD%d%c", mx.devdir, mx.card,
+	    sound_pcm(mx.devdir, mx.card, dir), dir) >= (int)sizeof(p) ||
+	    (fd = open(p, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)) < 0)
 		goto bad;
 	memset(&hw, 0, sizeof(hw));
 	for (k = SNDRV_PCM_HW_PARAM_FIRST_MASK;
