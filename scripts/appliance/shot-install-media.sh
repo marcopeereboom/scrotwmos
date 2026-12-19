@@ -254,20 +254,21 @@ leg_shots() {
 	wizard_up
 	verdict wizard "the banner and the wizard, green, the wizard up"
 
-	# Ctrl-C at the wizard's first question: stopped, nothing written, and
-	# Enter asks the keyboard and the task again.  Ctrl-C at the task: a
-	# shell.  man
-	# swmtool's pager (more) takes its keys: Space turns the page (the screen
-	# changes), q ends it, and the shell's exit starts the wizard again.
+	# Ctrl-C at the wizard's first question: stopped, nothing written, a
+	# shell; its exit asks the keyboard and the task again.  Ctrl-C at the
+	# task: a shell too.  man swmtool's pager (more) takes its keys: Space
+	# turns the page (the screen changes), q ends it, and the shell's exit
+	# starts the wizard again.
 	"$QMP" "$W/qmp.sock" key ctrl c >/dev/null || die "qmp key ctrl c failed"
 	until_serial 'swm-install: STOPPED: nothing written' 30
+	until_count 'swm-install: SHELL: exit to restart wizard' 1 30
 	sleep 1
-	"$QMP" "$W/qmp.sock" key ret >/dev/null || die "qmp key ret failed"
+	"$QMP" "$W/qmp.sock" type "exit" >/dev/null || die "qmp type failed"
 	enter_at "$KBDQ" 2
 	until_count "$TASK" 2 30
 	sleep 0.5
 	"$QMP" "$W/qmp.sock" key ctrl c >/dev/null || die "qmp key ctrl c failed"
-	until_serial 'swm-install: SHELL: exit to restart wizard' 30
+	until_count 'swm-install: SHELL: exit to restart wizard' 2 30
 	sleep 1
 	"$QMP" "$W/qmp.sock" type "man swmtool" >/dev/null || die "qmp type failed"
 	sleep 3

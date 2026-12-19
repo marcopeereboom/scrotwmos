@@ -1384,10 +1384,6 @@ while :; do
 			tell "NOT CONFIRMED: nothing written (exit $_rc)"
 			enter "Not erased. Nothing was written." \
 			    "Press Enter to start again." ;;
-		"$WIZARD")
-			tell "STOPPED: nothing written (exit $_rc)"
-			enter "Stopped. Nothing was written." \
-			    "Press Enter to start again." ;;
 		*)	stopped "$_rc" ;;
 		esac
 	fi
