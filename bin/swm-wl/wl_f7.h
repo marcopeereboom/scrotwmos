@@ -61,6 +61,13 @@ struct f7_detail {
 
 /* A USB device's or interface's class (usb.org's base class codes). */
 const char	*f7_class(unsigned int);
+/*
+ * Whether the dom0's USB device at port under sysroot is let in and
+ * nothing drives it: the USB core's driver on it, its probe done, and
+ * none on an interface.  A NIC on a controller that stays in dom0 is
+ * one: dom0 has no network driver.
+ */
+bool	f7_unused(const char *, const char *);
 /* d opened on port (B-P, a hub's B-P.P...): 0, or -1 for no port. */
 int	f7_detail_open(struct f7_detail *, const char *);
 /*

@@ -126,6 +126,46 @@ f7_driver(const char *dir, char *buf, size_t len)
 	(void)strlcpy(buf, p != NULL ? p + 1 : to, len);
 }
 
+/*
+ * Whether dev's driver, or its interface's, uses it: one bound, not the
+ * USB core's own "usb", which every device let in has.
+ */
+static bool
+f7_uses(const char *drv)
+{
+	return (drv[0] != '\0' && strcmp(drv, "usb") != 0);
+}
+
+bool
+f7_unused(const char *sysroot, const char *port)
+{
+	struct dirent	*de;
+	DIR		*dd;
+	char		 dev[PATH_MAX], path[PATH_MAX], v[4], drv[64];
+	size_t		 plen = strlen(port);
+	bool		 used = false;
+
+	if (!sys_usb_port_ok(port) || snprintf(dev, sizeof(dev),
+	    "%s/bus/usb/devices/%s", sysroot, port) >= (int)sizeof(dev) ||
+	    sys_line(dev, "authorized", v, sizeof(v)) != 0 ||
+	    strcmp(v, "1") != 0)
+		return (false);
+	/* "usb" bound only once its interfaces' probes are done. */
+	f7_driver(dev, drv, sizeof(drv));
+	if (strcmp(drv, "usb") != 0 || (dd = opendir(dev)) == NULL)
+		return (false);
+	while (!used && (de = readdir(dd)) != NULL) {
+		if (strncmp(de->d_name, port, plen) != 0 ||
+		    de->d_name[plen] != ':' || snprintf(path, sizeof(path),
+		    "%s/%s", dev, de->d_name) >= (int)sizeof(path))
+			continue;
+		f7_driver(path, drv, sizeof(drv));
+		used = drv[0] != '\0';
+	}
+	(void)closedir(dd);
+	return (!used);
+}
+
 static void	f7_dadd(struct f7_detail *, const char *, const char *, ...)
 		    __attribute__((__format__(__printf__, 3, 4)));
 
@@ -391,12 +431,16 @@ f7_detail_id(struct f7_detail *d, const char *where, const char *const *at,
 	    f7_class((unsigned int)cls));
 }
 
-/* The state lines: waiting, removed or accepted, and whether it is kept. */
+/*
+ * The state lines: waiting, removed, unused (accepted, nothing drives it)
+ * or accepted, and whether it is kept.
+ */
 static void
-f7_detail_state(struct f7_detail *d, bool waiting, bool removed, int kept)
+f7_detail_state(struct f7_detail *d, bool waiting, bool removed,
+    bool unused, int kept)
 {
 	f7_dadd(d, "state", "%s", removed && waiting ? "removed" : waiting ?
-	    "waiting" : "accepted");
+	    "waiting" : unused ? "unused" : "accepted");
 	f7_dadd(d, "remembered", "%s", kept == F7_KEPT ? "yes" :
 	    kept == F7_KEPT_NONE ? "no" : "not read: driver starts");
 }
@@ -426,7 +470,7 @@ f7_detail_fill_vm(struct f7_detail *d, const struct bus_dev_usb *u,
 	/* Its interfaces' too, as dev.vm read them: what a record keeps. */
 	f7_class_words(u->cls, NULL, cls, sizeof(cls));
 	f7_dadd(d, "classes", "%s", cls);
-	f7_detail_state(d, !u->authorized, removed, kept);
+	f7_detail_state(d, !u->authorized, removed, false, kept);
 }
 
 void
@@ -480,9 +524,10 @@ f7_detail_fill(struct f7_detail *d, const char *sysroot,
 	else
 		f7_dadd(d, "power", "-");
 	f7_driver(dev, drv, sizeof(drv));
-	f7_dadd(d, "used by", "%s%s%s", hold[0] != '\0' || drv[0] != '\0' ?
+	f7_dadd(d, "used by", "%s%s%s", hold[0] != '\0' || f7_uses(drv) ?
 	    "dom0" : "none", hold[0] != '\0' ? ": " : "", hold);
-	f7_detail_state(d, waiting, removed, kept);
+	f7_detail_state(d, waiting, removed, f7_unused(sysroot, d->port),
+	    kept);
 	(void)sys_line(dev,"power/connected_duration", v, sizeof(v));
 	ms = strtoul(v, NULL, 10) / 1000;
 	if (v[0] == '\0')
@@ -658,6 +703,7 @@ static const struct panel_key	f7_list_key[] = {
 
 static const char *const	f7_list_note[] = {
 	"approve: plugged in, no driver until accepted",
+	"unused: accepted, but dom0 has no driver for it and no VM takes it",
 	"hotplug on: a new keyboard or pointer is let in, untrusted",
 };
 

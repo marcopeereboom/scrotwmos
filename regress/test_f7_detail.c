@@ -28,6 +28,8 @@
  *            alone), no driver, used by none; removed when F7 put it out
  *   probing  authorized, no driver yet: strings not read, nor its stamp
  *   many     interfaces past F7_DIFS counted; a long product cut
+ *   unused   the dock's NIC let in, no driver but the USB core's: used
+ *            by none, unused; one in use, waiting or probing is not
  *   ports    a port only: an interface, a root hub, "..", "" refused;
  *            one gone says so
  *   words    labels only, every line within F7's width, no line 0
@@ -326,7 +328,7 @@ main(void)
 	bool			ok;
 	int			i;
 
-	tally_plan(20);
+	tally_plan(21);
 	(void)snprintf(root, sizeof(root), "%s/test_f7_detail.XXXXXX",
 	    tmp != NULL && tmp[0] != '\0' ? tmp : "/var/tmp");
 	if (mkdtemp(root) == NULL) {
@@ -405,6 +407,16 @@ main(void)
 	    has(&d, "product", "Dock with a very long product name that goes "
 	    PANEL_CUT);
 	tally_check(ok, "many: past F7_DIFS counted, product cut");
+
+	/* The dock's NIC: let in, the USB core's driver alone. */
+	ok = has(&d, "used by", "none") && has(&d, "state", "unused") &&
+	    f7_unused(root, "3-1") && !f7_unused(root, "1-2") &&
+	    !f7_unused(root, "2-1") && !f7_unused(root, "1-4") &&
+	    !f7_unused(root, "1-3") && !f7_unused(root, "9-9");
+	(void)f7_detail_open(&d, "1-2");
+	f7_detail_fill(&d, root, takes, 3, false, F7_KEPT);
+	ok = ok && has(&d, "state", "accepted");
+	tally_check(ok, "unused: let in, no driver but usb's; used ones not");
 
 	ok = f7_detail_open(&d, "1-2:1.0") == -1 &&
 	    f7_detail_open(&d, "usb1") == -1 &&

@@ -1479,6 +1479,7 @@ struct f7_usb {
 	bool			waiting;	/* unauthorized: no driver yet */
 	bool			removed;	/* waiting, F7 put it out */
 	bool			part;		/* in, an interface held */
+	bool			unused;		/* in, nothing drives it */
 	unsigned int		devnum;		/* its plug's */
 	uint8_t			set[SYS_USB_SET];	/* its classes, drawn */
 	bool			changed;	/* waiting, not its record's */
@@ -1786,6 +1787,7 @@ f7_sample(void)
 			    part)) == NULL)
 				continue;
 			r->part = part;
+			r->unused = f7_unused("/sys", de->d_name);
 			(void)sys_line(path, "idVendor", v, sizeof(v));
 			r->vid = (unsigned int)strtoul(v, NULL, 16);
 			(void)sys_line(path, "idProduct", v, sizeof(v));
@@ -2033,7 +2035,7 @@ f7_line(char *raw, size_t len, int idx)
 		 */
 		u = &f7u[f7u_wait + idx - a.usb - 1];
 		f7_usb_row(raw, len, u->port, u->vid, u->pid, u->held ?
-		    "held" : "accepted", u->what);
+		    "held" : u->unused ? "unused" : "accepted", u->what);
 	} else if (idx == a.usb + 1 + f7u_n - f7u_wait && f7u_more > 0)
 		(void)snprintf(raw, len, "  and %d more", f7u_more);
 	else if (idx == a.out)
