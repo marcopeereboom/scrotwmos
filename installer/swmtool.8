@@ -831,6 +831,12 @@ Then each slot's configuration names it and pins its root hash, and the
 old image is removed.
 An image from before pins gets its first pin the same way.
 swmdata is opened with slot A's and closed after, done or not.
+Then the world takes this machine's firmware again, as
+.Cm firmware refresh
+gives it: written only when the firmware the machine needs changed.
+With no network, the update is still done, and it says to run
+.Cm firmware refresh
+later.
 With swmdata already open, after
 .Cm unlock
 or in rescue, it refuses before it asks anything: use

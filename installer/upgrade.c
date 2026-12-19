@@ -1764,6 +1764,9 @@ struct shapes_in {
 static int	update_roots(const char *, const char *, const char *,
 		    const char *, const char *, char *, char *,
 		    struct swmdata *, struct shapes_in *);
+static void	update_firmware(const char *, const char *,
+		    char *const [UPGRADE_SLOTS], char *[UPGRADE_SLOTS], int,
+		    const char *);
 
 /* upgrade_boot, on the ESP upgrade_mounted opened. */
 static int
@@ -2683,6 +2686,8 @@ cmd_upgrade(int argc, char **argv)
 	char			 ktmp[PATH_MAX] = "";
 	char			*rk[UPGRADE_RK_MAX] = { NULL };
 	size_t			 rklen[UPGRADE_RK_MAX] = { 0 };
+	char			*fwp[UPGRADE_SLOTS] = { NULL, NULL };
+	size_t			 fwplen[UPGRADE_SLOTS] = { 0, 0 };
 	struct shapes_in	 si;
 	uint8_t			*img = NULL;
 	size_t			 ulen[UPGRADE_SLOTS] = { 0, 0 };
@@ -2800,6 +2805,17 @@ cmd_upgrade(int argc, char **argv)
 		in.user[s] = user[s];
 		in.pass[s] = pass[s];
 	}
+	/* The firmware's copies (update_firmware), each slot's password. */
+	for (s = 0; roots && s < in.nslot; s++) {
+		if ((t = strdup(pass[s])) == NULL) {
+			warn("strdup");
+			goto out;
+		}
+		fwp[s] = cred_keep(t, &fwplen[s]);
+		free(t);
+		if (fwp[s] == NULL)
+			goto out;
+	}
 	/* The steps: update's swmdata, each slot's, its VM kernels, roots. */
 	step_begin();
 	/*
@@ -2851,6 +2867,9 @@ out:
 	step_end(rc == 0);
 	if (swmdata_shut(mnt, &dc) != 0)
 		rc = 1;
+	/* The update done, swmdata shut: the machine's firmware again. */
+	if (rc == 0 && roots)
+		update_firmware(esp, efi, user, fwp, in.nslot, repo);
 	/* An A/B world's update leaves rescue's and the decoy's roots. */
 	if (rc == 0 && roots && in.nslot == UPGRADE_SLOTS)
 		printf("The rescue and decoy worlds are not updated.\n"
@@ -2862,6 +2881,8 @@ out:
 	}
 	for (s = 0; s < UPGRADE_RK_MAX; s++)
 		cred_free(rk[s], rklen[s]);
+	for (s = 0; s < UPGRADE_SLOTS; s++)
+		cred_free(fwp[s], fwplen[s]);
 	free(img);
 	free(stub);
 	free(own);
@@ -3361,6 +3382,38 @@ firmware_on(int espfd, void *arg)
 	}
 	update_unlock(espfd);
 	return (rc);
+}
+
+/*
+ * swmtool update's last step, the update done: the machine's firmware
+ * picked again from repo and given to the world just updated, as
+ * firmware refresh gives it (its configs resealed only when the pick is
+ * new), by its slots' credentials, user[] and pass[] (each password
+ * wiped at its last use).  An update may run with no network: a pick
+ * that does not fetch, or a refresh that fails, is said, and the update
+ * stays done.
+ */
+static void
+update_firmware(const char *esp, const char *efi,
+    char *const user[UPGRADE_SLOTS], char *pass[UPGRADE_SLOTS], int nslot,
+    const char *repo)
+{
+	struct fw_in	in;
+	int		s;
+
+	memset(&in, 0, sizeof(in));
+	for (s = 0; s < UPGRADE_SLOTS; s++) {
+		in.user[s] = user[s];
+		in.pass[s] = pass[s];
+	}
+	in.nslot = nslot;
+	in.esp = esp;
+	in.repo = repo;
+	if (provision_now(&in.stamp) != 0 ||
+	    upgrade_mounted(esp, efi, firmware_on, &in) != 0)
+		warnx("update: firmware not refreshed: run swmtool firmware "
+		    "refresh");
+	free(in.fw);
 }
 
 static const struct usage_line	firmware_use[] = {

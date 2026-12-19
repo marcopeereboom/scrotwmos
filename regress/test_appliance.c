@@ -8656,9 +8656,12 @@ unlock_leg(char *espdev, const char *efi, const char *dev)
 	    !logged_quiet("lunb", "The rescue and decoy worlds") &&
 	    lstat(unode, &sb) != 0 && !mounted_under(top);
 	puts_to(pf, "marco banana12\nmarcob cherry12\n", 0600);
+	/* The firmware the install laid: the update's refresh offline. */
+	at("fw", fw_over, sizeof(fw_over));
 	ok = ok && run_log("lunu", NULL, "fill", upv) == 0 &&
 	    logged("lunu", "Updating VM kernels... done.\n"
 	    "Updating the packages") &&
+	    logged("lunu", "firmware: world takes") &&
 	    !logged_quiet("lunu", "swmdata: closed") &&
 	    logged("lunu", "The rescue and decoy worlds are not updated.\n"
 	    "To update each, run the update again with its username, and "
@@ -8676,6 +8679,7 @@ unlock_leg(char *espdev, const char *efi, const char *dev)
 	    logged("lun1", "Updating the packages") &&
 	    !logged_quiet("lun1", "The rescue and decoy worlds") &&
 	    lstat(unode, &sb) != 0 && !mounted_under(top);
+	fw_over[0] = '\0';
 	puts_to(pf, "marco banana12\nmarcob cherry12\n", 0600);
 	/* session, as after an update on the stick: no unlock first. */
 	sv[0] = swmtool;
