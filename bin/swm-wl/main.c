@@ -5310,6 +5310,25 @@ new_input_method_handler(struct wl_listener *listener, void *data)
 
 /* --- Keyboard events ----------------------------------------------------- */
 
+/* A key's bit in a keyboard's table. */
+static inline bool
+key_bit(const uint8_t *bits, uint32_t keycode)
+{
+	return (keycode < KEY_BITSET_SIZE * 8 &&
+	    (bits[keycode / 8] & (1u << (keycode % 8))) != 0);
+}
+
+static inline void
+key_bit_set(uint8_t *bits, uint32_t keycode, bool on)
+{
+	if (keycode >= KEY_BITSET_SIZE * 8)
+		return;
+	if (on)
+		bits[keycode / 8] |= (1u << (keycode % 8));
+	else
+		bits[keycode / 8] &= ~(1u << (keycode % 8));
+}
+
 /*
  * Track pressed keycodes to distinguish initial presses from repeats.
  * wlroots 0.20 fires synthetic PRESSED events for key repeat (at the
@@ -5325,20 +5344,13 @@ new_input_method_handler(struct wl_listener *listener, void *data)
 static inline bool
 key_is_pressed(struct wl_keyboard *wlkb, uint32_t keycode)
 {
-	if (keycode >= 768)
-		return (false);
-	return ((wlkb->pressed[keycode / 8] & (1u << (keycode % 8))) != 0);
+	return (key_bit(wlkb->pressed, keycode));
 }
 
 static inline void
 key_set_pressed(struct wl_keyboard *wlkb, uint32_t keycode, bool pressed)
 {
-	if (keycode >= 768)
-		return;
-	if (pressed)
-		wlkb->pressed[keycode / 8] |= (1u << (keycode % 8));
-	else
-		wlkb->pressed[keycode / 8] &= ~(1u << (keycode % 8));
+	key_bit_set(wlkb->pressed, keycode, pressed);
 }
 
 /*
@@ -8215,47 +8227,11 @@ output_destroy_handler(struct wl_listener *listener, void *data)
 	free(wlo);
 }
 
-static void
-new_output_handler(struct wl_listener *listener, void *data)
+/* The mode of an output that comes: into state, NULL a custom one. */
+static struct wlr_output_mode *
+output_first_mode(struct wlr_output *output, struct wlr_output_state *state)
 {
-	static int			 output_seq;
-	struct wlr_output		*output = data;
-	struct wl_output		*wlo;
-	struct wlr_output_state		 state;
-	struct wlr_output_mode		*mode;
-	struct wlr_output_layout_output	*lo;
-	struct wlr_scene_output		*sout;
-	struct swm_screen		*s = &wscr.base;
-	struct wl_region		*wr;
-	struct swm_region		*r;
-	const struct region_spec	*specs;
-	struct wlr_box			 box;
-	int				 w, h, i, nspecs, my_seq;
-	float				 oscale;
-
-	my_seq = output_seq++;
-
-	(void)listener;
-
-	wlo = calloc(1, sizeof(*wlo));
-	if (wlo == NULL)
-		err(1, "calloc output");
-	wlo->wlr_output = output;
-
-	/* Initialize rendering for this output.  Returns false when the
-	 * allocator's buffer caps do not match the backend (e.g. a gbm/DMABUF
-	 * allocator handed to the pixman path) -- report that, not a bogus
-	 * "mode commit failed" later. */
-	if (!wlr_output_init_render(output, allocator, renderer)) {
-		warnx("output: renderer/allocator caps do not match backend "
-		    "for %s", output->name);
-		free(wlo);
-		return;
-	}
-
-	/* Set mode and scale. */
-	wlr_output_state_init(&state);
-	wlr_output_state_set_enabled(&state, true);
+	struct wlr_output_mode	*mode;
 
 	/*
 	 * If wayland_output_width/height are set, find a matching mode.
@@ -8281,7 +8257,7 @@ new_output_handler(struct wl_listener *listener, void *data)
 			warnx("output %s: virtual output, custom mode %dx%d",
 			    output->name, wayland_output_width,
 			    wayland_output_height);
-			wlr_output_state_set_custom_mode(&state,
+			wlr_output_state_set_custom_mode(state,
 			    wayland_output_width, wayland_output_height, 0);
 		} else if (mode == NULL) {
 			/*
@@ -8306,7 +8282,18 @@ new_output_handler(struct wl_listener *listener, void *data)
 	    !(wayland_output_width > 0 && wayland_output_height > 0))
 		mode = wlr_output_preferred_mode(output);
 	if (mode != NULL)
-		wlr_output_state_set_mode(&state, mode);
+		wlr_output_state_set_mode(state, mode);
+	return (mode);
+}
+
+/* As it comes: its mode and scale into state, and the cursor for them. */
+static struct wlr_output_mode *
+output_first(struct wlr_output *output, struct wlr_output_state *state)
+{
+	struct wlr_output_mode	*mode;
+	float			 oscale;
+
+	mode = output_first_mode(output, state);
 
 	/*
 	 * wayland_scale = 0 means use the output's native scale
@@ -8316,7 +8303,7 @@ new_output_handler(struct wl_listener *listener, void *data)
 	oscale = (wayland_scale > 0) ? wayland_scale : output->scale;
 	if (oscale < 1)
 		oscale = 1;
-	wlr_output_state_set_scale(&state, oscale);
+	wlr_output_state_set_scale(state, oscale);
 
 	warnx("output %s: %dx%d phys %dx%dmm scale %.1f (config %.1f)",
 	    output->name,
@@ -8328,31 +8315,14 @@ new_output_handler(struct wl_listener *listener, void *data)
 	/* Load cursor theme at this output's scale before commit. */
 	wlr_xcursor_manager_load(cursor_mgr, oscale);
 	cursor_scale(oscale);
+	return (mode);
+}
 
-	if (!wlr_output_commit_state(output, &state)) {
-		/*
-		 * A custom mode (from wayland_output_width/height) can be
-		 * rejected by the backend.  Retry with the preferred mode
-		 * rather than dropping the output.
-		 */
-		mode = wlr_output_preferred_mode(output);
-		if (mode != NULL) {
-			warnx("output %s: custom mode commit failed, "
-			    "retrying preferred %dx%d", output->name,
-			    mode->width, mode->height);
-			wlr_output_state_set_mode(&state, mode);
-		}
-		if (mode == NULL || !wlr_output_commit_state(output, &state)) {
-			wlr_output_state_finish(&state);
-			warnx("output: mode commit failed for %s",
-			    output->name);
-			free(wlo);
-			return;
-		}
-	}
-	wlr_output_state_finish(&state);
+static void
+output_listen(struct wl_output *wlo)
+{
+	struct wlr_output	*output = wlo->wlr_output;
 
-	/* Wire listeners. */
 	wlo->frame.notify = output_frame_handler;
 	wl_signal_add(&output->events.frame, &wlo->frame);
 
@@ -8364,13 +8334,31 @@ new_output_handler(struct wl_listener *listener, void *data)
 
 	wlo->commit.notify = output_commit_handler;
 	wl_signal_add(&output->events.commit, &wlo->commit);
+}
+
+static void
+output_unlisten(struct wl_output *wlo)
+{
+	wl_list_remove(&wlo->frame.link);
+	wl_list_remove(&wlo->request_state.link);
+	wl_list_remove(&wlo->destroy.link);
+	wl_list_remove(&wlo->commit.link);
+}
+
+/* The output into the layout and the scene. */
+static bool
+output_layout_add(struct wl_output *wlo)
+{
+	struct wlr_output		*output = wlo->wlr_output;
+	struct wlr_output_layout_output	*lo;
+	struct wlr_scene_output		*sout;
 
 	/* Add to layout, create scene output.  Both return NULL on allocation
 	 * failure; wlr_scene_output_layout_add_output() asserts non-NULL and
-	 * would abort (a reboot on the PID-1 appliance).  Drop this output
-	 * cleanly instead, unwiring the listeners wired just above. */
+	 * would abort (a reboot on the PID-1 appliance): false instead. */
 	lo = wlr_output_layout_add_auto(output_layout, output);
-	sout = wlr_scene_output_create(scene, output);
+	if ((sout = wlr_scene_get_scene_output(scene, output)) == NULL)
+		sout = wlr_scene_output_create(scene, output);
 	if (lo == NULL || sout == NULL) {
 		warnx("output: layout/scene-output alloc failed for %s",
 		    output->name);
@@ -8378,14 +8366,23 @@ new_output_handler(struct wl_listener *listener, void *data)
 			wlr_scene_output_destroy(sout);
 		if (lo != NULL)
 			wlr_output_layout_remove(output_layout, output);
-		wl_list_remove(&wlo->frame.link);
-		wl_list_remove(&wlo->request_state.link);
-		wl_list_remove(&wlo->destroy.link);
-		wl_list_remove(&wlo->commit.link);
-		free(wlo);
-		return;
+		return (false);
 	}
 	wlr_scene_output_layout_add_output(scene_layout, lo, sout);
+	return (true);
+}
+
+/* The regions of an output in the layout, each with a workspace. */
+static bool
+output_region_new(struct wl_output *wlo)
+{
+	struct wlr_output		*output = wlo->wlr_output;
+	struct swm_screen		*s = &wscr.base;
+	struct wl_region		*wr;
+	struct swm_region		*r;
+	const struct region_spec	*specs;
+	struct wlr_box			 box;
+	int				 w, h, i, nspecs;
 
 	/* Allocate a region for this output. */
 	wr = calloc(1, sizeof(*wr));
@@ -8394,7 +8391,7 @@ new_output_handler(struct wl_listener *listener, void *data)
 
 	r = &wr->base;
 	wr->output = output;
-	wr->seq = my_seq;
+	wr->seq = wlo->seq;
 	wr->spec = -1;
 
 	/* Region geometry from layout position and effective resolution. */
@@ -8410,7 +8407,7 @@ new_output_handler(struct wl_listener *listener, void *data)
 	 * output.  The first spec replaces the automatic full-output
 	 * region; the rest are created below once the output is up.
 	 */
-	nspecs = region_specs_for_screen(my_seq, &specs);
+	nspecs = region_specs_for_screen(wlo->seq, &specs);
 	if (nspecs > 0 && specs[0].w <= (uint32_t)w &&
 	    specs[0].h <= (uint32_t)h) {
 		wr->spec = 0;
@@ -8447,17 +8444,8 @@ new_output_handler(struct wl_listener *listener, void *data)
 
 		if (free_ws == NULL) {
 			warnx("no free workspace for output; skipping");
-			/* Undo layout/scene entries created above. */
-			wlr_scene_output_destroy(sout);
-			wlr_output_layout_remove(output_layout, output);
-			/* r/wlo not yet inserted into rl/outputs lists. */
-			wl_list_remove(&wlo->frame.link);
-			wl_list_remove(&wlo->request_state.link);
-			wl_list_remove(&wlo->destroy.link);
-			wl_list_remove(&wlo->commit.link);
-			free(wlo);
 			free(wr);
-			return;
+			return (false);
 		}
 
 		r->ws = free_ws;
@@ -8472,7 +8460,6 @@ new_output_handler(struct wl_listener *listener, void *data)
 		s->r_focus = r;
 
 	wlo->region = wr;
-	wl_list_insert(outputs.prev, &wlo->link);
 
 	/* Additional manual regions carved from this output. */
 	for (i = 1; i < nspecs; i++) {
@@ -8496,7 +8483,7 @@ new_output_handler(struct wl_listener *listener, void *data)
 			err(1, "calloc region");
 		r2 = &xr->base;
 		xr->output = output;
-		xr->seq = my_seq;
+		xr->seq = wlo->seq;
 		xr->spec = i;
 		X(r2) = box.x + (int)specs[i].x;
 		Y(r2) = box.y + (int)specs[i].y;
@@ -8510,6 +8497,75 @@ new_output_handler(struct wl_listener *listener, void *data)
 		xws->cur_layout = &layouts[SWM_V_STACK];
 		TAILQ_INSERT_TAIL(&s->rl, r2, entry);
 	}
+	return (true);
+}
+
+static void
+new_output_handler(struct wl_listener *listener, void *data)
+{
+	static int			 output_seq;
+	struct wlr_output		*output = data;
+	struct wl_output		*wlo;
+	struct wlr_output_state		 state;
+	struct wlr_output_mode		*mode;
+
+	(void)listener;
+
+	wlo = calloc(1, sizeof(*wlo));
+	if (wlo == NULL)
+		err(1, "calloc output");
+	wlo->wlr_output = output;
+
+	/* Initialize rendering for this output.  Returns false when the
+	 * allocator's buffer caps do not match the backend (e.g. a gbm/DMABUF
+	 * allocator handed to the pixman path) -- report that, not a bogus
+	 * "mode commit failed" later. */
+	if (!wlr_output_init_render(output, allocator, renderer)) {
+		warnx("output: renderer/allocator caps do not match backend "
+		    "for %s", output->name);
+		free(wlo);
+		return;
+	}
+
+	wlo->seq = output_seq++;
+
+	/* Set mode and scale. */
+	wlr_output_state_init(&state);
+	wlr_output_state_set_enabled(&state, true);
+
+	mode = output_first(output, &state);
+
+	if (!wlr_output_commit_state(output, &state)) {
+		/*
+		 * A custom mode (from wayland_output_width/height) can be
+		 * rejected by the backend.  Retry with the preferred mode
+		 * rather than dropping the output.
+		 */
+		mode = wlr_output_preferred_mode(output);
+		if (mode != NULL) {
+			warnx("output %s: custom mode commit failed, "
+			    "retrying preferred %dx%d", output->name,
+			    mode->width, mode->height);
+			wlr_output_state_set_mode(&state, mode);
+		}
+		if (mode == NULL || !wlr_output_commit_state(output, &state)) {
+			wlr_output_state_finish(&state);
+			warnx("output: mode commit failed for %s",
+			    output->name);
+			free(wlo);
+			return;
+		}
+	}
+	wlr_output_state_finish(&state);
+
+	output_listen(wlo);
+	if (!output_layout_add(wlo) || !output_region_new(wlo)) {
+		wlr_output_layout_remove(output_layout, output);
+		output_unlisten(wlo);
+		free(wlo);
+		return;
+	}
+	wl_list_insert(outputs.prev, &wlo->link);
 
 	wlr_output_create_global(output, wl_dpy);
 

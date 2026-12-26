@@ -389,6 +389,16 @@ lock_create_fallback(struct lock_output *lo, uint32_t w, uint32_t h)
 		warnx("lock_create_fallback: wlr_scene_rect_create failed");
 }
 
+/* A cover to its output's place. */
+static void
+lock_place(struct lock_output *lo)
+{
+	struct wlr_box	box;
+
+	wlr_output_layout_get_box(output_layout, lo->output, &box);
+	wlr_scene_node_set_position(&lo->scene_tree->node, box.x, box.y);
+}
+
 /*
  * Create fallback-covered lock_outputs for every output in the layout,
  * one with no region too (manual regions may leave one out): each is
@@ -402,7 +412,6 @@ lock_cover_all_outputs(void)
 
 	wl_list_for_each(l, &output_layout->outputs, link) {
 		struct lock_output	*lo;
-		struct wlr_box		 box;
 		struct wlr_output	*out = l->output;
 		int			 w, h;
 
@@ -419,9 +428,7 @@ lock_cover_all_outputs(void)
 			continue;
 		}
 
-		wlr_output_layout_get_box(output_layout, out, &box);
-		wlr_scene_node_set_position(&lo->scene_tree->node,
-		    box.x, box.y);
+		lock_place(lo);
 
 		wlr_output_effective_resolution(out, &w, &h);
 		lock_create_fallback(lo, (uint32_t)w, (uint32_t)h);
@@ -445,15 +452,12 @@ void
 lock_layout(void)
 {
 	struct lock_output	*lo;
-	struct wlr_box		 box;
 	int			 w, h;
 
 	wl_list_for_each(lo, &lock_outputs, link) {
 		if (lo->scene_tree == NULL)
 			continue;
-		wlr_output_layout_get_box(output_layout, lo->output, &box);
-		wlr_scene_node_set_position(&lo->scene_tree->node, box.x,
-		    box.y);
+		lock_place(lo);
 		wlr_output_effective_resolution(lo->output, &w, &h);
 		if (lo->fallback_rect != NULL)
 			wlr_scene_rect_set_size(lo->fallback_rect, w, h);
@@ -561,8 +565,7 @@ lock_surface_destroy_handler(struct wl_listener *listener, void *data)
 	lo = wl_container_of(listener, lo, surface_destroy);
 
 	if (locked) {
-		struct wlr_box	box;
-		int		w, h;
+		int	w, h;
 
 		/*
 		 * Lock surface destroyed while still locked (client
@@ -585,10 +588,7 @@ lock_surface_destroy_handler(struct wl_listener *listener, void *data)
 
 		lo->scene_tree = wlr_scene_tree_create(lock_tree);
 		if (lo->scene_tree != NULL && lo->output != NULL) {
-			wlr_output_layout_get_box(output_layout,
-			    lo->output, &box);
-			wlr_scene_node_set_position(&lo->scene_tree->node,
-			    box.x, box.y);
+			lock_place(lo);
 			wlr_output_effective_resolution(lo->output, &w, &h);
 			lock_create_fallback(lo, (uint32_t)w, (uint32_t)h);
 		}
@@ -665,14 +665,7 @@ lock_new_surface_handler(struct wl_listener *listener, void *data)
 	}
 
 	/* Position scene tree at the output's layout position. */
-	{
-		struct wlr_box	box;
-
-		wlr_output_layout_get_box(output_layout,
-		    lock_surface->output, &box);
-		wlr_scene_node_set_position(&lo->scene_tree->node,
-		    box.x, box.y);
-	}
+	lock_place(lo);
 
 	/* Create a fallback rect in case the lock client crashes. */
 	wlr_output_effective_resolution(lock_surface->output, &w, &h);
@@ -888,7 +881,6 @@ lock_new_output(struct wlr_output *output)
 {
 	struct lock_output	*lo;
 	int			 w, h;
-	struct wlr_box		 box;
 
 	if (!locked)
 		return;
@@ -908,8 +900,7 @@ lock_new_output(struct wlr_output *output)
 		return;
 	}
 
-	wlr_output_layout_get_box(output_layout, output, &box);
-	wlr_scene_node_set_position(&lo->scene_tree->node, box.x, box.y);
+	lock_place(lo);
 
 	wlr_output_effective_resolution(output, &w, &h);
 	lock_create_fallback(lo, (uint32_t)w, (uint32_t)h);

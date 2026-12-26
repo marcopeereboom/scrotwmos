@@ -223,6 +223,7 @@ struct wl_output {
 	bool			composited;	/* the screen's frame shown */
 	struct wlr_output_state	*modeset;	/* held for dom0's frame */
 	struct wl_listener	commit;
+	int			seq;		/* in arrival order */
 };
 
 /* Linux evdev keycodes fit in 0..KEY_MAX (0x2FF = 767). */
