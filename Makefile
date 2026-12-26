@@ -109,6 +109,10 @@ $(WEB_BIN): $(LIBSWM_A) $(LIBCOMPAT_A) FORCE
 	cd bin/swm-web && $(MAKE) BUILDDIR=$(BUILDDIR)
 swm-web: $(WEB_BIN)
 
+# The remote console.  Not in all: it alone needs libjpeg-turbo and OpenH264.
+swm-console: FORCE
+	cd bin/swm-console && $(MAKE) BUILDDIR=$(BUILDDIR)
+
 $(WL_BIN): $(LIBSWM_A) $(LIBBUS_A) $(LIBMONITOR_A) $(LIBTT_A) $(LIBSESSION_A) \
     $(LIBKEYS_A) $(LIBCOMPAT_A) $(VERSION_FILE) FORCE
 	cd bin/swm-wl && $(MAKE) BUILDDIR=$(BUILDDIR) \
@@ -226,6 +230,7 @@ MANPAGES = lib/libswm/scrotwmos.conf.5 installer/swmtool.8 \
 	share/man/man7/scrotwmos-dom0.7 share/man/man7/scrotwmos-byol.7 \
 	bin/swm-wl/swm-wl.1 bin/swm-x11/swm-x11.1 bin/scrotwmd/scrotwmd.8 \
 	vmm/swm-vmm.8 bin/scrotwmctl/scrotwmctl.1 bin/swm-web/swm-web.1 \
+	bin/swm-console/swm-console.1 \
 	bin/swm-ntp/swm-ntp.8 bin/vmm-gfx/vmm-gfx.8 bin/gpu-probe/gpu-probe.8 \
 	bin/swm-tt/swm-tt.8 bin/swmstub/swmstub.8 bin/ttd/ttd.8 bin/tt/tt.8
 
@@ -254,6 +259,7 @@ lint-man: $(BUILDDIR)/man.lint
 check-x11.needs = swm-x11 scrotwmd libswm libbus libsession libcompat libkeys
 check-wl.needs = swm-wl scrotwmd
 check-e2e.needs = libbus libcompat scrotwmd
+check-console.needs = swm-wl swm-wl-testkeys swm-console libcompat
 check-compositor-e2e.needs = swm-wl swm-wl-testkeys swm-x11 scrotwmd scrotwmctl \
     libcompat
 check-x11-e2e.needs = swm-x11
@@ -3551,6 +3557,7 @@ check-ns.box = tree sudo rootfs
 check-ns.pkgs = $(VOID_TREE) $(VOID_ROOT)
 check-seat.box = sudo
 check-seat.pkgs = $(VOID_TREE) $(VOID_LEGS)
+check-console.pkgs = $(VOID_TREE) $(VOID_CONSOLE)
 check-container.box = tree sudo rootfs
 check-container.pkgs = $(VOID_TREE) $(VOID_ROOT)
 check-ta.box = sudo
@@ -3590,7 +3597,8 @@ install-proof.build = $(proof_disk_kib)
 check-appliance-tools.box = $(GATE_BOOT) rootfs slots
 check-appliance-tools.pkgs = $(GATE_VM_PKGS)
 check-appliance-tools.build = $(proof_disk_kib)
-CHECK_ENV_GATED = check-root check-ns check-seat check-container check-ta \
+CHECK_ENV_GATED = check-root check-ns check-seat check-console \
+	check-container check-ta \
 	check-vm check-vm-cold check-vm-dmabuf check-vm-switch \
 	check-backup-vm check-months check-gfx check-install check-kernel \
 	check-handoff check-sound check-boot check-hostboot check-stub \
@@ -3706,7 +3714,7 @@ install-proof:
 # The whole ladder in one word: build everything, and every suite this
 # box can run, at once; each suite's output whole as it ends (-O).
 # FAIL_ON_SKIP=1 turns any skipped leg into a failure.
-CHECK_ALL = all vmm test check-fuzz check-tsan check-build check-gpu-ids check-e2e check-x11 check-wl check-x11-e2e check-root check-ns check-seat check-kernel check-vm check-vm-cold check-backup-vm check-gfx check-container check-compositor-e2e check-install check-boot check-stub kernel-host check-hostboot
+CHECK_ALL = all vmm test check-fuzz check-tsan check-build check-gpu-ids check-e2e check-x11 check-wl check-x11-e2e check-root check-ns check-seat check-kernel check-vm check-vm-cold check-backup-vm check-gfx check-container check-compositor-e2e check-console check-install check-boot check-stub kernel-host check-hostboot
 check-all: $(CHECK_ALL)
 
 # Each suite is a make of regress/Makefile of its own (REGRESS), after
@@ -3727,6 +3735,7 @@ check-all: $(CHECK_ALL)
 # that fails stops them all: the one make of the tools waits for every
 # suite's needs.
 REGRESS_SUITES = test check-x11 check-wl check-e2e check-compositor-e2e \
+    check-console \
     check-x11-e2e check-container check-ns check-seat check-root \
     check-build check-backup-vm check-months check-vm check-vm-cold \
     check-vm-dmabuf \
@@ -3740,7 +3749,8 @@ REGRESS_SUITES = test check-x11 check-wl check-e2e check-compositor-e2e \
 SUITES_OWN = check-handoff check-sound check-kernel check-gfx-fuzz \
     check-appliance install-proof
 REGRESS_TOOL_NEEDS = all libswm libbus libsession libcompat libkeys swmtool \
-    swm-ntp scrotwmd scrotwmctl swm-wl swm-wl-testkeys swm-x11 swm-web vmm \
+    swm-ntp scrotwmd scrotwmctl swm-wl swm-wl-testkeys swm-x11 swm-web \
+    swm-console vmm \
     $(TEST_STUBS)
 REGRESS_ARGS = BUILDDIR=$(BUILDDIR) ROOTFS=$(ROOTFS) MUSLROOT="$(MUSLROOT)" \
     IMG=$(IMG) L1KERNEL=$(abspath $(NEST_L1)) MUSL_WL_TEST=$(MUSL_WL_TEST) \
@@ -3799,4 +3809,4 @@ guestrd: $(if $(GUESTRD_AGENT),,$(BUILDDIR)/agent/scrotwmd)
 # A recipe that fails leaves no target behind to pass for made.
 .DELETE_ON_ERROR:
 
-.PHONY: check-env $(CHECK_ENV_GATED:%=check-env-%) check-appliance-tools $(CHECK_APPLIANCE_PARTS) $(CHECK_APPLIANCE_APART) rootfs volume guestrd regress-tools cflags agent-swap swmtool-static check-fuzz check-tsan check-gpu-hold check-vfio check-handoff nest-l2 check-sound nest-l2snd check-gpu-ids check-gfx-fuzz libswmhack lint-man swm-ntp agent kernel kernel-host kernel-installer vmm stub musl-root root-prefix-gone musl-root-again glibc-root glibc-root-again musl-root-mirror glibc-root-mirror musl-dom0 musl-gfxvm pkg release media install-media check-appliance install-proof check-sleep-resume check-power-off check-keys check-session check-installer check-ta check-kernel check-hostboot check-vm check-vm-cold check-vm-dmabuf check-vm-switch check-vm-switch-nics check-install check-boot check-stub check-backup-vm check-months check-all check-seat check-root all libcompat libswm libbus libsession libtt libkeys swm-x11 swm-web swm-wl swm-wl-testkeys scrotwmd scrotwmctl swmtool ttd tt swm-exchange clean test check-x11 check-wl check-e2e check-compositor-e2e check-x11-e2e check-container check-ns regress check-build media-files release-files swm-tt
+.PHONY: check-env $(CHECK_ENV_GATED:%=check-env-%) check-appliance-tools $(CHECK_APPLIANCE_PARTS) $(CHECK_APPLIANCE_APART) rootfs volume guestrd regress-tools cflags agent-swap swmtool-static check-fuzz check-tsan check-gpu-hold check-vfio check-handoff nest-l2 check-sound nest-l2snd check-gpu-ids check-gfx-fuzz libswmhack lint-man swm-ntp agent kernel kernel-host kernel-installer vmm stub musl-root root-prefix-gone musl-root-again glibc-root glibc-root-again musl-root-mirror glibc-root-mirror musl-dom0 musl-gfxvm pkg release media install-media check-appliance install-proof check-sleep-resume check-power-off check-keys check-session check-installer check-ta check-kernel check-hostboot check-vm check-vm-cold check-vm-dmabuf check-vm-switch check-vm-switch-nics check-install check-boot check-stub check-backup-vm check-months check-all check-seat check-root all libcompat libswm libbus libsession libtt libkeys swm-x11 swm-web swm-console swm-wl swm-wl-testkeys scrotwmd scrotwmctl swmtool ttd tt swm-exchange clean test check-x11 check-wl check-e2e check-console check-compositor-e2e check-x11-e2e check-container check-ns regress check-build media-files release-files swm-tt

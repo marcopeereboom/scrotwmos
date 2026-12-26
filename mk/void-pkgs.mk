@@ -38,6 +38,8 @@ VOID_MEDIA = sudo meson ninja bison flex bc perl openssl-devel \
 VOID_PROOFS = qemu qemu-firmware ImageMagick swtpm cdrtools
 VOID_LEGS = wlrctl wtype grim xorg-server-xwayland xorg-server-xvfb \
 	xdotool xterm xdpyinfo strace foot gvim
+# swm-console, which "all" does not make, and its suite.
+VOID_CONSOLE = libjpeg-turbo-devel openh264-devel wlr-randr openssh
 # The root suites: the time travel's btrfs, the network isolation's
 # nft, arping and ping, a user's id maps.
 VOID_ROOT = btrfs-progs nftables iputils shadow

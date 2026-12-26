@@ -63,6 +63,7 @@ TESTS = $(B)/test_libswm $(B)/test_e2elib $(B)/test_safe_text $(B)/test_panel_ga
 	$(B)/test_chromium_lock \
 	$(B)/test_spawn_cmd $(B)/test_user_dirs \
 	$(B)/test_web_listen \
+	$(B)/test_console_link \
 	$(B)/test_vm_d0 \
 	$(B)/test_gpu_cfg $(B)/test_fbuf \
 	$(B)/test_vm_frames \
@@ -185,6 +186,15 @@ $(B)/test_user_dirs: private CFLAGS += $(UBSAN)
 
 # swm-web's shells, the user's alone: loopback, and its own pages.
 $(B)/test_web_listen: private CFLAGS += $(UBSAN)
+
+# The remote console's window (bin/swm-console/link.c), on a link of the
+# test's own.
+$(B)/test_console_link: ../bin/swm-console/link.c ../bin/swm-console/link.h
+$(B)/test_console_link: private CFLAGS += $(UBSAN)
+
+# The remote console end to end (check-console), its browser in C.
+$(B)/test_console: private CFLAGS += $(UBSAN)
+$(B)/test_console: private LDLIBS += -lturbojpeg -lopenh264 -lz
 
 # The profile's stale lock (bin/scrotwmd/chromium_flags.c), on a fake home.
 $(B)/test_chromium_lock: ../bin/scrotwmd/chromium_flags.c \
@@ -2366,6 +2376,7 @@ SUITES = test_tally \
 	test_spawn_cmd \
 	test_user_dirs \
 	test_web_listen \
+	test_console_link \
 	test_chromium_lock \
 	test_vm_d0 \
 	test_gpu_cfg \
@@ -2645,6 +2656,12 @@ $(OK)/test_user_dirs: $(B)/test_user_dirs | $(OK)
 $(OK)/test_web_listen: $(B)/test_web_listen $(BUILDDIR)/bin/swm-web/swm-web | $(OK)
 	@echo "=== Running swm-web's listen socket and origin tests ==="
 	@$(B)/test_web_listen $(BUILDDIR)/bin/swm-web/swm-web
+	@echo ""
+	@touch $@
+
+$(OK)/test_console_link: $(B)/test_console_link | $(OK)
+	@echo "=== Running the remote console's window ==="
+	@$(B)/test_console_link
 	@echo ""
 	@touch $@
 
@@ -3763,6 +3780,22 @@ check-wl: $(B)/wl_globals $(B)/buf_session $(B)/big_session $(B)/wl_test_client 
 	@$(HOST) sh test_dom0_noexec.sh $(B)/test_session_ns
 	@echo ""
 
+# The remote console: a headless swm-wl and a browser in C.
+check-console: $(B)/test_console $(B)/wl_testapp $(B)/wl_test_client \
+    $(B)/wl_lock_client $(B)/wl_vkbd $(B)/wl_vptr \
+    $(BUILDDIR)/bin/swm-wl/swm-wl $(BUILDDIR)/bin/swm-wl/testkeys/swm-wl \
+    $(BUILDDIR)/bin/swm-console/swm-console
+	@echo "=== Running the remote console (headless) ==="
+	@rc=0; pids=; for p in stream gpu lock both programs connect menu; do \
+	    $(DISPLAY_ANY) $(B)/test_console $(BUILDDIR)/bin/swm-wl/swm-wl \
+	    $(BUILDDIR)/bin/swm-console/swm-console $(B)/wl_testapp \
+	    $(B)/wl_test_client $(BUILDDIR)/bin/swm-wl/testkeys/swm-wl $$p \
+	    > $(B)/console-$$p.log 2>&1 & pids="$$pids $$!"; done; \
+	for p in $$pids; do wait $$p || rc=1; done; \
+	for p in stream gpu lock both programs connect menu; do echo "--- $$p"; \
+	    cat $(B)/console-$$p.log; done; exit $$rc
+	@echo ""
+
 # End-to-end tests — bus pipe only, headless, no GPU required.
 check-e2e: $(E2E_TESTS)
 	@echo "=== Running e2e tests ==="
@@ -4649,7 +4682,7 @@ clean:
 		$(B)/xdg-decoration-unstable-v1-client.h $(B)/xdg-decoration-unstable-v1-protocol.c
 	rm -rf $(COVER) $(B)/fuzz_check
 
-.PHONY: check-ta check-ta-root check-ta-pr check-ta-root-pr $(TA_CHECKS) $(TA_ROOT_CHECKS) netplace-vm check-months check-gfxvm-fuzz check-mon-flood check-tsan vmm-brk vmm-pcitest ada-probes measure-volume measure-files nested-handoff nested-sound check-build check-clean suite-trees appliance-tools check-keys check-session check-installer swmtool-test swmtool-nokey swmtool-proof check-seat check-root check-musl-vmm all check check-x11 check-wl check-e2e check-compositor-e2e check-x11-e2e check-container check-ns check-vm check-vm-cold check-backup-vm check-vm-dmabuf check-vm-switch check-vm-switch-nics check-sleep-resume check-power-off check-template-end check-stub check-hostboot kvm-tests fuzz fuzz-check cover bench-vnet bench-trunk clean
+.PHONY: check-ta check-ta-root check-ta-pr check-ta-root-pr $(TA_CHECKS) $(TA_ROOT_CHECKS) netplace-vm check-months check-gfxvm-fuzz check-mon-flood check-tsan vmm-brk vmm-pcitest ada-probes measure-volume measure-files nested-handoff nested-sound check-build check-clean suite-trees appliance-tools check-keys check-session check-installer swmtool-test swmtool-nokey swmtool-proof check-seat check-root check-musl-vmm all check check-x11 check-wl check-e2e check-console check-compositor-e2e check-x11-e2e check-container check-ns check-vm check-vm-cold check-backup-vm check-vm-dmabuf check-vm-switch check-vm-switch-nics check-sleep-resume check-power-off check-template-end check-stub check-hostboot kvm-tests fuzz fuzz-check cover bench-vnet bench-trunk clean
 
 # A recipe that fails leaves no target behind for the next make to trust.
 .DELETE_ON_ERROR:

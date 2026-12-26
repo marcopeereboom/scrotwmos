@@ -76,8 +76,11 @@
  * With -C RRGGBB it draws its own cursor, a flat square of that color,
  * so a screenshot shows whose cursor image is on the screen.
  *
+ * With -m it also says MOTION X Y, for each motion of the pointer, and
+ * MODS N, the modifiers that are down.
+ *
  * Usage: wl_testapp [-t title] [-a app_id] [-c RRGGBB] [-C RRGGBB]
- *                   [-g grid] [-p pattern] [-d ms] [-S sockpath]
+ *                   [-g grid] [-m] [-p pattern] [-d ms] [-S sockpath]
  *                   [-e "cmd[;cmd]"]
  */
 
@@ -471,6 +474,8 @@ kbd_key(void *data, struct wl_keyboard *kbd, uint32_t serial,
 	    name, key, mods);
 }
 
+static bool	say_motion;	/* -m */
+
 static void
 kbd_modifiers(void *data, struct wl_keyboard *kbd, uint32_t serial,
     uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
@@ -482,6 +487,8 @@ kbd_modifiers(void *data, struct wl_keyboard *kbd, uint32_t serial,
 	if (xkb_st != NULL)
 		xkb_state_update_mask(xkb_st, depressed, latched, locked,
 		    0, 0, group);
+	if (say_motion)
+		emit("MODS %u", depressed);
 }
 
 static void
@@ -591,8 +598,9 @@ ptr_motion(void *data, struct wl_pointer *p, uint32_t time,
 	(void)data;
 	(void)p;
 	(void)time;
-	(void)sx;
-	(void)sy;
+	if (say_motion)
+		emit("MOTION %d %d", wl_fixed_to_int(sx),
+		    wl_fixed_to_int(sy));
 }
 
 static void
@@ -1779,7 +1787,7 @@ main(int argc, char **argv)
 	memset(&stdin_lb, 0, sizeof(stdin_lb));
 	memset(&sock_lb, 0, sizeof(sock_lb));
 
-	while ((ch = getopt(argc, argv, "t:a:c:C:g:p:d:S:e:")) != -1) {
+	while ((ch = getopt(argc, argv, "t:a:c:C:g:mp:d:S:e:")) != -1) {
 		switch (ch) {
 		case 't':
 			win_title = optarg;
@@ -1793,6 +1801,9 @@ main(int argc, char **argv)
 				perror("strdup");
 				return (1);
 			}
+			break;
+		case 'm':
+			say_motion = true;
 			break;
 		case 'c':
 			base_color = (uint32_t)strtoul(optarg, NULL, 16) &

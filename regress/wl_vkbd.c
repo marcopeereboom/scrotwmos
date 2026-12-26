@@ -21,8 +21,10 @@
  * keyboard there before an event and typing after it has only a timer
  * to put between them.  This connects one virtual keyboard, says READY,
  * and types a key for each "key NAME" line on stdin (an xkb keysym name,
- * a press and a release), saying SENT NAME once the compositor has
- * answered.  EOF or "quit" disconnects the keyboard.
+ * a press and a release), saying WROTE NAME, and SENT NAME once the
+ * compositor has answered.  "press NAME" and "release NAME" do the one or the other.
+ * "mods N" says that the modifiers N (xkb mask) are down.
+ * EOF or "quit" disconnects the keyboard.
  *
  * Usage: wl_vkbd
  */
@@ -30,6 +32,7 @@
 #define _GNU_SOURCE	/* memfd_create */
 
 #include <err.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -102,6 +105,7 @@ main(void)
 	size_t				 len;
 	xkb_keysym_t			 sym;
 	int				 fd, kc;
+	bool				 down, up;
 
 	if ((display = wl_display_connect(NULL)) == NULL) {
 		fprintf(stderr, "wl_vkbd: cannot connect\n");
@@ -150,22 +154,39 @@ main(void)
 		line[strcspn(line, "\n")] = '\0';
 		if (strcmp(line, "quit") == 0)
 			break;
-		if (strncmp(line, "key ", 4) != 0) {
+		if (strncmp(line, "mods ", 5) == 0) {
+			zwp_virtual_keyboard_v1_modifiers(kbd,
+			    (uint32_t)atoi(line + 5), 0, 0, 0);
+			if (wl_display_roundtrip(display) == -1)
+				return (1);
+			printf("SENT mods\n");
+			fflush(stdout);
+			continue;
+		}
+		down = strncmp(line, "release ", 8) != 0;
+		up = strncmp(line, "press ", 6) != 0;
+		if (down && up && strncmp(line, "key ", 4) != 0) {
 			printf("ERR %s\n", line);
 			fflush(stdout);
 			continue;
 		}
-		name = line + 4;
+		name = strchr(line, ' ') + 1;
 		sym = xkb_keysym_from_name(name, XKB_KEYSYM_NO_FLAGS);
 		if (sym == XKB_KEY_NoSymbol || (kc = keycode_of(map, sym)) < 0) {
 			printf("ERR %s\n", name);
 			fflush(stdout);
 			continue;
 		}
-		zwp_virtual_keyboard_v1_key(kbd, (uint32_t)now_ms(), (uint32_t)kc,
-		    WL_KEYBOARD_KEY_STATE_PRESSED);
-		zwp_virtual_keyboard_v1_key(kbd, (uint32_t)now_ms(), (uint32_t)kc,
-		    WL_KEYBOARD_KEY_STATE_RELEASED);
+		if (down)
+			zwp_virtual_keyboard_v1_key(kbd, (uint32_t)now_ms(),
+			    (uint32_t)kc, WL_KEYBOARD_KEY_STATE_PRESSED);
+		if (up)
+			zwp_virtual_keyboard_v1_key(kbd, (uint32_t)now_ms(),
+			    (uint32_t)kc, WL_KEYBOARD_KEY_STATE_RELEASED);
+		if (wl_display_flush(display) != -1) {
+			printf("WROTE %s\n", name);
+			fflush(stdout);
+		}
 		if (wl_display_roundtrip(display) == -1) {
 			warnx("wl_vkbd: compositor gone after key %s", name);
 			return (1);

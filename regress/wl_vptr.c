@@ -21,8 +21,9 @@
  * button does needs it down across other input, so this connects one
  * virtual pointer, says READY, and for each "press" or "release" line
  * on stdin sends the left button so, saying SENT press|release once
- * the compositor has answered.  EOF or "quit" disconnects the pointer.
- * The pointer moves by another (wlrctl): the seat's button is one.
+ * the compositor has answered.  "move DX DY" moves it.  EOF or "quit"
+ * disconnects the pointer.  Another (wlrctl) may move it too: the
+ * seat's button is one.
  *
  * Usage: wl_vptr
  */
@@ -70,6 +71,7 @@ main(void)
 	struct wl_display		*display;
 	struct wl_registry		*registry;
 	struct zwlr_virtual_pointer_v1	*ptr;
+	int				 dx, dy;
 	char				 line[64];
 	uint32_t			 state;
 
@@ -97,6 +99,18 @@ main(void)
 		line[strcspn(line, "\n")] = '\0';
 		if (strcmp(line, "quit") == 0)
 			break;
+		if (strncmp(line, "move ", 5) == 0 &&
+		    sscanf(line + 5, "%d %d", &dx, &dy) == 2) {
+			zwlr_virtual_pointer_v1_motion(ptr,
+			    (uint32_t)now_ms(), wl_fixed_from_int(dx),
+			    wl_fixed_from_int(dy));
+			zwlr_virtual_pointer_v1_frame(ptr);
+			if (wl_display_roundtrip(display) == -1)
+				return (1);
+			printf("SENT move\n");
+			fflush(stdout);
+			continue;
+		}
 		if (strcmp(line, "press") == 0)
 			state = WL_POINTER_BUTTON_STATE_PRESSED;
 		else if (strcmp(line, "release") == 0)

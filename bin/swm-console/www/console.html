@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>swm-console</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+canvas { display: block; width: 100%; height: 100%; object-fit: contain; outline: none; }
+/* Over the picture: a middle click pastes only into a field. */
+textarea { position: fixed; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0;
+    outline: none; opacity: 0; resize: none; cursor: default; touch-action: none; }
+
+/* The menu, and the cover when no desktop is there. */
+body { --line: #0a8080; --hot: #e02020; --row: #0d2b2b; color: #e8e8e8;
+    font: 14px/20px "Terminus", "Terminus (TTF)", "DejaVu Sans Mono", monospace; }
+button { font: inherit; color: inherit; background: none; border: 0; text-align: left; cursor: pointer; }
+button:focus-visible { outline: 1px solid; outline-offset: -2px; }
+[hidden] { display: none !important; }
+#tab { position: fixed; top: 0; left: 50%; transform: translateX(-50%); width: 120px; height: 6px;
+    padding: 0; background: var(--line); outline: 1px solid #000; }
+#tab:hover { background: #0cc; }
+#menu { position: fixed; top: 0; left: 50%; transform: translateX(-50%); box-sizing: border-box;
+    width: min(420px, 100vw); max-height: 100vh; overflow-y: auto; background: #000;
+    border: 1px solid var(--line); border-top: 0; cursor: default; }
+#menu header { display: flex; justify-content: space-between; gap: 12px; padding: 8px 12px;
+    border-bottom: 1px solid var(--line); }
+#state, .item span { color: #9a9a9a; }
+.item { display: grid; grid-template-columns: 128px 1fr; width: 100%; padding: 7px 12px; }
+.item b { font-weight: normal; overflow-wrap: anywhere; }
+.item:hover:not(:disabled) { background: var(--row); }
+.item:disabled, .item:disabled span { color: #777; cursor: default; }
+.item[aria-current=true] { box-shadow: inset 3px 0 var(--hot); color: #e8e8e8; }
+.item[aria-current=true] span { color: #9a9a9a; }
+#menu hr { border: 0; border-top: 1px solid #174040; margin: 0; }
+#ask { padding: 10px 12px; border-top: 1px solid var(--hot); }
+.btn { border: 1px solid var(--line); padding: 4px 12px; margin: 10px 8px 0 0; }
+.btn:hover { background: var(--row); }
+#yes { border-color: var(--hot); }
+#yes:hover { background: #4a0b0b; }
+#gone { position: fixed; inset: 0; display: grid; place-items: center; text-align: center;
+    padding: 16px; background: #000; }
+</style>
+<canvas id="c"></canvas>
+<textarea id="t" autocomplete="off" spellcheck="false"></textarea>
+<button id="tab" aria-label="Menu" hidden></button>
+<nav id="menu" aria-label="swm-console" hidden>
+<header><strong id="who"></strong><span id="state"></span></header>
+<div id="list">
+<div id="desks"></div>
+<button class="item" id="new"><b>New desktop</b><span>empty, with no monitor</span></button>
+<hr>
+<button class="item" id="lock"><b>Lock</b><span>stay here, ask for the password</span></button>
+<button class="item" id="back"><b>Give back</b><span></span></button>
+<button class="item" id="full"><b>Fullscreen</b><span>more keys reach the desktop</span></button>
+<hr>
+<button class="item" id="end"><b>End desktop</b><span>close all its programs</span></button>
+</div>
+<div id="ask" hidden><div id="sure"></div>
+<button class="btn" id="yes">End desktop</button><button class="btn" id="no">Keep it</button></div>
+</nav>
+<div id="gone" tabindex="-1" hidden><div><p id="why" role="status"></p><div id="other"></div></div></div>
+<script>
+'use strict';
+/* KeyboardEvent.code to the evdev code. */
+const KEYS = {};
+[['Escape',1],['Minus',12],['Equal',13],['Backspace',14],['Tab',15],
+ ['BracketLeft',26],['BracketRight',27],['Enter',28],['ControlLeft',29],
+ ['Semicolon',39],['Quote',40],['Backquote',41],['ShiftLeft',42],
+ ['Backslash',43],['Comma',51],['Period',52],['Slash',53],['ShiftRight',54],
+ ['NumpadMultiply',55],['AltLeft',56],['Space',57],['CapsLock',58],
+ ['NumLock',69],['ScrollLock',70],['NumpadSubtract',74],['NumpadAdd',78],
+ ['NumpadDecimal',83],['IntlBackslash',86],['F11',87],['F12',88],
+ ['NumpadEnter',96],['ControlRight',97],['NumpadDivide',98],
+ ['PrintScreen',99],['AltRight',100],['Home',102],['ArrowUp',103],
+ ['PageUp',104],['ArrowLeft',105],['ArrowRight',106],['End',107],
+ ['ArrowDown',108],['PageDown',109],['Insert',110],['Delete',111],
+ ['Pause',119],['MetaLeft',125],['MetaRight',126],['ContextMenu',127]]
+    .forEach(([k, v]) => KEYS[k] = v);
+[...'1234567890'].forEach((k, i) => KEYS['Digit' + k] = 2 + i);
+[...'QWERTYUIOP'].forEach((k, i) => KEYS['Key' + k] = 16 + i);
+[...'ASDFGHJKL'].forEach((k, i) => KEYS['Key' + k] = 30 + i);
+[...'ZXCVBNM'].forEach((k, i) => KEYS['Key' + k] = 44 + i);
+for (let i = 1; i <= 10; i++) KEYS['F' + i] = 58 + i;
+[...'789'].forEach((k, i) => KEYS['Numpad' + k] = 71 + i);
+[...'456'].forEach((k, i) => KEYS['Numpad' + k] = 75 + i);
+[...'1230'].forEach((k, i) => KEYS['Numpad' + k] = 79 + i);
+
+const c = document.getElementById('c');
+const field = document.getElementById('t');
+const g = c.getContext('2d', { alpha: false, desynchronized: true });
+let ws = null;
+
+/* Input waits here while the page reads the local clipboard. */
+let held = null;
+function post(buf, now) {
+	if (ws === null || ws.readyState !== 1)
+		return;
+	if (held !== null && !now)
+		held.push(buf);
+	else
+		ws.send(buf);
+}
+const text = (t, s) => new TextEncoder().encode(t + s);
+
+function send(t, a, b) {
+	const v = new DataView(new ArrayBuffer(5));
+	v.setUint8(0, t.charCodeAt(0));
+	v.setUint16(1, a & 0xffff, true);
+	v.setUint16(3, b & 0xffff, true);
+	post(v.buffer, t === 'a');
+}
+
+/*
+ * H.264, one frame in and one out: the server sends no frame that waits
+ * for a later one.  A decoder that fails or stalls starts again, from a
+ * key frame that the server sends for 'v'; after three in a row the page
+ * takes JPEG.  The frames that were on their way before that key frame
+ * are of no use, and are no failures: the server sends their tiles again.
+ */
+let decoder = null, codec = '', due = null, failed = 0;
+let h264 = false, waits = false;	/* asked for; for its key frame */
+function lost() {
+	if (decoder !== null && decoder.state !== 'closed')
+		decoder.close();
+	decoder = null;
+	waits = true;
+	send('v', h264 ? 1 : 0, 1);
+}
+const COLOR = { primaries: 'bt709', transfer: 'iec61966-2-1',
+    matrix: 'smpte170m', fullRange: true };
+function answer(f) {
+	if (due === null) {
+		if (f)
+			f.close();
+		return;
+	}
+	const d = due;
+	due = null;
+	d(f);
+}
+function decode(data, key) {
+	if (key) {
+		let i = 0;	/* the SPS: its profile and level */
+		while (i < data.length && (data[i] !== 0 || data[i + 1] !== 0 ||
+		    data[i + 2] !== 1 || (data[i + 3] & 31) !== 7))
+			i++;
+		const name = 'avc1.' + [...data.subarray(i + 4, i + 7)].map(
+		    x => x.toString(16).padStart(2, '0')).join('');
+		if (decoder === null || decoder.state !== 'configured' ||
+		    name !== codec) {
+			if (decoder !== null && decoder.state !== 'closed')
+				decoder.close();
+			decoder = new VideoDecoder({ output: answer,
+			    error: e => {
+				console.warn('swm-console:', e.message);
+				answer(null);
+			    } });
+			decoder.configure({ codec: name,
+			    optimizeForLatency: true, colorSpace: COLOR });
+			codec = name;
+		}
+	}
+	if (decoder === null || decoder.state !== 'configured')
+		return Promise.resolve(null);
+	return new Promise(done => {
+		const t = setTimeout(() => answer(null), 1000);
+		due = f => { clearTimeout(t); done(f); };
+		try {
+			decoder.decode(new EncodedVideoChunk({
+			    type: key ? 'key' : 'delta',
+			    timestamp: performance.now() * 1000, data }));
+		} catch (e) {
+			console.warn('swm-console:', e.message);
+			answer(null);
+		}
+	});
+}
+function video() {
+	if (!window.VideoDecoder)
+		return;
+	VideoDecoder.isConfigSupported({ codec: 'avc1.42c033',
+	    optimizeForLatency: true }).then(r => {
+		h264 = r.supported;
+		if (h264)
+			send('v', 1, 0);
+	}, () => {});
+}
+
+async function paint(buf) {
+	const v = new DataView(buf), n = v.getUint16(2, true);
+	const w = v.getUint16(8, true), h = v.getUint16(10, true);
+	const body = new Uint8Array(buf, 12 + n * 8);
+	/* The decode comes first, so a new size shows no empty canvas. */
+	const size = () => {
+		if (c.width !== w || c.height !== h) {
+			c.width = w;
+			c.height = h;
+			fit();
+		}
+	};
+	const rect = i => [0, 2, 4, 6].map(o => v.getUint16(12 + i * 8 + o, true));
+
+	if (v.getUint8(0) === 2) {
+		const key = v.getUint8(1) === 1;
+		if (key)
+			waits = false;
+		const f = waits ? null : await decode(body, key);
+		if (f !== null) {
+			size();
+			/* Drawn once: each draw converts the whole frame. */
+			g.save();
+			g.beginPath();
+			for (let i = 0; i < n; i++)
+				g.rect(...rect(i));
+			g.clip();
+			g.drawImage(f, 0, 0);
+			g.restore();
+			f.close();
+			failed = 0;
+		} else if (!waits && ws !== null) {
+			h264 = ++failed < 3;
+			lost();
+		}
+	} else if (v.getUint8(0) === 1) {
+		const [x, y] = rect(0);
+		const b = await createImageBitmap(
+		    new Blob([body], { type: 'image/jpeg' }));
+		size();
+		g.drawImage(b, x, y);
+		b.close();
+	} else {
+		const px = new Uint8ClampedArray(await new Response(
+		    new Blob([body]).stream().pipeThrough(
+		    new DecompressionStream('deflate'))).arrayBuffer());
+		size();
+		for (let i = 0, off = 0; i < n; i++) {
+			const [x, y, rw, rh] = rect(i), len = rw * rh * 4;
+			g.putImageData(new ImageData(
+			    px.subarray(off, off + len), rw, rh), x, y);
+			off += len;
+		}
+	}
+}
+/* Each frame is answered: without that the server sends no more. */
+async function show(buf, from) {
+	const v = new DataView(buf);
+	if (ws !== from || buf.byteLength < 12)
+		return;
+	try {
+		await paint(buf);
+	} catch (e) {
+		console.warn('swm-console:', e.message);
+		if (ws === from)
+			lost();
+	}
+	if (ws === from)
+		send('a', v.getUint16(4, true), v.getUint16(6, true));
+}
+
+/*
+ * The page's size in the device's pixels, asked of the server once it
+ * holds still.  An output of just that size is shown pixel for pixel;
+ * any other fits the page.
+ */
+let page = [0, 0], timer = 0;
+function fit() {
+	const same = c.width === page[0] && c.height === page[1];
+	c.style.width = same ? c.width / devicePixelRatio + 'px' : '';
+	c.style.height = same ? c.height / devicePixelRatio + 'px' : '';
+}
+function ask() {
+	if (page[0] !== 0)
+		send('s', page[0], page[1]);
+}
+const watch = new ResizeObserver(es => {
+	const e = es[es.length - 1], b = e.devicePixelContentBoxSize;
+	const q = [e.contentRect.width, e.contentRect.height].map(
+	    x => Math.round(x * devicePixelRatio));
+	const x = b ? [b[0].inlineSize, b[0].blockSize] : q;
+	/* The box is exact, but an emulated density is not in it. */
+	page = x.every((v, i) => Math.abs(v - q[i]) <= 1) ? x : q;
+	fit();
+	clearTimeout(timer);
+	timer = setTimeout(ask, 150);
+});
+try {
+	watch.observe(document.documentElement,
+	    { box: 'device-pixel-content-box' });
+} catch (e) {
+	watch.observe(document.documentElement);
+}
+
+/*
+ * The server goes to another desktop, or to none, by a new start: it then
+ * closes the connection, and the page makes the next one.  A page that got
+ * nothing was refused, for another one has the desktop: it does not try.
+ */
+const RETRY_MS = 300, GIVE_UP_MS = 20000;
+/* One at a time, in order: a decode is asynchronous. */
+let last = Promise.resolve();
+let since = 0;		/* when the connection went; 0: it is there */
+function connect() {
+	const s = new WebSocket(
+	    `ws://${location.host}/?t=${location.hash.slice(1)}`, 'screen');
+	let had = false;
+	s.binaryType = 'arraybuffer';
+	s.onopen = () => { ws = s; video(); ask(); };
+	s.onmessage = ev => {
+		const t = new Uint8Array(ev.data, 0, 1)[0];
+		const str = () => new TextDecoder().decode(
+		    new Uint8Array(ev.data, 1));
+		had = true;
+		since = 0;
+		if (t === 4) {
+			menu(str());
+			return;
+		}
+		if (!$('gone').hidden) {	/* no menu: a mirror */
+			$('gone').hidden = true;
+			field.focus();
+		}
+		if (t === 3)
+			take(str());
+		else
+			last = last.then(() => show(ev.data, s));
+	};
+	s.onclose = () => {
+		const first = since === 0;
+		ws = null;
+		if (first && !had) {
+			gone('The desktop does not take this page. If ' +
+			    'another page has it, close that one and load ' +
+			    'this one again. Else the URL is an old one.');
+			return;
+		}
+		if (first) {
+			since = performance.now();
+			if (decoder !== null && decoder.state !== 'closed')
+				decoder.close();
+			decoder = null;
+			answer(null);
+			waits = false;
+			failed = 0;
+			down = 0;
+			mods.clear();
+			release();
+			g.clearRect(0, 0, c.width, c.height);
+			close_menu();
+			gone('Wait for the desktop.');
+			/* A try can hang, with nobody behind a tunnel. */
+			const t = since;
+			setTimeout(() => {
+				if (since === t)
+					gone('swm-console ended. Start it ' +
+					    'again, and open its new URL.');
+			}, GIVE_UP_MS);
+		}
+		if (performance.now() - since < GIVE_UP_MS)
+			setTimeout(connect, RETRY_MS);
+	};
+}
+
+/*
+ * The local text goes to the desktop only at a paste, and only when it is
+ * not what the page gave last: then the desktop's own selection is newer.
+ */
+let given = null;
+const primary = /Linux/.test(navigator.platform);
+function give(s) {
+	if (s === '' || s === given)
+		return;
+	const b = text('c', s);
+	if (b.length > 1 << 20) {
+		console.warn('swm-console: the text is too long to paste');
+		return;
+	}
+	given = s;
+	post(b, true);
+}
+/*
+ * The desktop's new text goes to the local clipboard.  A browser may take
+ * it only with the page in focus, or only at the user's input: then it
+ * waits for that.
+ */
+let taken = null, stored = Promise.resolve();
+function store() {
+	const s = taken;
+	if (s === null || !navigator.clipboard)
+		return;
+	stored = navigator.clipboard.writeText(s).then(() => {
+		given = s;
+		if (taken === s)
+			taken = null;
+	}, () => {});
+}
+function take(s) {
+	taken = s;
+	store();
+	/* Firefox makes it the local selection too, for a middle click. */
+	if (primary && document.activeElement === field) {
+		field.value = s;
+		document.execCommand('selectAll');
+		field.value = '';
+	}
+}
+['keydown', 'pointerdown', 'pointerup', 'focus'].forEach(
+    t => addEventListener(t, store, true));
+function release() {
+	const q = held || [];
+	held = null;
+	middle = false;
+	q.forEach(b => post(b));
+}
+async function local() {
+	if (held !== null || !navigator.clipboard ||
+	    !navigator.clipboard.readText)
+		return;
+	held = [];
+	try {
+		/* A browser may never answer a write. */
+		await Promise.race([stored,
+		    new Promise(r => setTimeout(r, 300))]);
+		give(await navigator.clipboard.readText());
+	} catch (e) {
+		console.warn('swm-console: no local clipboard:', e.message);
+	}
+	release();
+}
+
+/* The browser's own paste: it gives the text in a paste event. */
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+const pastes = ev => ev.code === 'KeyV' && !ev.altKey &&
+    (mac && ev.metaKey || ev.ctrlKey && ev.shiftKey);
+const mods = new Set();		/* the modifiers that are held */
+let escape = false;		/* its press closed the menu */
+function key(ev, down) {
+	const k = KEYS[ev.code];
+	if (!$('gone').hidden)		/* its buttons have the keys */
+		return;
+	if (ev.code === 'Escape' && (down ? !$('menu').hidden : escape)) {
+		ev.preventDefault();
+		escape = down === 1;
+		close_menu();
+		return;
+	}
+	if (pastes(ev))
+		return;
+	ev.preventDefault();
+	if (k === undefined || ev.repeat)
+		return;
+	/* The desktop's paste key, Mod+V: its middle click. */
+	if (down && ev.code === 'KeyV' && ev.altKey && !ev.ctrlKey)
+		local();
+	if (/^(Control|Shift|Alt|Meta)/.test(ev.code)) {
+		if (down)
+			mods.add(k);
+		else
+			mods.delete(k);
+	}
+	send('k', k, down);
+	/* A Mac tells no release of a key that is let go under Command. */
+	if (mac && down && ev.metaKey && !mods.has(k))
+		send('k', k, 0);
+}
+addEventListener('keydown', ev => key(ev, 1));
+addEventListener('keyup', ev => key(ev, 0));
+addEventListener('blur', () => { mods.clear(); post(text('u', '')); });
+let middle = false;	/* a middle click waits for its paste event */
+addEventListener('paste', ev => {
+	ev.preventDefault();
+	const s = ev.clipboardData.getData('text/plain');
+	if (middle) {
+		give(s);
+		return;
+	}
+	given = null;
+	give(s);
+	post(text('u', ''));
+	const chord = [KEYS.ControlLeft, KEYS.ShiftLeft, KEYS.KeyV];
+	chord.forEach(k => send('k', k, 1));
+	chord.reverse().forEach(k => send('k', k, 0));
+	mods.forEach(k => send('k', k, 1));	/* the hand is still on them */
+});
+addEventListener('beforeinput', ev => ev.preventDefault());
+
+/* The canvas keeps the output's shape: the image's box inside it. */
+let pos = null;
+function move(ev) {
+	const s = Math.min(c.clientWidth / c.width, c.clientHeight / c.height);
+	const x = (ev.clientX - (c.clientWidth - c.width * s) / 2) / s / c.width;
+	const y = (ev.clientY - (c.clientHeight - c.height * s) / 2) / s / c.height;
+	const q = f => Math.round(Math.max(0, Math.min(1, f)) * 65535);
+	if (pos === null)
+		requestAnimationFrame(flush);
+	pos = [q(x), q(y)];
+}
+function flush() {
+	if (pos !== null)
+		send('m', ...pos);
+	pos = null;
+}
+/*
+ * On Linux a middle click gives the page the local selection, in a paste
+ * event at the button's release.  The click waits for it, with no key
+ * held: a window manager's paste key sends such a click with its modifier
+ * still down.
+ */
+let down = 0;		/* the buttons that the desktop has down, as ev.buttons */
+/* Only the first button down and the last one up have events of their own. */
+function buttons(ev, now) {
+	const was = down;
+	if (now === was)
+		return;
+	flush();
+	down = now;
+	[[0, 1], [1, 4], [2, 2]].forEach(([button, bit]) => {
+		if ((now & bit) === (was & bit))
+			return;
+		if (button === 1 && now & bit && primary && held === null) {
+			middle = true;
+			held = [];
+			post(text('u', ''));
+		}
+		send('b', button, now & bit ? 1 : 0);
+		if (button === 1 && !(now & bit) && middle)
+			setTimeout(release, 20);
+	});
+}
+field.addEventListener('pointermove', ev => {
+	move(ev);
+	buttons(ev, ev.buttons);
+});
+field.addEventListener('pointerdown', ev => {
+	field.focus();
+	field.setPointerCapture(ev.pointerId);
+	move(ev);
+	buttons(ev, ev.buttons);
+});
+field.addEventListener('pointerup', ev => buttons(ev, ev.buttons));
+field.addEventListener('pointercancel', ev => buttons(ev, 0));
+field.addEventListener('contextmenu', ev => ev.preventDefault());
+/* An eighth of the pixels; what is less than one waits for the next. */
+const rest = [0, 0];
+function wheel(axis, d) {
+	if (d * rest[axis] < 0)
+		rest[axis] = 0;
+	rest[axis] += Math.max(-120, Math.min(120, d)) / 8;
+	const n = Math.trunc(rest[axis]);
+	rest[axis] -= n;
+	if (n !== 0)
+		send('w', axis, n);
+}
+field.addEventListener('wheel', ev => {
+	ev.preventDefault();
+	wheel(0, ev.deltaY);
+	wheel(1, ev.deltaX);
+}, { passive: false });
+/* Fullscreen gives the page the browser's own keys, where it may. */
+async function full() {
+	try {
+		if (document.fullscreenElement) {
+			await document.exitFullscreen();
+			return;
+		}
+		await document.documentElement.requestFullscreen();
+		if (navigator.keyboard && navigator.keyboard.lock)
+			await navigator.keyboard.lock();
+	} catch (e) {
+		console.warn('swm-console: no fullscreen:', e.message);
+	}
+}
+/* The item says what it does; with no fullscreen here, nothing. */
+function full_item() {
+	const on = document.fullscreenElement;
+	$('full').disabled = !document.documentElement.requestFullscreen;
+	$('full').firstChild.textContent = on ? 'Leave full' : 'Fullscreen';
+	$('full').lastChild.textContent = $('full').disabled ?
+	    'this browser has none' : on ? 'back to the window' :
+	    'more keys reach the desktop';
+}
+document.addEventListener('fullscreenchange', () => full_item());
+field.addEventListener('dblclick', ev => {
+	if (ev.ctrlKey && !document.fullscreenElement)
+		full();
+});
+
+/*
+ * The menu.  The server says what it shows, and refuses what a locked
+ * desktop does not allow; the page only shows that.
+ */
+const $ = id => document.getElementById(id);
+let m = { is: [] };
+const order = s => post(text('d', s));
+function item(name, what, now) {
+	const e = document.createElement('button');
+	const b = document.createElement('b');
+	const s = document.createElement('span');
+	e.className = 'item';
+	b.textContent = name;
+	s.textContent = what;
+	e.append(b, s);
+	e.setAttribute('aria-current', now);
+	return e;
+}
+function button(name, f) {
+	const e = document.createElement('button');
+	e.className = 'btn';
+	e.textContent = name;
+	e.onclick = f;
+	return e;
+}
+function gone(why, ...buttons) {
+	$('why').textContent = why;
+	$('other').replaceChildren(...buttons);
+	$('gone').hidden = false;
+	$('tab').hidden = true;
+	document.title = 'swm-console';
+	/* No button: a key that is typed for the desktop would press it. */
+	$('gone').focus();
+}
+function menu(str) {
+	m = { is: [] };
+	str.trim().split('\n').forEach(l => {
+		const [k, v] = l.split('\t');
+		if (k === 'is')
+			m.is.push(v);
+		else
+			m[k] = v;
+	});
+	document.title = `${m.desk} on ${m.who}`;
+	if (m.away) {
+		gone({ back: `${m.desk} is on its monitors again, and it is locked.`,
+		    open: `${m.desk} is on its monitors again. It is not locked: ` +
+		    'it has no lock program.',
+		    taken: `Another browser took ${m.desk}.`,
+		    ended: `${m.desk} ended.`,
+		    failed: `${m.desk} did not start, or is gone. ` +
+		    'swm-console printed the reason.' }[m.away],
+		    ...m.is.map(d => button('Take over ' + d,
+		    () => order('go ' + d))),
+		    button('New desktop', () => order('new')));
+		return;
+	}
+	if (!$('gone').hidden) {
+		$('gone').hidden = true;
+		field.focus();
+	}
+	const shut = m.locked === '1', monitor = m.monitor === '1';
+	$('tab').hidden = !$('menu').hidden;
+	$('who').textContent = m.who;
+	$('state').textContent = m.desk + (m.old === '1' ? ', an old swm-wl' : shut ? ', locked' :
+	    monitor ? ', remote' : ', no monitor');
+	const here = item(m.desk, 'shown here', true);
+	here.disabled = true;
+	$('desks').replaceChildren(here,
+	    ...m.is.filter(d => d !== m.desk).map(d => {
+		const e = item(d, 'take over; it locks first', false);
+		e.disabled = shut;
+		e.onclick = () => order('go ' + d);
+		return e;
+	    }));
+	const can = m.lock === '1';
+	$('new').disabled = $('end').disabled = shut;
+	$('lock').disabled = shut || !can;
+	$('lock').lastChild.textContent = can ?
+	    'stay here, ask for the password' : 'there is no lock program';
+	$('back').disabled = !monitor;
+	$('back').lastChild.textContent = monitor ?
+	    (can ? 'lock, and ' : '') + 'show it on the monitors' : 'this one has no monitor';
+	if (shut)
+		no();
+	const n = Number(m.windows);
+	$('sure').textContent = `End ${m.desk}` + (n === 0 ? '?' :
+	    ` and close its ${n} window${n === 1 ? '' : 's'}? ` +
+	    'Text that is not saved is lost.');
+}
+function no() {
+	$('ask').hidden = true;
+	$('list').hidden = false;
+}
+function open_menu() {
+	if ($('tab').hidden)
+		return;
+	order('menu');
+	no();
+	$('menu').hidden = false;
+	$('tab').hidden = true;
+}
+function close_menu() {
+	if ($('menu').hidden)
+		return;
+	$('menu').hidden = true;
+	$('tab').hidden = false;
+	field.focus();
+}
+let hover = 0;
+$('tab').onpointerenter = () => { hover = setTimeout(open_menu, 150); };
+$('tab').onpointerleave = () => clearTimeout(hover);
+$('tab').onclick = open_menu;
+/* The question stays: only an answer or Escape ends it. */
+$('menu').onpointerleave = ev => {
+	if ($('ask').hidden && ev.pointerType === 'mouse')
+		close_menu();
+};
+/* The desktop keeps the page's focus. */
+$('menu').onpointerdown = ev => ev.preventDefault();
+$('menu').onmousedown = ev => ev.preventDefault();
+$('new').onclick = () => order('new');
+$('lock').onclick = () => { order('lock'); close_menu(); };
+$('back').onclick = () => order('back');
+$('full').onclick = () => { full(); close_menu(); };
+$('end').onclick = () => { $('list').hidden = true; $('ask').hidden = false; };
+$('no').onclick = no;
+$('yes').onclick = () => { order('end'); close_menu(); };
+/* A new URL in this tab has only a new token: no browser loads that. */
+addEventListener('hashchange', () => location.reload());
+full_item();
+gone('Wait for the desktop.');
+connect();
+</script>

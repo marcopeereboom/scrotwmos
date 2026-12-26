@@ -32,11 +32,15 @@
  * leaves as a crashed locker does and the session stays locked.  With
  * -w it draws its surface only when a line comes on stdin, and says
  * DRAWN: a slow locker, whose surface maps well after the lock is up,
- * at the moment the test chooses.
+ * at the moment the test chooses.  With -k code it covers every output,
+ * those that come later too, and that key is its password: it unlocks.
+ * After a SIGUSR1 that password's check is slow: it says HELD, and stops
+ * itself until a SIGCONT.  ASKED says that the unlock is on its way.
  */
 
 #include <errno.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,6 +60,9 @@ static struct wl_output			*output;
 static struct wl_pointer		*ptr;	/* while the seat has one */
 static int				 finished;
 static int				 draw_on_cue;	/* -w */
+static uint32_t				 pass_key;	/* -k: evdev */
+static int				 passed;
+static volatile sig_atomic_t		 hold;		/* SIGUSR1 */
 static struct wl_surface		*pending_surf;	/* drawn on cue */
 static uint32_t				 pending_w, pending_h;
 
@@ -148,8 +155,11 @@ static void
 kb_key(void *d, struct wl_keyboard *k, uint32_t serial, uint32_t t,
     uint32_t key, uint32_t state)
 {
-	(void)d; (void)k; (void)serial; (void)t; (void)state;
+	(void)d; (void)k; (void)serial; (void)t;
 	say("KEY %u", key);
+	if (pass_key != 0 && key == pass_key &&
+	    state == WL_KEYBOARD_KEY_STATE_PRESSED)
+		passed = 1;
 }
 
 static void
@@ -353,6 +363,34 @@ static const struct ext_session_lock_v1_listener lock_listener = {
 	.finished = lock_finished,
 };
 
+/* The covers, each by the name of its output's global. */
+static struct {
+	uint32_t				 name;
+	struct wl_surface			*surf;
+	struct ext_session_lock_surface_v1	*ls;
+} covers[8];
+static uint32_t	output_name;
+
+static void
+cover(struct wl_output *o, uint32_t name)
+{
+	struct ext_session_lock_surface_v1	*ls;
+	struct wl_surface			*surf;
+	size_t					 i;
+
+	surf = wl_compositor_create_surface(compositor);
+	ls = ext_session_lock_v1_get_lock_surface(lock_obj, surf, o);
+	ext_session_lock_surface_v1_add_listener(ls, &lock_surface_listener,
+	    surf);
+	for (i = 0; i < sizeof(covers) / sizeof(*covers); i++)
+		if (covers[i].surf == NULL) {
+			covers[i].name = name;
+			covers[i].surf = surf;
+			covers[i].ls = ls;
+			break;
+		}
+}
+
 static void
 registry_global(void *data, struct wl_registry *reg, uint32_t name,
     const char *iface, uint32_t version)
@@ -367,19 +405,32 @@ registry_global(void *data, struct wl_registry *reg, uint32_t name,
 	else if (strcmp(iface, wl_seat_interface.name) == 0)
 		wl_seat = wl_registry_bind(reg, name, &wl_seat_interface, 5);
 	else if (strcmp(iface, wl_output_interface.name) == 0) {
-		if (output == NULL)
+		if (output == NULL) {
+			output_name = name;
 			output = wl_registry_bind(reg, name,
 			    &wl_output_interface, 2);
+		} else if (pass_key != 0 && lock_obj != NULL)
+			cover(wl_registry_bind(reg, name,
+			    &wl_output_interface, 2), name);
 	} else if (strcmp(iface,
 	    ext_session_lock_manager_v1_interface.name) == 0)
 		lock_mgr = wl_registry_bind(reg, name,
 		    &ext_session_lock_manager_v1_interface, 1);
 }
 
+/* An output goes, and its cover with it, as swaylock's does. */
 static void
 registry_remove(void *data, struct wl_registry *reg, uint32_t name)
 {
-	(void)data; (void)reg; (void)name;
+	size_t	i;
+
+	(void)data; (void)reg;
+	for (i = 0; i < sizeof(covers) / sizeof(*covers); i++)
+		if (covers[i].surf != NULL && covers[i].name == name) {
+			ext_session_lock_surface_v1_destroy(covers[i].ls);
+			wl_surface_destroy(covers[i].surf);
+			covers[i].surf = NULL;
+		}
 }
 
 static const struct wl_registry_listener registry_listener = {
@@ -387,21 +438,30 @@ static const struct wl_registry_listener registry_listener = {
 	.global_remove = registry_remove,
 };
 
+static void
+on_hold(int sig)
+{
+	(void)sig;
+	hold = 1;
+}
+
 int
 main(int argc, char *argv[])
 {
 	struct wl_display			*display;
 	struct wl_registry			*registry;
-	struct wl_surface			*surface;
-	struct ext_session_lock_surface_v1	*lock_surface;
 	struct wl_keyboard			*kb;
 	int					 duration_ms = 8000, ch;
 	int					 unlock = 0;
 
-	while ((ch = getopt(argc, argv, "d:uw")) != -1) {
+	while ((ch = getopt(argc, argv, "d:k:uw")) != -1) {
 		switch (ch) {
 		case 'd':
 			duration_ms = atoi(optarg);
+			break;
+		case 'k':
+			pass_key = (uint32_t)atoi(optarg);
+			unlock = 1;
 			break;
 		case 'w':
 			draw_on_cue = 1;
@@ -411,11 +471,12 @@ main(int argc, char *argv[])
 			break;
 		default:
 			fprintf(stderr,
-			    "usage: wl_lock_client [-uw] [-d ms]\n");
+			    "usage: wl_lock_client [-uw] [-d ms] [-k code]\n");
 			return (1);
 		}
 	}
 
+	signal(SIGUSR1, on_hold);
 	display = wl_display_connect(NULL);
 	if (display == NULL) {
 		fprintf(stderr, "cannot connect to wayland display\n");
@@ -442,14 +503,10 @@ main(int argc, char *argv[])
 	lock_obj = ext_session_lock_manager_v1_lock(lock_mgr);
 	ext_session_lock_v1_add_listener(lock_obj, &lock_listener, NULL);
 
-	surface = wl_compositor_create_surface(compositor);
-	lock_surface = ext_session_lock_v1_get_lock_surface(lock_obj,
-	    surface, output);
-	ext_session_lock_surface_v1_add_listener(lock_surface,
-	    &lock_surface_listener, surface);
+	cover(output, output_name);
 	wl_display_roundtrip(display);
 
-	while (!finished && duration_ms > 0) {
+	while (!finished && !passed && duration_ms > 0) {
 		if (wl_display_dispatch_pending(display) < 0)
 			break;
 		if (wl_display_flush(display) < 0 && errno != EAGAIN)
@@ -468,7 +525,13 @@ main(int argc, char *argv[])
 	}
 
 	if (unlock && !finished) {
+		if (passed && hold) {
+			say("HELD");
+			raise(SIGSTOP);
+		}
 		ext_session_lock_v1_unlock_and_destroy(lock_obj);
+		if (wl_display_flush(display) != -1)
+			say("ASKED");
 		/* Only an answer says it took: a dead compositor says none. */
 		if (wl_display_roundtrip(display) != -1)
 			say("UNLOCKED");

@@ -1,0 +1,600 @@
+.\" Copyright (c) 2026 Marco Peereboom <marco@peereboom.us>
+.\"
+.\" Permission to use, copy, modify, and distribute this software for any
+.\" purpose with or without fee is hereby granted, provided that the above
+.\" copyright notice and this permission notice appear in all copies.
+.\"
+.\" THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+.\" WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+.\" MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+.\" ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+.\" WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+.\" ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+.\" OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+.\"
+.Dd $Mdocdate: December 26 2026 $
+.Dt SWM-CONSOLE 1
+.Os
+.Sh NAME
+.Nm swm-console
+.Nd a Wayland desktop in a web browser
+.Sh SYNOPSIS
+.Nm swm-console
+.Op Fl v
+.Op Fl p Ar port
+.Nm swm-console
+.Op Fl uv
+.Op Fl p Ar port
+.Cm new
+.Op Ar argument ...
+.Nm swm-console
+.Op Fl uv
+.Op Fl p Ar port
+.Cm attach
+.Op Ar desktop
+.Nm swm-console
+.Op Fl v
+.Op Fl p Ar port
+.Cm connect
+.Oo Ar user Ns @ Oc Ns Ar host
+.Op Cm attach Oo Ar desktop Oc | Cm new Op Ar argument ...
+.Nm swm-console
+.Cm detach
+.Op Ar desktop
+.Nm swm-console
+.Cm ls
+.Sh DESCRIPTION
+.Nm
+shows the first output of a running Wayland compositor on a web page,
+and gives the compositor the page's keys, pointer, and text.
+It is a client of the compositor.
+The desktop stays when
+.Nm
+stops or the browser disconnects.
+.Pp
+It does for a desktop what
+.Xr tmux 1
+does for a terminal.
+The desktop and its programs run on one machine.
+A person leaves the monitors, takes the desktop over in a browser on
+another machine, and later gives it back.
+The programs do not stop.
+They can get a new window size.
+Three programs do the work:
+.Bl -bullet -compact
+.It
+.Xr swm-wl 1
+has the desktop, moves it off its monitors and back, and locks it.
+.It
+.Nm
+runs on the same machine, and connects the desktop to one page.
+.It
+.Xr ssh 1
+connects the browser to
+.Nm
+from another machine, and has the encryption and the login.
+.El
+.Pp
+With no command,
+.Nm
+shows the desktop where it is, so a monitor shows it too.
+The commands are for
+.Xr swm-wl 1 ,
+whose desktop can leave its monitors:
+.Bl -tag -width Ds
+.It Cm new Op Ar argument ...
+Start
+.Xr swm-wl 1
+with no monitor, and show its desktop.
+The program comes from the
+.Ev PATH .
+It gets the arguments, such as
+.Fl f Ar file .
+The desktop stays when
+.Nm
+stops.
+Its quit key, its menu or a signal ends it.
+It has no monitor, so
+.Cm detach
+does not move it.
+.It Cm attach Op Ar desktop
+Move the desktop to a virtual output, and show it.
+A desktop that is on this output is remote.
+Its monitors go off.
+The windows stay as they are.
+The workspaces of the other monitors wait, and the workspace keys reach
+them.
+.It Cm connect Oo Ar user Ns @ Oc Ns Ar host Op Ar command
+Show a desktop of the machine
+.Ar host
+in the browser of this one.
+The command there is
+.Cm attach
+or
+.Cm new ,
+with its arguments.
+The default is
+.Cm attach .
+See
+.Sx Another machine .
+.It Cm detach Op Ar desktop
+Lock the desktop, and move it back to its monitors.
+Each monitor gets the mode that it had.
+The
+.Nm
+that shows the desktop stops.
+.It Cm ls
+Print each desktop, and the outputs that it is on.
+The virtual output is
+.Li remote .
+.El
+.Pp
+The name of a desktop is the name of its Wayland socket, such as
+.Li wayland-1 .
+Without a name, it is the one of
+.Ev WAYLAND_DISPLAY ,
+or the only one there is.
+.Pp
+The compositor must have wlr-screencopy, the virtual keyboard, and the
+wlr virtual pointer, as
+.Xr swm-wl 1
+does.
+It needs wlr-output-management for the page to set the size, and
+wlr-data-control for text to go in or out.
+.Pp
+At start,
+.Nm
+prints the URL of the page.
+The part after the
+.Ql #
+is a token, new at each start.
+A browser does not send that part when it gets the page.
+The page sends the token when it opens its WebSocket, and
+.Nm
+refuses a WebSocket without it.
+.Pp
+.Nm
+listens on the loopback interface alone.
+The WebSocket must name
+.Li localhost
+or
+.Li 127.0.0.1
+with the port of
+.Nm
+as its Host, and
+.Li http://
+and that Host as its Origin.
+To use the page from another machine, use
+.Cm connect
+or a port that
+.Xr ssh 1
+forwards.
+.Pp
+One browser at a time has the desktop.
+.Nm
+refuses a second.
+When the browser disconnects,
+.Nm
+releases the keys that it held down.
+It then accepts the next browser.
+.Pp
+The options are as follows:
+.Bl -tag -width Ds
+.It Fl p Ar port
+Listen on TCP
+.Ar port ,
+1 to 65535.
+The default is 8090.
+With
+.Cm connect ,
+it is the port here, and the default is a free one.
+.It Fl u
+For
+.Cm connect :
+listen on a socket in
+.Ev XDG_RUNTIME_DIR ,
+and stop at the end of the standard input.
+.It Fl v
+Print a line for each frame that is sent, for each frame that the page
+has painted, and for each text.
+.El
+.Ss The menu
+The page of
+.Cm new ,
+.Cm attach
+and
+.Cm connect
+has a menu.
+Move the pointer to the small bar at the middle of the top edge, or
+click it.
+Escape closes the menu, and so does the pointer when it leaves.
+.Bl -tag -width Ds
+.It A desktop
+Show that desktop, as
+.Cm attach
+does.
+The desktop that the page showed locks.
+.It New desktop
+Start a desktop, as
+.Cm new
+does, and show it.
+The desktop that the page showed locks.
+.It Lock
+Lock the desktop, and stay.
+.It Give back
+Lock the desktop, and move it back to its monitors, as
+.Cm detach
+does.
+.It Fullscreen
+Make the page fullscreen, or leave fullscreen.
+The browser decides which more keys the page then gets.
+.It End desktop
+End the desktop and its programs.
+The menu asks first.
+.El
+.Pp
+While the desktop is locked,
+.Nm
+refuses to show another one, to start one, and to end it.
+.Pp
+A desktop whose
+.Xr swm-wl 1
+is too old for the menu gives only
+.Li Give back .
+The menu shows
+.Li an old swm-wl
+then.
+.Pp
+After
+.Li Give back
+or
+.Li End desktop ,
+or when another
+.Nm
+takes the desktop, the page shows no desktop.
+.Nm
+continues, and the page can take over a desktop or start one.
+Nobody typed a password there.
+So that desktop locks, if it has a lock program, whatever
+.Ic attach_lock
+says.
+.Pp
+If the desktop does not start, or is gone, the page says so.
+.Nm
+prints the reason.
+.Ss Another machine
+.Cm connect
+runs
+.Nm
+on the other machine with
+.Xr ssh 1 ,
+and opens the page here with
+.Xr xdg-open 1 .
+It also prints the URL.
+.Pp
+The configuration of
+.Xr ssh 1
+has the port, the key and the user, if they are not the defaults of
+.Xr ssh 1 .
+The command there runs in a login shell.
+In the profile of the user, set a
+.Ev PATH
+that has
+.Nm .
+Set
+.Ev XDG_RUNTIME_DIR
+there too, if the login does not.
+.Pp
+The other machine opens no TCP port.
+.Nm
+listens there on a socket in
+.Ev XDG_RUNTIME_DIR ,
+which must be a directory of the user alone.
+.Xr ssh 1
+connects it to a port of the loopback interface here.
+.Pp
+Type Control+C to stop.
+When
+.Cm connect
+or the connection ends,
+.Nm
+stops on the other machine, and the desktop locks.
+.Ss Another machine, with ssh alone
+.Cm connect
+needs
+.Nm
+on both machines.
+A machine that has only
+.Xr ssh 1
+and a browser can use a forwarded port:
+.Bd -literal -offset indent
+$ ssh -t -L 127.0.0.1:8195:127.0.0.1:8195 user@host.example \e
+    swm-console -p 8195 attach
+.Ed
+.Pp
+Then open the URL that
+.Nm
+prints in the browser of this machine.
+.Bl -bullet -compact
+.It
+Use the same port number in all three places.
+.Nm
+refuses the WebSocket of a page that has another one.
+.It
+If
+.Xr ssh 1
+says that it cannot listen on the port, use another one.
+Do not open the URL: another program has that port.
+.It
+.Fl t
+gives the command a terminal, so Control+C stops
+.Nm
+there, and the desktop locks.
+.It
+The command does not run in a login shell.
+If the shell does not find
+.Nm ,
+give its full path.
+If
+.Ev XDG_RUNTIME_DIR
+is not set there, set it in the command:
+.Bd -literal
+env XDG_RUNTIME_DIR=/run/user/1000 swm-console -p 8195 attach
+.Ed
+.It
+.Nm
+listens on a TCP port of the other machine, on the loopback interface.
+.Cm connect
+does not, so use it when you can.
+.El
+.Ss The lock
+.Cm attach
+locks the desktop, and the browser asks for the password.
+It does not when
+.Ic attach_lock
+is 0 in the
+.Xr scrotwmos.conf 5
+of the desktop.
+.Cm new
+does not lock a desktop that it starts.
+A desktop that the page takes over or starts after it had none always
+locks: see
+.Sx The menu .
+.Pp
+A remote desktop locks when the browser disconnects or
+.Nm
+stops.
+It stays remote, and the next
+.Cm attach
+shows it again.
+A reload of the page also locks it.
+.Pp
+The keyboard and the pointer at the monitors do not reach a remote
+desktop.
+A key there locks the desktop, and the monitors show the lock too.
+That key is not a part of the password.
+The password decides where the desktop is:
+.Bl -bullet -compact
+.It
+After the password at the monitors, the desktop moves back to them, and
+.Nm
+stops.
+.It
+After the password in the browser, the desktop stays remote, and the
+monitors go off.
+.El
+When both places typed at the same lock, the desktop locks again.
+Type the password a second time then, at one place only.
+The monitors also go off after one minute with no key.
+.Pp
+The lock is the program
+.Li lock
+of
+.Xr scrotwmos.conf 5 .
+The default is swaylock.
+If the program is not installed, the desktop does not lock, and a key
+at the monitors does nothing.
+.Cm new
+and
+.Cm attach
+print a warning then.
+.Pp
+If the program stops before it locks, the monitors and the page stay
+black.
+Repair the program.
+Then press a key to start it again.
+.Ss Size
+The virtual output, and each other output whose name starts with
+.Li HEADLESS- ,
+takes the size of the page, in the pixels of the browser's screen.
+The size is from 320x200 to 8192x8192.
+One pixel of the desktop is then one pixel of that screen.
+The scale of the output does not change.
+.Pp
+Any other output is a monitor and keeps its mode.
+The page then scales the picture to fit.
+.Ss Picture
+.Nm
+sends only the parts of the output that changed.
+It sends a small change lossless.
+It sends a change as H.264 in three cases:
+.Bl -bullet -compact
+.It
+The change covers more than a quarter of the output.
+.It
+The change is a part of a motion.
+.It
+The lossless form takes more than 20 milliseconds to make, or more than
+33 to send.
+.El
+The quality of H.264 falls on a slow link, and rises again when the link
+has room.
+A browser that cannot decode H.264 gets JPEG, and so does any browser
+when the output has more than 9437184 pixels.
+.Pp
+When the page shows the last change for 200 milliseconds,
+.Nm
+sends the parts that were not lossless again, lossless.
+A still picture is then exact.
+.Ss Input
+The page sends keys by their place on the keyboard, and
+.Nm
+gives them to the compositor with the US layout.
+The browser and its desktop keep some keys for themselves.
+Hold Control and double-click the page to make it fullscreen.
+Some browsers then give the page those keys too.
+The double-click also reaches the desktop.
+.Ss Text
+Text goes both ways, up to 1 MiB.
+.Bl -tag -width Ds
+.It To the desktop
+The page gives the desktop the local text at a paste.
+These are pastes:
+.Bl -bullet -compact
+.It
+Alt+V
+.It
+the browser's own paste key: Control+Shift+V, or Command+V on a Mac
+.It
+on Linux, a middle click
+.El
+The text becomes both the clipboard and the primary selection of the
+desktop.
+Then the desktop gets the paste: Alt+V and the middle click as they are,
+and the browser's paste key as Control+Shift+V.
+.It From the desktop
+Text that a program copies or selects goes to the local clipboard.
+.El
+.Pp
+The browser may ask the user for access to the clipboard, or refuse it.
+It may take a text only while the page has the focus, or only at an
+input.
+The page then tries again at the next input.
+.Sh ENVIRONMENT
+.Bl -tag -width "XDG_RUNTIME_DIRXX"
+.It Ev WAYLAND_DISPLAY
+The socket of the compositor.
+When unset, with no command,
+.Li wayland-0 .
+.It Ev XDG_RUNTIME_DIR
+The directory of that socket.
+.El
+.Sh FILES
+.Bl -tag -width Ds -compact
+.It Pa $XDG_RUNTIME_DIR/swm-console.DESKTOP.log
+the log of a desktop that
+.Cm new
+started; the next one with the same name replaces it
+.It Pa $XDG_RUNTIME_DIR/swm-console.PID.log
+the log of one that did not start
+.It Pa $XDG_RUNTIME_DIR/swm-console.PID.sock
+the socket of
+.Fl u
+.It Pa /tmp/swm-console.XXXXXX
+the files of a
+.Cm connect ,
+which it removes when it ends
+.It Pa www/console.html
+the page, in the directory of the
+.Nm
+program file
+.El
+.Sh EXIT STATUS
+.Nm
+exits 0 on
+.Dv SIGINT
+or
+.Dv SIGTERM ,
+when the desktop ends or moves back to its monitors, or at the end of
+the standard input with
+.Fl u ,
+and 1 on a bad option, when it cannot start, or on an error.
+.Cm ls
+exits 1 when there is no desktop.
+.Sh EXAMPLES
+Attach to the desktop of another machine:
+.Bd -literal -offset indent
+$ swm-console connect user@host.example
+.Ed
+.Pp
+Start a desktop there with no monitor:
+.Bd -literal -offset indent
+$ swm-console connect user@host.example new
+.Ed
+.Pp
+Do the same with
+.Xr ssh 1
+alone, and open the URL that it prints:
+.Bd -literal -offset indent
+$ ssh -t -L 127.0.0.1:8195:127.0.0.1:8195 user@host.example \e
+    swm-console -p 8195 new
+.Ed
+.Pp
+Move a desktop back to its monitors.
+With more than one desktop, give the name that
+.Cm ls
+prints:
+.Bd -literal -offset indent
+$ ssh user@host.example swm-console detach wayland-1
+.Ed
+.Pp
+Build
+.Nm
+from the source tree.
+It needs libjpeg-turbo and OpenH264, so
+.Cm make
+alone does not build it:
+.Bd -literal -offset indent
+$ make swm-wl swm-console
+.Ed
+.Sh SEE ALSO
+.Xr ssh 1 ,
+.Xr swm-web 1 ,
+.Xr swm-wl 1 ,
+.Xr tmux 1 ,
+.Xr scrotwmos.conf 5 ,
+.Xr scrotwmos 7
+.Sh AUTHORS
+.An Marco Peereboom Aq Mt marco@peereboom.us
+.Sh CAVEATS
+The desktop of
+.Cm new
+needs the directory
+.Ev XDG_RUNTIME_DIR .
+A login manager can remove it at the user's last logout, and no program
+can then connect to the desktop.
+.Pp
+The desktop of
+.Cm new
+does not have root, so its container sessions do not start.
+.Sh SECURITY CONSIDERATIONS
+Who has the URL has the desktop, with the rights of its user.
+Keep the URL secret: it stays in the history of the browser.
+It is not valid after
+.Nm
+exits.
+.Pp
+.Nm
+has no TLS and no login.
+Do not make the port reachable from a network; use
+.Cm connect
+or
+.Xr ssh 1 .
+Every local user can reach the port and get the page, but not the
+desktop without the token.
+.Pp
+Each program on the desktop can lock it, or be its lock program.
+The lock keeps persons out, not programs of the user.
+.Pp
+Who can log in as the user with
+.Xr ssh 1
+has the desktop.
+The lock does not stop that person: programs of the same user can read
+the files of the desktop, and can type into it.
+.Pp
+.Cm connect
+puts the token in a file of the user alone, not in the arguments of a
+program, where every local user can read it.
+.Pp
+Text that is copied or selected on the desktop replaces the local
+clipboard, so a program on the desktop can replace it.

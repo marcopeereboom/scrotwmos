@@ -28,15 +28,15 @@
 XBPS_INSTALL = xbps-install
 
 # The lists, one for each part (VOID_TREE, VOID_X11, VOID_MEDIA,
-# VOID_PROOFS, VOID_LEGS, VOID_ROOT): the Makefile's check-env reads them
-# too.
+# VOID_PROOFS, VOID_LEGS, VOID_CONSOLE, VOID_ROOT): the Makefile's
+# check-env reads them too.
 include $(dir $(lastword $(MAKEFILE_LIST)))mk/void-pkgs.mk
 
 all: deps
 
 deps: .update
 	$(XBPS_INSTALL) -y $(VOID_TREE) $(VOID_X11) $(VOID_MEDIA) \
-	    $(VOID_PROOFS) $(VOID_LEGS) $(VOID_ROOT)
+	    $(VOID_PROOFS) $(VOID_LEGS) $(VOID_CONSOLE) $(VOID_ROOT)
 deps-test: .update
 	$(XBPS_INSTALL) -y $(VOID_TREE) $(VOID_X11)
 deps-media: .update
