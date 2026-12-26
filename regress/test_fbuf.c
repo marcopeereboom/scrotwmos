@@ -35,6 +35,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/udmabuf.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -854,6 +855,23 @@ add_of(struct bus_buf_add *ba, const struct fbuf_epoch *ep,
 }
 
 /*
+ * The GPU has a full PPGTT: it is of generation 8 or newer, those that
+ * iris drives.  An older one has another driver in Mesa, which may make
+ * no Y, and none has Tile4.
+ */
+static bool
+full_ppgtt(int fd)
+{
+	struct drm_i915_getparam	gp;
+	int				v = 0;
+
+	memset(&gp, 0, sizeof(gp));
+	gp.param = I915_PARAM_HAS_ALIASING_PPGTT;
+	gp.value = &v;
+	return (ioctl(fd, DRM_IOCTL_I915_GETPARAM, &gp) == 0 && v >= 2);
+}
+
+/*
  * On this box's i915, each modifier its iris makes, at each size:
  * iris's own buffer passes fbuf_check against dom0's layout (a
  * session's buffer at minor 6 is taken), and dom0's buffer, made with
@@ -879,6 +897,7 @@ iris(void)
 	char			 what[160];
 	size_t			 i, j;
 	int			 fd, bfd, dfd, made, ours, taken, made_n = 0;
+	int			 need;
 
 	printf("\n--- iris's layout and dom0's make, on i915 ---\n");
 	if ((fd = i915_node()) < 0 || (g = gbm_create_device(fd)) == NULL) {
@@ -962,7 +981,9 @@ iris(void)
 		    made == (int)j && ours == (int)j && taken == (int)j,
 		    "%s", what);
 	}
-	tally_check(made_n >= 3, "LINEAR, X and one of Y and Tile4 made here");
+	need = full_ppgtt(fd) ? 3 : 2;
+	tally_check(made_n >= need, "LINEAR, X%s made here",
+	    need == 3 ? " and one of Y and Tile4" : "");
 	gbm_device_destroy(g);
 	(void)close(fd);
 }

@@ -57,13 +57,14 @@ trap 'exit 1' INT TERM HUP
 # terminal's state (stty -a); typed (printf's format) once the prompt is
 # up, the input kept open until the run said its exit.  The shell catches
 # SIGINT so it outlives a Ctrl-C (a caught trap is the default again in
-# the command).
+# the command).  It is sh, not the user's shell, which script runs: a ksh
+# ends at that Ctrl-C.
 pty() {
 	_log=$1 _pr=$2 _ty=$3
 	shift 3
 	rm -f "$W/in"
 	mkfifo "$W/in"
-	timeout 20 script -qec "trap : INT; $*; echo rc=\$?; stty -a" \
+	SHELL=/bin/sh timeout 20 script -qec "trap : INT; $*; echo rc=\$?; stty -a" \
 	    /dev/null < "$W/in" > "$_log" 2>&1 &
 	_pid=$!
 	exec 3> "$W/in"
@@ -82,7 +83,7 @@ sane() {
 	    tr -d '\r' < "$1" | grep -Eq '(^| )isig( |$)'
 }
 
-pty "$W/phrase.log" "Recovery phrase:" 'alpha bravo charlie\r' \
+pty "$W/phrase.log" "Recovery phrase?" 'alpha bravo charlie\r' \
     "$DRV phrase dfl"
 grep -q "alpha bravo charlie" "$W/phrase.log" &&
     grep -q "rc=0" "$W/phrase.log" &&
@@ -90,7 +91,7 @@ grep -q "alpha bravo charlie" "$W/phrase.log" &&
     pass "phrase: shown as typed, taken" ||
     { sed 's/^/    /' "$W/phrase.log"; fail "phrase: not shown"; }
 
-pty "$W/secret.log" "Password:" 'hunter2zz\r' "$DRV secret dfl"
+pty "$W/secret.log" "Password?" 'hunter2zz\r' "$DRV secret dfl"
 ! grep -q "hunter2zz" "$W/secret.log" &&
     grep -q "rc=0" "$W/secret.log" &&
     grep -q "got: 9 bytes" "$W/secret.log" && sane "$W/secret.log" &&
@@ -99,9 +100,9 @@ pty "$W/secret.log" "Password:" 'hunter2zz\r' "$DRV secret dfl"
 
 for k in line secret phrase; do
 	case $k in
-	line)	pr="Line:" ;;
-	secret)	pr="Password:" ;;
-	phrase)	pr="Recovery phrase:" ;;
+	line)	pr="Line?" ;;
+	secret)	pr="Password?" ;;
+	phrase)	pr="Recovery phrase?" ;;
 	esac
 	for m in dfl ign held; do
 		L=$W/$k.$m.log
@@ -113,7 +114,7 @@ for k in line secret phrase; do
 	done
 done
 
-pty "$W/plan.log" "Install (dom0/byol)" '\003' \
+pty "$W/plan.log" "(D)om0 or (B)yol" '\003' \
     "sh -c \"trap '' INT; exec $SW plan -G $W/sys -o $W/plan.out\""
 ! grep -q "rc=0" "$W/plan.log" && grep -q "rc=" "$W/plan.log" &&
     grep -q "interrupted: nothing taken" "$W/plan.log" &&
