@@ -750,6 +750,7 @@ enum {
 	SWM_S_CENTER_NOWRAP,
 	SWM_S_CLICK_TO_RAISE,
 	SWM_S_WAYLAND_CLIPBOARD_SYNC,
+	SWM_S_ATTACH_LOCK,
 	SWM_S_CLOCK_ENABLED,
 	SWM_S_CLOCK_FORMAT,
 	SWM_S_CYCLE_EMPTY,
@@ -1220,6 +1221,9 @@ setconfvalue(uint8_t asop, const char *selector, const char *value, int flags,
 		break;
 	case SWM_S_WAYLAND_CLIPBOARD_SYNC:
 		wayland_clipboard_sync = (conf_atoi(value, 0) != 0);
+		break;
+	case SWM_S_ATTACH_LOCK:
+		attach_lock = (conf_atoi(value, 0) != 0);
 		break;
 	case SWM_S_CLOCK_ENABLED:
 		clock_enabled = (conf_atoi(value, 0) != 0);
@@ -2109,6 +2113,7 @@ struct config_option configopt[] = {
 	{ "points",				setconfvalue,		SWM_S_POINTS },
 	{ "rescue",				setconfvalue,		SWM_S_RESCUE },
 	{ "byol_peers",				setconfvalue,		SWM_S_BYOL_PEERS },
+	{ "attach_lock",			setconfvalue,		SWM_S_ATTACH_LOCK },
 	{ "autorun",				setautorun,		0 },
 	{ "bar_action",				setconfvalue,		SWM_S_BAR_ACTION },
 	{ "bar_action_expand",			setconfvalue,		SWM_S_BAR_ACTION_EXPAND },

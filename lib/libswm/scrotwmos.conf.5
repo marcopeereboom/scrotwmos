@@ -158,6 +158,22 @@ shows only on an X screen with an alpha channel, a 32-bit visual.
 On any other screen, the color is opaque.
 .Sh KEYWORDS
 .Bl -tag -width 2m
+.It Ic attach_lock
+Lock the desktop when a program takes it from its monitors, or from
+another program.
+The
+.Cm attach
+command of
+.Xr swm-console 1
+does this.
+The password then opens it at the new place.
+The default is 1.
+If it is 0, a desktop that is open stays open when it moves.
+Only
+.Xr swm-wl 1
+uses it, and it needs the
+.Ic lock
+program.
 .It Ic autorun
 Launch an application in a specified workspace at start.
 Defined in the format

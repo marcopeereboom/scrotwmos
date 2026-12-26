@@ -2598,6 +2598,7 @@ TEST(config_defaults)
 	ASSERT_EQ(region_padding, 0);
 	ASSERT_EQ(tile_gap, 0);
 	ASSERT(bar_enabled);
+	ASSERT(attach_lock);
 	ASSERT(!bar_at_bottom);
 	ASSERT_EQ(bar_height, 0);
 	ASSERT_EQ(workspace_limit, 10);

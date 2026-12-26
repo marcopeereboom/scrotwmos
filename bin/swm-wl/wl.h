@@ -200,6 +200,8 @@ struct wl_region {
 	 */
 	int			 seq;
 	int			 spec;
+	/* The monitor of the region that is on the remote output. */
+	struct wlr_output	*home;
 };
 
 struct wl_output {
@@ -224,6 +226,10 @@ struct wl_output {
 	struct wlr_output_state	*modeset;	/* held for dom0's frame */
 	struct wl_listener	commit;
 	int			seq;		/* in arrival order */
+	/* A monitor, off while the desktop is remote, and its mode then. */
+	bool			away;
+	struct wlr_output_mode	*away_mode;
+	int			away_w, away_h, away_hz;
 };
 
 /* Linux evdev keycodes fit in 0..KEY_MAX (0x2FF = 767). */
@@ -238,6 +244,7 @@ struct wl_keyboard {
 	struct wl_listener	destroy;
 	uint8_t			pressed[KEY_BITSET_SIZE];	/* this one's */
 	enum key_trust		trust;		/* taken as it was added */
+	uint8_t			eaten[KEY_BITSET_SIZE];	/* seen by no client */
 };
 
 /* --- Cast macros --------------------------------------------------------- */
@@ -342,12 +349,41 @@ void	layer_close_for_output(struct wlr_output *);
 int	layer_give_keyboard(void);
 bool	layer_holds_keyboard(void);
 
+/* --- wl_remote.c, and its desktop in main.c ------------------------------- */
+
+void		 remote_start(struct wl_display *);
+void		 remote_stop(void);
+#ifdef SWM_DOM0
+/* The appliance's desktop is never remote. */
+static inline void	 remote_tell(void) { }
+static inline void	 remote_locked(bool on) { (void)on; }
+static inline bool	 remote_watched(void) { return (false); }
+#else
+void		 remote_tell(void);
+void		 remote_locked(bool);
+bool		 remote_watched(void);
+#endif
+bool		 desktop_attach(void);
+bool		 desktop_detach(void);
+bool		 desktop_remote(void);
+bool		 desktop_can_lock(void);
+const char	*desktop_output(void);
+void		 desktop_shut(void);
+void		 desktop_quit(void);
+uint32_t	 desktop_windows(void);
+/* The last client that watched left. */
+void		 desktop_unwatched(void);
+
 /* --- wl_lock.c ----------------------------------------------------------- */
 
 void	lock_setup(struct wl_display *);
 void	lock_cleanup(void);
 void	lock_new_output(struct wlr_output *);
 void	lock_at_start(void);
+void	lock_cover(void);
+bool	lock_has_client(void);
+/* The lock ended: a remote desktop may go back to the desk (main.c). */
+void	desktop_unlocked(void);
 /* The layout changed: each cover follows its output. */
 void	lock_layout(void);
 bool	session_locked(void);

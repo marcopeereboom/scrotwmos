@@ -193,6 +193,7 @@ lock_on(void)
 {
 	locked = true;
 	session_bus_lock_egpu();
+	remote_locked(true);
 }
 
 /*
@@ -389,7 +390,10 @@ lock_create_fallback(struct lock_output *lo, uint32_t w, uint32_t h)
 		warnx("lock_create_fallback: wlr_scene_rect_create failed");
 }
 
-/* A cover to its output's place. */
+/*
+ * A cover to its output's place.  One off the layout has none, and its
+ * cover would lie at 0,0, over another's.
+ */
 static void
 lock_place(struct lock_output *lo)
 {
@@ -397,6 +401,8 @@ lock_place(struct lock_output *lo)
 
 	wlr_output_layout_get_box(output_layout, lo->output, &box);
 	wlr_scene_node_set_position(&lo->scene_tree->node, box.x, box.y);
+	wlr_scene_node_set_enabled(&lo->scene_tree->node,
+	    !wlr_box_empty(&box));
 }
 
 /*
@@ -556,6 +562,21 @@ lock_focus_surface(void)
 	return (NULL);
 }
 
+/*
+ * The surface with the keyboard went, with its monitor: to another one,
+ * else nobody can type the password.
+ */
+static void
+lock_keep_keyboard(void)
+{
+	struct wlr_surface	*s = lock_focus_surface();
+	struct wlr_keyboard	*kb = wlr_seat_get_keyboard(seat);
+
+	if (s != NULL && kb != NULL)
+		wlr_seat_keyboard_notify_enter(seat, s, kb->keycodes,
+		    kb->num_keycodes, &kb->modifiers);
+}
+
 static void
 lock_surface_destroy_handler(struct wl_listener *listener, void *data)
 {
@@ -592,6 +613,7 @@ lock_surface_destroy_handler(struct wl_listener *listener, void *data)
 			wlr_output_effective_resolution(lo->output, &w, &h);
 			lock_create_fallback(lo, (uint32_t)w, (uint32_t)h);
 		}
+		lock_keep_keyboard();
 		return;
 	}
 
@@ -607,6 +629,7 @@ lock_output_destroy_handler(struct wl_listener *listener, void *data)
 	lo = wl_container_of(listener, lo, output_destroy);
 
 	lock_output_destroy(lo);
+	lock_keep_keyboard();
 }
 
 /* --- Lock new_surface handler -------------------------------------------- */
@@ -733,6 +756,7 @@ lock_unlock_handler(struct wl_listener *listener, void *data)
 
 	/* The seat back to the focused window, or the one to focus. */
 	seat_give_back();
+	desktop_unlocked();
 }
 
 static void
@@ -928,11 +952,25 @@ lock_new_output(struct wlr_output *output)
 void
 lock_at_start(void)
 {
+	lock_cover();
+	warnx("lock: locked from the start, the cover until a lock client");
+}
+
+/* The same later on: black at once, whatever a lock client takes to come. */
+void
+lock_cover(void)
+{
 	lock_on();
 	cover = true;
 	lock_hide_normal();
 	lock_cover_all_outputs();
-	warnx("lock: locked from the start, the cover until a lock client");
+}
+
+/* A lock client holds the lock. */
+bool
+lock_has_client(void)
+{
+	return (current_lock != NULL);
 }
 
 /* --- Compositor-native locker -------------------------------------------- */
@@ -1279,6 +1317,7 @@ dom0_lock_deactivate(void)
 
 	do_stack();
 	seat_give_back();
+	remote_locked(false);
 }
 
 /*

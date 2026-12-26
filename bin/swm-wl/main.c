@@ -32,7 +32,9 @@
 #include "lib/libbus/bus_msg.h"
 
 #include <wlr/backend/drm.h>
+#include <wlr/backend/headless.h>
 #include <wlr/backend/libinput.h>
+#include <wlr/backend/multi.h>
 #include <wlr/backend/session.h>
 #include <wlr/types/wlr_buffer.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
@@ -5310,7 +5312,13 @@ new_input_method_handler(struct wl_listener *listener, void *data)
 
 /* --- Keyboard events ----------------------------------------------------- */
 
-/* A key's bit in a keyboard's table. */
+/*
+ * The real keyboards, each with its own layout held
+ * (keyboards_lock_keymap); a program's is not here.
+ */
+static struct wl_list	keyboards = { &keyboards, &keyboards };
+
+/* A key's bit in a keyboard's table: pressed, or eaten. */
 static inline bool
 key_bit(const uint8_t *bits, uint32_t keycode)
 {
@@ -5474,6 +5482,29 @@ key_base_sym(struct wlr_keyboard *kb, uint32_t keycode,
 	return (XKB_KEY_NoSymbol);
 }
 
+/*
+ * The output of a remote desktop: virtual, and off till a client of
+ * swm-remote-v1 (wl_remote.c) moves the desktop to it.
+ */
+static struct wlr_output	*spare;
+static bool			 remote;	/* the desktop is on it */
+static bool			 desk_on;	/* yet the monitors show the lock */
+/* The regions of monitors that are off, each with the workspace it had. */
+static struct swm_region_list	 parked = TAILQ_HEAD_INITIALIZER(parked);
+static bool			 undecided;	/* unlocked, and for whom? */
+static bool			 lock_ours;	/* desktop_lock started it */
+static bool			 desk_key(struct wl_keyboard *);
+static bool			 desktop_lock(void);
+static bool			 monitors_on(void);
+static bool			 pointer_is_virtual(struct wlr_pointer *);
+
+/* The desktop is remote, and the desk's keys and pointers do nothing. */
+static bool
+desk_shut(void)
+{
+	return (remote && (!desk_on || undecided));
+}
+
 static void
 keyboard_handle_key(struct wl_listener *listener, void *data)
 {
@@ -5557,6 +5588,20 @@ keyboard_handle_key(struct wl_listener *listener, void *data)
 		}
 	}
 #endif
+
+	/* The desk's keys ask for a remote desktop, and never type into it. */
+	if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+		if (key_bit(wlkb->eaten, event->keycode) || desk_key(wlkb)) {
+			key_set_pressed(wlkb, event->keycode, true);
+			key_bit_set(wlkb->eaten, event->keycode, true);
+			return;
+		}
+	} else if (key_bit(wlkb->eaten, event->keycode)) {
+		/* Its press reached no client: nor does this. */
+		key_set_pressed(wlkb, event->keycode, false);
+		key_bit_set(wlkb->eaten, event->keycode, false);
+		return;
+	}
 
 #if defined(SWM_TEST_KEYS) && !defined(SWM_TEST_BUILD)
 #error "SWM_TEST_KEYS makes a program's keys a device's: a test build's alone"
@@ -5759,6 +5804,9 @@ keyboard_handle_key(struct wl_listener *listener, void *data)
 			}
 			return;
 		}
+		/* A lock program that ended is started again. */
+		if (remote || lock_ours)
+			(void)desktop_lock();
 		goto forward;
 	}
 
@@ -5891,6 +5939,8 @@ keyboard_handle_modifiers(struct wl_listener *listener, void *data)
 
 	(void)data;
 	wlkb = wl_container_of(listener, wlkb, modifiers);
+	if (wlkb->trust != KEY_PROGRAM && desk_shut())
+		return;
 	wlr_seat_set_keyboard(seat, wlkb->wlr_keyboard);
 
 	/*
@@ -5916,7 +5966,8 @@ keyboard_handle_modifiers(struct wl_listener *listener, void *data)
 static void
 keyboard_handle_destroy(struct wl_listener *listener, void *data)
 {
-	struct wl_keyboard	*wlkb;
+	struct wl_keyboard	*wlkb, *next;
+	struct wlr_keyboard	*kb;
 
 	(void)data;
 	wlkb = wl_container_of(listener, wlkb, destroy);
@@ -5925,6 +5976,13 @@ keyboard_handle_destroy(struct wl_listener *listener, void *data)
 	wl_list_remove(&wlkb->destroy.link);
 	wl_list_remove(&wlkb->link);
 	xkb_keymap_unref(wlkb->own);
+	/* The seat's own: to the next, or a lock that maps has none. */
+	kb = wlr_seat_get_keyboard(seat);
+	if ((kb == NULL || kb == wlkb->wlr_keyboard) &&
+	    !wl_list_empty(&keyboards)) {
+		next = wl_container_of(keyboards.next, next, link);
+		wlr_seat_set_keyboard(seat, next->wlr_keyboard);
+	}
 	free(wlkb);
 	/* Gone with a key held: no key up comes from it. */
 	if (!keyboards_held())
@@ -6387,6 +6445,8 @@ cursor_motion_handler(struct wl_listener *listener, void *data)
 	struct wlr_pointer_motion_event	*event = data;
 
 	(void)listener;
+	if (desk_shut() && !pointer_is_virtual(event->pointer))
+		return;
 	wlr_cursor_move(cursor, &event->pointer->base,
 	    event->delta_x, event->delta_y);
 	cursor_motion_done(event->delta_x, event->delta_y, event->time_msec);
@@ -6399,6 +6459,8 @@ cursor_motion_abs_handler(struct wl_listener *listener, void *data)
 	double						 old_cx, old_cy;
 
 	(void)listener;
+	if (desk_shut() && !pointer_is_virtual(event->pointer))
+		return;
 	old_cx = cursor->x;
 	old_cy = cursor->y;
 	wlr_cursor_warp_absolute(cursor, &event->pointer->base,
@@ -6422,8 +6484,6 @@ linux_button_to_swm(uint32_t btn)
 	}
 }
 
-static bool	pointer_is_virtual(struct wlr_pointer *);
-
 static void
 cursor_button_handler(struct wl_listener *listener, void *data)
 {
@@ -6435,6 +6495,10 @@ cursor_button_handler(struct wl_listener *listener, void *data)
 	bool				 handled = false;
 
 	(void)listener;
+	/* A release goes through: its press may be from before. */
+	if (desk_shut() && !pointer_is_virtual(event->pointer) &&
+	    event->state == WL_POINTER_BUTTON_STATE_PRESSED)
+		return;
 
 	if (idle_notifier != NULL)
 		wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
@@ -6593,6 +6657,8 @@ cursor_axis_handler(struct wl_listener *listener, void *data)
 	int64_t				 d;
 
 	(void)listener;
+	if (desk_shut() && !pointer_is_virtual(event->pointer))
+		return;
 	if (idle_notifier != NULL)
 		wlr_idle_notifier_v1_notify_activity(idle_notifier, seat);
 
@@ -6673,11 +6739,6 @@ cursor_shape_request_handler(struct wl_listener *listener, void *data)
 
 static void	settings_device(struct wlr_input_device *);
 
-/*
- * The real keyboards, each with its own layout held
- * (keyboards_lock_keymap); a program's is not here.
- */
-static struct wl_list	keyboards = { &keyboards, &keyboards };
 /* An outside lock client holds the session: the keyboards are US. */
 static bool		keyboards_us;
 
@@ -7358,8 +7419,9 @@ new_virtual_keyboard_handler(struct wl_listener *listener, void *data)
 	/*
 	 * The test build's alone (regress/test_ctl.sh): its keyboards
 	 * are a device's, so a test types what a real keyboard does.
+	 * One that comes while the desktop is remote is the browser's.
 	 */
-	new_keyboard(&vkb->keyboard.base, KEY_REAL);
+	new_keyboard(&vkb->keyboard.base, remote ? KEY_PROGRAM : KEY_REAL);
 #else
 	new_keyboard(&vkb->keyboard.base, KEY_PROGRAM);
 #endif
@@ -7369,6 +7431,10 @@ new_virtual_keyboard_handler(struct wl_listener *listener, void *data)
 static struct wlr_virtual_pointer_manager_v1	*vptr_mgr;
 /* A program's pointer of the compositor's own making: dev.vm's. */
 static struct wlr_pointer			*program_pointer;
+#ifdef SWM_TEST_KEYS
+/* A test's, there before the desktop is remote: a device's, as its keys. */
+static struct wlr_pointer			*desk_pointer;
+#endif
 
 /*
  * Whether a pointer is a program's -- a client's (virtual-pointer-v1) or
@@ -7382,6 +7448,10 @@ pointer_is_virtual(struct wlr_pointer *p)
 
 	if (p == program_pointer)
 		return (true);
+#ifdef SWM_TEST_KEYS
+	if (p == desk_pointer)
+		return (false);
+#endif
 	if (vptr_mgr == NULL)
 		return (false);
 	wl_list_for_each(vp, &vptr_mgr->virtual_pointers, link)
@@ -7402,6 +7472,10 @@ new_virtual_pointer_handler(struct wl_listener *listener, void *data)
 	struct wlr_virtual_pointer_v1_new_pointer_event	*event = data;
 
 	(void)listener;
+#ifdef SWM_TEST_KEYS
+	if (!remote)
+		desk_pointer = &event->new_pointer->pointer;
+#endif
 	wlr_cursor_attach_input_device(cursor, &event->new_pointer->pointer.base);
 	wlr_seat_set_capabilities(seat,
 	    WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
@@ -7471,6 +7545,9 @@ update_output_config(void)
 	}
 
 	wl_list_for_each(wlo, &outputs, link) {
+		/* No tool's to turn on: swm-remote-v1 does. */
+		if (wlo->wlr_output == spare && !remote)
+			continue;
 		head = wlr_output_configuration_head_v1_create(config,
 		    wlo->wlr_output);
 		if (head == NULL)
@@ -7487,6 +7564,33 @@ update_output_config(void)
 static bool		 output_modeset(struct wl_output *,
 			    const struct wlr_output_state *);
 static struct wl_output	*output_of(struct wlr_output *);
+static bool		 desktop_back(void);
+static void		 regions_drop_parked(struct wl_output *);
+
+/*
+ * A configuration while the desktop is remote: it may set the virtual
+ * output's mode, and turns nothing on or off.
+ */
+static bool
+output_config_remote(const struct wlr_backend_output_state *states, size_t n,
+    bool test)
+{
+	size_t	i;
+	bool	ok = true;
+
+	for (i = 0; i < n; i++)
+		if (states[i].base.enabled != states[i].output->enabled) {
+			warnx("output %s: refused, the desktop is remote",
+			    states[i].output->name);
+			return (false);
+		}
+	if (test)
+		return (wlr_backend_test(backend, states, n));
+	for (i = 0; i < n; i++)
+		if (states[i].output == spare)
+			ok = wlr_output_commit_state(spare, &states[i].base);
+	return (ok);
+}
 
 /*
  * A configuration held while an output in it shows the screen's frame:
@@ -7516,8 +7620,11 @@ output_config_apply(struct wlr_output_configuration_v1 *config,
     struct wlr_backend_output_state *states, size_t n)
 {
 	size_t	i;
+	bool	ok;
 
-	if (wlr_backend_commit(backend, states, n)) {
+	ok = remote ? output_config_remote(states, n, false) :
+	    wlr_backend_commit(backend, states, n);
+	if (ok) {
 		wlr_output_configuration_v1_send_succeeded(config);
 		update_output_config();
 	} else
@@ -7617,7 +7724,8 @@ output_mgr_test_handler(struct wl_listener *listener, void *data)
 		return;
 	}
 
-	if (wlr_backend_test(backend, states, states_len))
+	if (remote ? output_config_remote(states, states_len, true) :
+	    wlr_backend_test(backend, states, states_len))
 		wlr_output_configuration_v1_send_succeeded(config);
 	else
 		wlr_output_configuration_v1_send_failed(config);
@@ -7642,10 +7750,17 @@ output_power_set_mode_handler(struct wl_listener *listener, void *data)
 
 	(void)listener;
 
+	/* What is on is the lock's and the virtual output's alone to say. */
+	if (remote) {
+		warnx("output %s: no power change, the desktop is remote",
+		    event->output->name);
+		return;
+	}
+	wlo = output_of(event->output);
 	wlr_output_state_init(&state);
 	wlr_output_state_set_enabled(&state,
 	    event->mode == ZWLR_OUTPUT_POWER_V1_MODE_ON);
-	if ((wlo = output_of(event->output)) == NULL ||
+	if (wlo == NULL ||
 	    !output_modeset(wlo, &state))
 		warnx("output power: commit failed for %s",
 		    event->output->name);
@@ -8060,6 +8175,7 @@ output_cleanup(void)
 {
 	struct wl_output	*wlo, *tmp;
 
+	TAILQ_CONCAT(&wscr.base.rl, &parked, entry);
 	wl_list_for_each_safe(wlo, tmp, &outputs, link) {
 		wl_list_remove(&wlo->link);
 		wl_list_remove(&wlo->frame.link);
@@ -8125,6 +8241,7 @@ output_destroy_handler(struct wl_listener *listener, void *data)
 		wlo->modeset = NULL;
 	}
 	output_config_drop(wlo->wlr_output);
+	regions_drop_parked(wlo);
 
 	/* Close layer surfaces bound to this output before teardown. */
 	layer_close_for_output(wlo->wlr_output);
@@ -8372,6 +8489,20 @@ output_layout_add(struct wl_output *wlo)
 	return (true);
 }
 
+/* A workspace that no region shows, NULL when each has one. */
+static struct swm_workspace *
+workspace_unshown(void)
+{
+	struct swm_workspace	*ws;
+	int			 i;
+
+	for (i = 0; i < workspace_limit; i++)
+		if ((ws = get_workspace(&wscr.base, i)) != NULL &&
+		    ws->r == NULL)
+			return (ws);
+	return (NULL);
+}
+
 /* The regions of an output in the layout, each with a workspace. */
 static bool
 output_region_new(struct wl_output *wlo)
@@ -8500,6 +8631,594 @@ output_region_new(struct wl_output *wlo)
 	return (true);
 }
 
+/* --- A remote desktop ----------------------------------------------------- */
+
+#define LOCK_AGAIN_MS	2000		/* between two starts of the lock */
+#ifdef SWM_TEST_KEYS
+#define DESK_MS		4000
+#else
+#define DESK_MS		60000		/* the lock at the desk, no key */
+#endif
+
+#ifndef SWM_DOM0
+static void
+spare_add(void)
+{
+	struct wlr_backend	*hb;
+
+	hb = wlr_headless_backend_create(wl_display_get_event_loop(wl_dpy));
+	if (hb == NULL || !wlr_multi_backend_add(backend, hb) ||
+	    (spare = wlr_headless_add_output(hb, 1280, 720)) == NULL) {
+		warnx("no virtual output: the desktop cannot be remote");
+		return;
+	}
+	wlr_output_set_name(spare, "HEADLESS-remote");
+}
+#endif
+
+static struct wl_region *
+region_remote(void)
+{
+	return (output_of(spare)->region);
+}
+
+/* The windows of a workspace that leaves the screen. */
+static void
+workspace_hide(struct swm_workspace *ws)
+{
+	struct swm_win	*w;
+
+	TAILQ_FOREACH(w, &ws->winlist, entry)
+		if (WL_WIN(w)->scene_tree != NULL)
+			wlr_scene_node_set_enabled(
+			    &WL_WIN(w)->scene_tree->node, false);
+}
+
+/* Every region of an output off the screen, till the output is back. */
+static void
+regions_park(struct wlr_output *output)
+{
+	struct swm_region	*r, *nxt;
+
+	TAILQ_FOREACH_SAFE(r, &wscr.base.rl, entry, nxt) {
+		if (WL_REGION(r)->output != output)
+			continue;
+		if (r->ws != NULL) {
+			workspace_hide(r->ws);
+			r->ws->r = NULL;
+		}
+		TAILQ_REMOVE(&wscr.base.rl, r, entry);
+		kill_refs_region(r);
+		TAILQ_INSERT_TAIL(&parked, r, entry);
+	}
+}
+
+/* And back, on its workspace, or on another when that one is shown. */
+static void
+regions_unpark(struct wlr_output *output)
+{
+	struct swm_region	*r, *nxt;
+
+	TAILQ_FOREACH_SAFE(r, &parked, entry, nxt) {
+		if (WL_REGION(r)->output != output)
+			continue;
+		if (r->ws == NULL || r->ws->r != NULL)
+			r->ws = workspace_unshown();
+		if (r->ws == NULL)
+			continue;
+		r->ws->r = r;
+		TAILQ_REMOVE(&parked, r, entry);
+		TAILQ_INSERT_TAIL(&wscr.base.rl, r, entry);
+	}
+}
+
+/* A monitor goes while it is off: its regions with it. */
+static void
+regions_drop_parked(struct wl_output *wlo)
+{
+	struct swm_region	*r, *nxt;
+
+	if (remote && region_remote() != NULL &&
+	    region_remote()->home == wlo->wlr_output)
+		region_remote()->home = NULL;
+	TAILQ_FOREACH_SAFE(r, &parked, entry, nxt) {
+		if (WL_REGION(r)->output != wlo->wlr_output)
+			continue;
+		if (wlo->region == WL_REGION(r))
+			wlo->region = NULL;
+		TAILQ_REMOVE(&parked, r, entry);
+		free(r);
+	}
+}
+
+/* A region to another output, its workspace and focus with it. */
+static void
+region_move(struct wl_region *wr, struct wl_output *to)
+{
+	struct wl_output	*from = output_of(wr->output);
+
+	if (from->region == wr)
+		from->region = NULL;
+	if (to->region == NULL)
+		to->region = wr;
+	wr->output = to->wlr_output;
+	wr->seq = to->seq;
+}
+
+/* What follows a move, in either direction. */
+static void
+desktop_moved(void)
+{
+	struct swm_screen	*s = &wscr.base;
+	struct wl_output	*wlo;
+
+	regions_reflow();
+	wl_list_for_each(wlo, &outputs, link)
+		if (wlo->region != NULL && !wlo->away)
+			lock_new_output(wlo->wlr_output);
+	guru_refresh();
+	if (s->r_focus == NULL)
+		focus_region(TAILQ_FIRST(&s->rl));
+	do_stack();
+}
+
+/* A monitor on again, in the mode it had, or, plugged in since, its first. */
+static bool
+output_again(struct wl_output *wlo)
+{
+	struct wlr_output	*o = wlo->wlr_output;
+	struct wlr_output_state	 st;
+	struct wlr_output_mode	*mode;
+	bool			 ok;
+
+	wlr_output_state_init(&st);
+	wlr_output_state_set_enabled(&st, true);
+	if (wlo->away_mode != NULL)
+		wlr_output_state_set_mode(&st, wlo->away_mode);
+	else if (wlo->away_w > 0)
+		wlr_output_state_set_custom_mode(&st, wlo->away_w,
+		    wlo->away_h, wlo->away_hz);
+	else
+		(void)output_first(o, &st);
+	ok = output_modeset(wlo, &st);
+	if (!ok && (mode = wlr_output_preferred_mode(o)) != NULL) {
+		wlr_output_state_set_mode(&st, mode);
+		ok = output_modeset(wlo, &st);
+	}
+	wlr_output_state_finish(&st);
+	if (!ok)
+		warnx("output %s: does not come on", o->name);
+	return (ok);
+}
+
+/* The monitors on, in the layout, with no region; false when none is. */
+static bool
+monitors_on(void)
+{
+	struct wl_output	*wlo;
+	bool			 any = false;
+
+	wl_list_for_each(wlo, &outputs, link) {
+		if (!wlo->away || (!wlo->wlr_output->enabled &&
+		    !output_again(wlo)))
+			continue;
+		/* It says why; the others may do. */
+		if (wlr_output_layout_get(output_layout, wlo->wlr_output) ==
+		    NULL && !output_layout_add(wlo))
+			continue;
+		lock_new_output(wlo->wlr_output);
+		any = true;
+	}
+	return (any);
+}
+
+static void
+monitors_off(void)
+{
+	struct wl_output	*wlo;
+	struct wlr_output_state	 off;
+
+	wl_list_for_each(wlo, &outputs, link) {
+		if (!wlo->away || (!wlo->wlr_output->enabled &&
+		    wlr_output_layout_get(output_layout, wlo->wlr_output) ==
+		    NULL))
+			continue;
+		layer_close_for_output(wlo->wlr_output);
+		wlr_output_layout_remove(output_layout, wlo->wlr_output);
+		wlr_output_state_init(&off);
+		wlr_output_state_set_enabled(&off, false);
+		if (!output_modeset(wlo, &off))
+			warnx("output %s: does not go off",
+			    wlo->wlr_output->name);
+		wlr_output_state_finish(&off);
+	}
+	update_output_config();
+}
+
+/* The config's lock program is there to run. */
+static bool
+lock_program(void)
+{
+	const struct spawn_prog	*sp = spawn_find("lock");
+	const char		*dir, *end;
+	char			 path[PATH_MAX];
+
+	if (sp == NULL || sp->argc == 0)
+		return (false);
+	if (strchr(sp->argv[0], '/') != NULL)
+		return (access(sp->argv[0], X_OK) == 0);
+	for (dir = getenv("PATH"); dir != NULL; dir = *end ? end + 1 : NULL) {
+		end = dir + strcspn(dir, ":");
+		if (snprintf(path, sizeof(path), "%.*s/%s", (int)(end - dir),
+		    dir, sp->argv[0]) < (int)sizeof(path) &&
+		    access(path, X_OK) == 0)
+			return (true);
+	}
+	return (false);
+}
+
+/* Who typed at the lock since it came up. */
+#define BY_DESK		0x1
+#define BY_CLIENT	0x2
+static int	typed;
+
+/*
+ * Black at once, then the lock program, started again if it is gone.
+ * false, and no lock: there is no such program, so none could unlock.
+ */
+static bool
+desktop_lock(void)
+{
+	static uint64_t	last;
+	uint64_t	now;
+
+	if (!session_locked()) {
+		if (!lock_program()) {
+			warnx("the desktop does not lock: there is no lock "
+			    "program");
+			return (false);
+		}
+		lock_cover();
+		last = 0;
+		typed = 0;
+	}
+	lock_ours = true;
+	now = session_now_ms();
+	if (!lock_has_client() && (last == 0 || now - last > LOCK_AGAIN_MS)) {
+		warnx("lock: start the lock program%s", last == 0 ? "" :
+		    " again: the last one holds no lock");
+		last = now;
+		action_spawn_custom("lock");
+	}
+	return (true);
+}
+
+#ifndef SWM_DOM0
+void
+desktop_unwatched(void)
+{
+	if (!remote)
+		return;
+	warnx("nobody watches the remote desktop: it locks");
+	(void)desktop_lock();
+}
+#endif
+
+static struct wl_event_source	*desk_timer;
+
+/* No key at the desk for a while: its monitors off, the lock stays. */
+static int
+desk_timeout(void *data)
+{
+	(void)data;
+	if (desk_on) {
+		warnx("no key at the desk: the monitors go off");
+		desk_on = false;
+		monitors_off();
+	}
+	return (0);
+}
+
+/*
+ * A press, the desk's or a client's; true: it goes no further.  The
+ * desk's first one locks the desktop, and lights the monitors with it.
+ */
+static bool
+desk_key(struct wl_keyboard *wlkb)
+{
+	bool	desk = wlkb->trust != KEY_PROGRAM;
+	bool	first = desk && desk_shut();
+
+	if (session_locked() && !first)
+		typed |= desk ? BY_DESK : BY_CLIENT;
+	if (!remote)
+		return (false);
+	if (undecided)
+		return (true);
+	if (first) {
+		if (!desktop_lock() || !monitors_on())
+			return (true);
+		desk_on = true;
+		warnx("a key at the desk: the lock is on the monitors");
+	} else if (!desk || !session_locked())
+		return (false);
+	if (desk_timer == NULL)
+		desk_timer = wl_event_loop_add_timer(
+		    wl_display_get_event_loop(wl_dpy), desk_timeout, NULL);
+	if (desk_timer != NULL)
+		wl_event_source_timer_update(desk_timer, DESK_MS);
+	return (first);
+}
+
+/*
+ * The lock's own event has ended: the desktop to whoever typed.  When
+ * both did, nobody knows whose password it was: locked again.
+ */
+static void
+desk_place(int by)
+{
+	if (!remote || session_locked())
+		return;
+	if (by == (BY_DESK | BY_CLIENT)) {
+		warnx("unlocked, but the desk and the browser typed: it locks "
+		    "again");
+		if (desktop_lock())
+			return;
+	}
+	if (by == BY_DESK && desk_on && desktop_back())
+		return;
+	warnx("unlocked: the desktop stays remote");
+	if (desk_on) {
+		desk_on = false;
+		monitors_off();
+	}
+	/* Its password was the desk's, or whoever typed it left. */
+	if (by == BY_DESK || !remote_watched())
+		(void)desktop_lock();
+}
+
+static void
+desk_decide(void *data)
+{
+	int	by = typed;
+
+	(void)data;
+	undecided = false;
+	typed = 0;
+	desk_place(by);
+	if (!session_locked())
+		wlr_scene_node_set_enabled(&desktop_tree->node, true);
+	remote_locked(session_locked());
+}
+
+void
+desktop_unlocked(void)
+{
+	lock_ours = false;
+	if (!remote) {
+		typed = 0;
+		remote_locked(false);
+		return;
+	}
+	undecided = true;
+	/* Black till then: it may lock again. */
+	wlr_scene_node_set_enabled(&desktop_tree->node, false);
+	if (wl_event_loop_add_idle(wl_display_get_event_loop(wl_dpy),
+	    desk_decide, NULL) == NULL) {
+		warnx("wl_event_loop_add_idle");
+		desk_decide(NULL);
+	}
+}
+
+#ifndef SWM_DOM0
+/*
+ * The desktop to the spare output: the region with the focus moves, and
+ * every other one waits.
+ */
+static bool
+desktop_away(void)
+{
+	struct wl_output	*to = output_of(spare), *wlo;
+	struct wl_region	*wr = WL_REGION(wscr.base.r_focus);
+	struct wlr_output_state	 st, off;
+	struct wlr_output	*o;
+	bool			 ok;
+
+	if (wr == NULL || wr->output == NULL)
+		wr = WL_REGION(TAILQ_FIRST(&wscr.base.rl));
+	wlr_output_state_init(&st);
+	wlr_output_state_set_enabled(&st, true);
+	ok = to != NULL && wlr_output_commit_state(spare, &st);
+	wlr_output_state_finish(&st);
+	if (!ok) {
+		warnx("the virtual output does not come on: the desktop stays");
+		return (false);
+	}
+	if (!output_layout_add(to) ||
+	    (wr == NULL && !output_region_new(to))) {
+		wlr_output_layout_remove(output_layout, spare);
+		wlr_output_state_init(&off);
+		wlr_output_state_set_enabled(&off, false);
+		(void)wlr_output_commit_state(spare, &off);
+		wlr_output_state_finish(&off);
+		warnx("no region on the virtual output: the desktop stays");
+		return (false);
+	}
+	remote = true;
+	if (wr != NULL) {
+		wr->home = wr->output;
+		region_move(wr, to);
+	}
+	wl_list_for_each(wlo, &outputs, link) {
+		if (wlo == to)
+			continue;
+		o = wlo->wlr_output;
+		wlo->away = true;
+		wlo->away_mode = o->current_mode;
+		wlo->away_w = o->width;
+		wlo->away_h = o->height;
+		wlo->away_hz = o->refresh;
+		regions_park(o);
+	}
+	monitors_off();
+	desktop_moved();
+	update_output_config();
+	remote_tell();
+	warnx("the desktop is remote, on %s", spare->name);
+	return (true);
+}
+#endif
+
+/* The desktop back to the monitors; false, and it stays, when none is. */
+static bool
+desktop_back(void)
+{
+	struct wl_output	*from = output_of(spare), *home, *wlo;
+	struct wl_region	*wr = from->region;
+	struct wlr_output_state	 off;
+	struct swm_region	*r;
+	struct swm_workspace	*ws;
+
+	if (!monitors_on()) {
+		warnx("no monitor comes on: the desktop stays remote");
+		return (false);
+	}
+	wl_list_for_each(wlo, &outputs, link)
+		if (wlo->away && wlo->wlr_output->enabled)
+			wlo->away = false;
+	remote = desk_on = false;
+	layer_close_for_output(spare);
+	wlr_output_layout_remove(output_layout, spare);
+
+	/* Home, else to a monitor that has no region yet. */
+	home = wr->home != NULL ? output_of(wr->home) : NULL;
+	if (home != NULL && home->away)
+		home = NULL;
+	if (home == NULL) {
+		wr->spec = -1;
+		wl_list_for_each(wlo, &outputs, link)
+			if (wlo != from && !wlo->away &&
+			    wlo->region == NULL) {
+				home = wlo;
+				break;
+			}
+	}
+	wr->home = NULL;
+	if (home != NULL)
+		region_move(wr, home);
+	else {
+		/* Neither: its workspace on the first that waits. */
+		ws = wr->base.ws;
+		regions_park(spare);
+		regions_drop_parked(from);
+		TAILQ_FOREACH(r, &parked, entry)
+			if (!output_of(WL_REGION(r)->output)->away) {
+				r->ws = ws;
+				break;
+			}
+	}
+	wl_list_for_each(wlo, &outputs, link) {
+		if (wlo == from || wlo->away)
+			continue;
+		regions_unpark(wlo->wlr_output);
+		if (wlo->region == NULL && !output_region_new(wlo))
+			warnx("output %s: it has no workspace",
+			    wlo->wlr_output->name);
+	}
+	wlr_output_state_init(&off);
+	wlr_output_state_set_enabled(&off, false);
+	(void)wlr_output_commit_state(spare, &off);
+	wlr_output_state_finish(&off);
+	desktop_moved();
+	update_output_config();
+	remote_tell();
+	warnx("the desktop is back on the monitors");
+	return (true);
+}
+
+#ifndef SWM_DOM0
+/*
+ * The new place asks for the password.  But one that never had a region
+ * was on no monitor, and nobody has seen it: it does not lock.
+ */
+bool
+desktop_attach(void)
+{
+	if (attach_lock && (remote || next_ws_idx > 0))
+		(void)desktop_lock();
+	if (!remote)
+		return (desktop_away());
+	remote_tell();
+	return (true);
+}
+
+bool
+desktop_detach(void)
+{
+	if (!remote) {
+		remote_tell();
+		return (true);
+	}
+	/* None: it stays as it is, and open to who watches it. */
+	if (!monitors_on()) {
+		warnx("no monitor comes on: the desktop stays remote");
+		return (false);
+	}
+	/* Whoever is at the desk did not ask for it. */
+	(void)desktop_lock();
+	return (desktop_back());
+}
+
+void
+desktop_shut(void)
+{
+	(void)desktop_lock();
+}
+
+/* As SIGTERM: its programs and its sessions stop in order first. */
+void
+desktop_quit(void)
+{
+	term_requested = 1;
+	wl_display_terminate(wl_dpy);
+}
+
+uint32_t
+desktop_windows(void)
+{
+	struct swm_workspace	*ws;
+	struct swm_win		*w;
+	uint32_t		 n = 0;
+	int			 i;
+
+	for (i = 0; i < workspace_limit; i++) {
+		if ((ws = workspace_lookup(&wscr.base, i)) == NULL)
+			continue;
+		TAILQ_FOREACH(w, &ws->winlist, entry)
+			n++;
+	}
+	return (n);
+}
+
+bool
+desktop_remote(void)
+{
+	return (remote);
+}
+
+bool
+desktop_can_lock(void)
+{
+	return (lock_program());
+}
+
+const char *
+desktop_output(void)
+{
+	return (spare->name);
+}
+#endif
+
 static void
 new_output_handler(struct wl_listener *listener, void *data)
 {
@@ -8527,6 +9246,20 @@ new_output_handler(struct wl_listener *listener, void *data)
 		return;
 	}
 
+	/*
+	 * No screen of the desktop now: the spare, and a monitor that is
+	 * plugged in while the desktop is remote.
+	 */
+	if (output == spare || remote) {
+		wlo->away = output != spare;
+		wlo->seq = output != spare ? output_seq++ : -1;
+		output_listen(wlo);
+		wl_list_insert(outputs.prev, &wlo->link);
+		if (desk_on)
+			(void)monitors_on();
+		update_output_config();
+		return;
+	}
 	wlo->seq = output_seq++;
 
 	/* Set mode and scale. */
@@ -9828,6 +10561,17 @@ setup_screen(void)
 static const char	*conf_file;
 /* swm-wl -j: the job record's path, opened before the privileges drop. */
 static const char	*job_record;
+/* swm-wl -d: it runs on when its launcher ends. */
+#ifdef SWM_DOM0
+#define OPTIONS		"f:j:s:"
+#define USAGE_REMOTE	""
+static const bool	 outlive;
+#else
+#define OPTIONS		"df:j:r:s:"
+#define USAGE_REMOTE	"[-d] [-r fd] "
+static bool		 outlive;
+static int		 ready_fd = -1;	/* takes the display's name */
+#endif
 #ifdef SWM_DOM0
 /* Set when swm-wl is the dom0 appliance PID 1: then the privsep monitor IS
  * PID 1, so the compositor child's parent being PID 1 is the healthy state,
@@ -10727,8 +11471,19 @@ main(int argc, char **argv)
 	}
 #endif
 
-	while ((ch = getopt(argc, argv, "f:j:s:")) != -1) {
+	while ((ch = getopt(argc, argv, OPTIONS)) != -1) {
 		switch (ch) {
+#ifndef SWM_DOM0
+		case 'd':
+			outlive = true;
+			break;
+		case 'r':
+			ready_fd = atoi(optarg);
+			if (ready_fd < 3 || fcntl(ready_fd, F_SETFD,
+			    FD_CLOEXEC) == -1)
+				errx(1, "-r %s: no descriptor", optarg);
+			break;
+#endif
 		case 'f':
 			conf_file = optarg;
 			break;
@@ -10739,8 +11494,9 @@ main(int argc, char **argv)
 			/* Start-up command — reserved for future use. */
 			break;
 		default:
-			errx(1, "usage: swm-wl [-f config_file]"
-			    " [-j job_record] [-s startup_cmd]");
+			errx(1, "usage: swm-wl " USAGE_REMOTE
+			    "[-f config_file] [-j job_record]"
+			    " [-s startup_cmd]");
 		}
 	}
 
@@ -10938,7 +11694,7 @@ main(int argc, char **argv)
 		errx(1, "failed to install SIGHUP handler");
 
 	/*
-	 * Die when whatever launched us dies.  A compositor whose
+	 * Die when whatever launched us dies, but with -d.  A compositor whose
 	 * launcher is gone -- the script exited, the VT login ended, a
 	 * test harness that forgot to kill it -- must not linger: it
 	 * keeps the DRM master or a wayland-N socket, and the next start
@@ -10950,9 +11706,9 @@ main(int argc, char **argv)
 	 * privsep case this is the compositor child; the root monitor
 	 * arms its own in privsep.c.
 	 */
-	if (prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0) != 0)
+	if (!outlive && prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0) != 0)
 		warn("PR_SET_PDEATHSIG");
-	if (getppid() == 1
+	if (!outlive && getppid() == 1
 #ifdef SWM_DOM0
 	    && !swm_is_pid1	/* dom0: the monitor IS PID 1; that is healthy */
 #endif
@@ -11019,6 +11775,10 @@ main(int argc, char **argv)
 	startup_incomplete = 1;
 	if (atexit(restore_console_atexit) != 0)
 		warn("atexit");
+
+#ifndef SWM_DOM0
+	spare_add();
+#endif
 
 	/* Renderer and allocator. */
 #ifdef SWM_DOM0
@@ -11374,6 +12134,11 @@ main(int argc, char **argv)
 		    &new_input_method_listener);
 	}
 
+#ifndef SWM_DOM0
+	if (spare != NULL)
+		remote_start(wl_dpy);
+#endif
+
 	/* Virtual keyboard (input method / remote desktop keyboards). */
 	{
 		struct wlr_virtual_keyboard_manager_v1	*vkb_mgr;
@@ -11625,6 +12390,13 @@ main(int argc, char **argv)
 	 * teardown now, not to the failure handler.
 	 */
 	startup_incomplete = 0;
+#ifndef SWM_DOM0
+	if (ready_fd != -1) {
+		if (dprintf(ready_fd, "%s\n", socket) == -1)
+			warn("-r");
+		close(ready_fd);
+	}
+#endif
 
 	/*
 	 * Main event loop.  A call to the monitor that waits is refused in it
@@ -11643,6 +12415,11 @@ main(int argc, char **argv)
 	ctl_stop();
 
 	/* Cleanup: remove server-level listeners before destroying owners. */
+#ifndef SWM_DOM0
+	remote_stop();
+#endif
+	if (desk_timer != NULL)
+		wl_event_source_remove(desk_timer);
 	if (sigchld_source != NULL)
 		wl_event_source_remove(sigchld_source);
 	if (sigint_source != NULL)

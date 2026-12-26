@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="swm_remote_v1">
+  <copyright>
+    Copyright (c) 2026 Marco Peereboom &lt;marco@peereboom.us&gt;
+
+    Permission to use, copy, modify, and distribute this software for any
+    purpose with or without fee is hereby granted, provided that the above
+    copyright notice and this permission notice appear in all copies.
+
+    THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+    WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+    MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+    ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+    WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+    ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+    OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+  </copyright>
+
+  <interface name="swm_remote_v1" version="2">
+    <description summary="the desktop off its monitors, on a virtual output">
+      swm-wl gives this global to a program that shows the desktop
+      somewhere else, as swm-console does in a browser.  The state comes
+      at the bind, and each time it changes.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="as leave, and forget the object"/>
+    </request>
+
+    <request name="attach">
+      <description summary="the desktop to the virtual output">
+        The monitors go off.  The desktop locks first, unless the
+        configuration says no, or it is new and nobody has used it.  The answer is a state or a failed event.
+        The client keeps the object: when it goes and no client
+        watches, the desktop locks.  Each other client that shows the
+        desktop gets a taken event, and must not show it any more.
+      </description>
+    </request>
+
+    <request name="detach">
+      <description summary="lock the desktop, and back to the monitors">
+        The answer is a state or a failed event.
+      </description>
+    </request>
+
+    <request name="watch">
+      <description summary="a person sees the desktop through this client"/>
+    </request>
+
+    <request name="leave">
+      <description summary="nobody does any more">
+        A remote desktop locks when the last client that watches leaves
+        or goes.
+      </description>
+    </request>
+
+    <request name="lock" since="2">
+      <description summary="lock the desktop where it is"/>
+    </request>
+
+    <request name="quit" since="2">
+      <description summary="end the desktop, its programs first"/>
+    </request>
+
+    <request name="count" since="2">
+      <description summary="ask for a windows event"/>
+    </request>
+
+    <event name="output">
+      <description summary="the name of the virtual output, once"/>
+      <arg name="name" type="string"/>
+    </event>
+
+    <event name="state">
+      <description summary="where the desktop is, and if it can lock"/>
+      <arg name="remote" type="uint" summary="1: on the virtual output"/>
+      <arg name="lock" type="uint" summary="1: there is a lock program"/>
+    </event>
+
+    <event name="failed">
+      <description summary="the desktop does not move"/>
+    </event>
+
+    <event name="locked" since="2">
+      <description summary="at the bind, and when it locks or unlocks"/>
+      <arg name="locked" type="uint" summary="1: it is locked"/>
+    </event>
+
+    <event name="taken" since="2">
+      <description summary="another client has the desktop now"/>
+    </event>
+
+    <event name="windows" since="2">
+      <description summary="how many windows the desktop has"/>
+      <arg name="n" type="uint"/>
+    </event>
+  </interface>
+</protocol>

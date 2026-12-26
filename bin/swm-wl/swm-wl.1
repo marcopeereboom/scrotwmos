@@ -30,8 +30,10 @@
 .Nd scrotwmos Wayland compositor
 .Sh SYNOPSIS
 .Nm swm-wl
+.Op Fl d
 .Op Fl f Ar file
 .Op Fl j Ar record
+.Op Fl r Ar fd
 .Op Fl s Ar command
 .Sh DESCRIPTION
 .Nm
@@ -43,6 +45,14 @@ describes the configuration, the sessions, and the key bindings.
 .Pp
 The options are as follows:
 .Bl -tag -width Ds
+.It Fl d
+Continue when the program that started
+.Nm
+stops.
+Without this option,
+.Nm
+stops too.
+The appliance does not have this option.
 .It Fl f Ar file
 Read
 .Ar file
@@ -66,6 +76,14 @@ gives up root, so a file of root's stays root's: no program of the
 user can change it.
 Without it, or when it does not open, there is no control socket, and
 the desktop runs.
+.It Fl r Ar fd
+Write the name of the Wayland display and a newline to the open
+descriptor
+.Ar fd .
+.Nm
+does this when it accepts clients, and then closes
+.Ar fd .
+The appliance does not have this option.
 .It Fl s Ar command
 Accepted and ignored.
 .El
@@ -78,6 +96,35 @@ On the console, it needs a seat: a seat manager, such as
 or logind, hands it the screen and the input devices.
 .Nm
 refuses plain root.
+.Pp
+Off the appliance,
+.Nm
+has the global
+.Li swm_remote_v1 .
+With it, a client such as
+.Xr swm-console 1
+moves the desktop to a virtual output,
+.Li HEADLESS-remote ,
+and back.
+The monitors are off while the desktop is remote.
+A key at them locks the desktop, and lights them for the lock.
+Other programs see that output only then, and cannot turn an output on
+or off.
+.Pp
+A remote desktop locks when the last client that shows it to a person
+disconnects, or the client that moved it.
+It also locks before it moves back to the monitors.
+It locks before it leaves them, unless
+.Ic attach_lock
+is 0.
+All of these need the lock program of
+.Xr scrotwmos.conf 5 .
+.Xr swm-console 1
+describes the lock.
+.Pp
+Each program on the desktop can use this global, and can be the lock
+program.
+The lock keeps persons out, not programs of the user.
 .Pp
 Container sessions need the root monitor, which builds them and
 drops what it does not need.

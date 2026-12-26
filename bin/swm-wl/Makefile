@@ -58,7 +58,7 @@ SRCS =		main.c stubs.c guru_set.c wl_answer.c \
 		wl_fchan.c wl_fscreen.c \
 		wl_import.c wl_layer.c wl_scene.c wl_screen.c \
 		wl_log.c wl_lock.c wl_menu.c wl_mic.c wl_open.c wl_out.c wl_panel.c \
-		wl_relay.c \
+		wl_relay.c wl_remote.c \
 		wl_session.c wl_xwayland.c
 # The tree's archives, which the dom0's links too.
 DPADD =		$(BUILDDIR)/lib/libswm/libswm.a $(BUILDDIR)/lib/libbus/libbus.a \
@@ -72,7 +72,8 @@ LDADD =		$(DPADD) $(PC_LIBS) -lxcb -lm
 
 PROTO_HDR =	$(B)/wlr-layer-shell-unstable-v1-protocol.h \
 		$(B)/wlr-output-power-management-unstable-v1-protocol.h
-CLEANFILES =	$(PROTO_HDR) $(B)/*.tmp
+REMOTE_PROTO =	$(B)/swm-remote-v1-protocol.h $(B)/swm-remote-v1-code.c
+CLEANFILES =	$(REMOTE_PROTO)	$(PROTO_HDR) $(B)/*.tmp
 CLEANDIRS =	$(D)
 include ../../mk/bsd.prog.mk
 
@@ -83,7 +84,14 @@ $(B)/wlr-output-power-management-unstable-v1-protocol.h: \
     wlr-output-power-management-unstable-v1.xml | $(B)
 	$(SCANNER) server-header $< $@.tmp && mv $@.tmp $@
 
+$(B)/swm-remote-v1-protocol.h: swm-remote-v1.xml | $(B)
+	$(SCANNER) server-header $< $@.tmp && mv $@.tmp $@
+
+$(B)/swm-remote-v1-code.c: swm-remote-v1.xml | $(B)
+	$(SCANNER) private-code $< $@.tmp && mv $@.tmp $@
+
 $(OBJS): $(PROTO_HDR)
+$(B)/wl_remote.o: $(REMOTE_PROTO)
 $(B)/main.o: CFLAGS += $(VERSION_FLAGS)
 $(B)/wl_panel.o: CFLAGS += $(DATE_FLAGS)
 $(B)/main.o: $(call value_file,$(B)/.version,VERSION_FLAGS)
@@ -145,8 +153,10 @@ DOM0_CFLAGS =	$(TREE_LEVEL) $(TREE_CFLAGS) -D_GNU_SOURCE -DWLR_USE_UNSTABLE \
 # A TEST release's swm-wl (the top Makefile's TEST dom0): its crash key,
 # main.c's.
 TEST_CRASH ?=	0
-# The tree's sources, with the XWayland stub for XWayland.
-DOM0_SRCS =	$(filter-out wl_xwayland.c,$(SRCS)) wl_xwayland_stub.c
+# The tree's sources, with the XWayland stub for XWayland, and no remote
+# desktop.
+DOM0_SRCS =	$(filter-out wl_xwayland.c wl_remote.c,$(SRCS)) \
+		wl_xwayland_stub.c
 DOM0_OBJS =	$(addprefix $(D)/, $(DOM0_SRCS:.c=.o))
 # wlroots' private requires come in link order; none is Mesa's.
 DOM0_LDLIBS =	$(DPADD) $(DOM0_PC_LIBS) -lm

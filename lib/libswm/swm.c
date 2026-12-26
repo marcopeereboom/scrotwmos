@@ -104,6 +104,7 @@ int		bar_workspace_limit = 0;
 bool		bar_action_expand = false;
 
 bool		stack_enabled = true;
+bool		attach_lock = true;
 bool		clock_enabled = true;
 bool		iconic_enabled = false;
 bool		urgent_enabled = false;
@@ -279,6 +280,7 @@ setup_defaults(struct swm_ctx *c)
 	bar_workspace_limit = 0;
 	bar_action_expand = false;
 	stack_enabled = true;
+	attach_lock = true;
 	clock_enabled = true;
 	iconic_enabled = false;
 	urgent_enabled = false;

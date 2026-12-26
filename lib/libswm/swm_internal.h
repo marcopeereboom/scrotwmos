@@ -934,6 +934,7 @@ extern int		bar_justify;
 extern int		bar_workspace_limit;
 extern bool		bar_action_expand;
 extern bool		stack_enabled;
+extern bool		attach_lock;
 extern bool		clock_enabled;
 extern bool		iconic_enabled;
 extern bool		urgent_enabled;
