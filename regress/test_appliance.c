@@ -11914,7 +11914,10 @@ byol_fill(struct built *b)
 		    "bt/build/bin/swm-wl/swm-wl",
 		    "bt/build/bin/scrotwmctl/scrotwmctl",
 		    "bt/build/static/swmtool",
+		    "bt/build/bin/swm-console/swm-console",
+		    "bt/build/bin/swm-console/www/console.html",
 		    "bt/kernel/TREE",
+		    "bt/man/swm-console.1",
 		    "bt/man/swm-wl.1", "bt/man/scrotwmctl.1",
 		    "bt/man/scrotwmos.7",
 		    "bt/man/scrotwmos.conf.5", "bt/man/swmtool.8",
@@ -11923,6 +11926,7 @@ byol_fill(struct built *b)
 		static const char *const	mk[] = { "bt", "bt/build",
 		    "bt/build/bin", "bt/build/bin/swm-wl",
 		    "bt/build/bin/scrotwmctl", "bt/build/static", "bt/kernel",
+		    "bt/build/bin/swm-console", "bt/build/bin/swm-console/www",
 		    "bt/man", "fb", "fb/etc", "fb/etc/runit",
 		    "fb/etc/runit/runsvdir", "fb/etc/runit/runsvdir/default" };
 		uint8_t		*got;
@@ -11962,7 +11966,10 @@ byol_fill(struct built *b)
 		q[l > 0 ? l : 0] = '\0';
 		ok = ok && strcmp(q,
 		    "/usr/lib/scrotwmos/build/bin/swm-wl/swm-wl") == 0 &&
-		    is("fb/usr/local/bin/scrotwmctl", S_IFLNK);
+		    is("fb/usr/local/bin/scrotwmctl", S_IFLNK) &&
+		    is("fb/usr/local/bin/swm-console", S_IFLNK) &&
+		    is("fb/usr/lib/scrotwmos/build/bin/swm-console/www/"
+		    "console.html", S_IFREG);
 		at("fb/usr/local/bin/swmtool", p, sizeof(p));
 		l = readlink(p, q, sizeof(q) - 1);
 		q[l > 0 ? l : 0] = '\0';

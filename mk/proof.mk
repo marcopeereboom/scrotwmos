@@ -537,6 +537,7 @@ PROOF_BYOL_CHECKS = \
     'the shell set: tmux, vim, git, rg|has tmux vim git rg' \
     'the rescue set: cryptsetup, ddrescue, nvme, parted|has cryptsetup ddrescue nvme parted' \
     'swm-wl'\''s runtime: wlroots 0.20|ls $$R/usr/lib/libwlroots-0.20.so* > /dev/null' \
+    'swm-console on the PATH, with its page and its libraries|test -f $$R/usr/lib/scrotwmos/build/bin/swm-console/www/console.html && sudo -n chroot $$R /usr/local/bin/swm-console -h 2>&1 | grep -q "^usage: swm-console"' \
     'swmtool on the PATH: the tree'\''s static one, and it runs|[ "$$(readlink $$R/usr/local/bin/swmtool)" = /usr/lib/scrotwmos/build/static/swmtool ] && $$R/usr/lib/scrotwmos/build/static/swmtool help > /dev/null' \
     'wheel is root'\''s by sudo|sudo -n grep -qx "%wheel ALL=(ALL:ALL) ALL" $$R/etc/sudoers.d/wheel' \
     'the power button: acpid on|test -L $$R/etc/runit/runsvdir/default/acpid' \

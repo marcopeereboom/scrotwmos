@@ -22,6 +22,7 @@
 VOID_TREE = git base-devel pkgconf clang mdocml libxkbcommon-devel \
 	libseat-devel libinput-devel pixman-devel wayland-devel libdrm-devel \
 	wlroots0.20-devel libwebsockets-devel libzstd-devel libyaml-devel \
+	libjpeg-turbo-devel openh264-devel \
 	Vulkan-Headers iproute2 curl tar bzip2 zstd cpio signify \
 	e2fsprogs qemu-img
 # swm-x11.
@@ -38,8 +39,8 @@ VOID_MEDIA = sudo meson ninja bison flex bc perl openssl-devel \
 VOID_PROOFS = qemu qemu-firmware ImageMagick swtpm cdrtools
 VOID_LEGS = wlrctl wtype grim xorg-server-xwayland xorg-server-xvfb \
 	xdotool xterm xdpyinfo strace foot gvim
-# swm-console, which "all" does not make, and its suite.
-VOID_CONSOLE = libjpeg-turbo-devel openh264-devel wlr-randr openssh
+# swm-console's suite.
+VOID_CONSOLE = wlr-randr openssh
 # The root suites: the time travel's btrfs, the network isolation's
 # nft, arping and ping, a user's id maps.
 VOID_ROOT = btrfs-progs nftables iputils shadow

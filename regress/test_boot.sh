@@ -76,7 +76,8 @@ PLAN=35
 
 [ -x "$SWMTOOL" ] || skip "no swmtool (make -C installer)"
 # byol's tree, the one list (mk/byol-tree.mk): its binaries built.
-for _b in bin/swm-wl/swm-wl bin/scrotwmctl/scrotwmctl agent/scrotwmd \
+for _b in bin/swm-wl/swm-wl bin/swm-console/swm-console \
+    bin/scrotwmctl/scrotwmctl agent/scrotwmd \
     static/swmtool vmm/swm-vmm bin/ttd/ttd bin/tt/tt \
     bin/swm-exchange/swm-exchange; do
 	[ -x "$ROOT/build/$_b" ] ||

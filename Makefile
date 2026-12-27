@@ -22,7 +22,7 @@ include $(CURDIR)/mk/cc.mk
 # Rootfs for the container/ns suites; override for a nonstandard path.
 ROOTFS ?= $(HOME)/scrotwmos-root
 
-all: libcompat libswm libbus libsession libtt libkeys swm-x11 swm-wl swm-web scrotwmd scrotwmctl swmtool ttd tt swm-exchange
+all: libcompat libswm libbus libsession libtt libkeys swm-x11 swm-wl swm-web swm-console scrotwmd scrotwmctl swmtool ttd tt swm-exchange
 
 # The build's version, $(VERSION_FILE).
 include $(CURDIR)/mk/version.mk
@@ -51,6 +51,8 @@ LIBSWMHACK_SO = $(BUILDDIR)/lib/libswmhack/libswmhack.so
 X11_BIN = $(BUILDDIR)/bin/swm-x11/swm-x11
 WL_BIN = $(BUILDDIR)/bin/swm-wl/swm-wl
 WEB_BIN = $(BUILDDIR)/bin/swm-web/swm-web
+CONSOLE_BIN = $(BUILDDIR)/bin/swm-console/swm-console
+CONSOLE_PAGE = $(BUILDDIR)/bin/swm-console/www/console.html
 SCROTWMD_BIN = $(BUILDDIR)/bin/scrotwmd/scrotwmd
 SCROTWMCTL_BIN = $(BUILDDIR)/bin/scrotwmctl/scrotwmctl
 TTD_BIN = $(BUILDDIR)/bin/ttd/ttd
@@ -109,9 +111,10 @@ $(WEB_BIN): $(LIBSWM_A) $(LIBCOMPAT_A) FORCE
 	cd bin/swm-web && $(MAKE) BUILDDIR=$(BUILDDIR)
 swm-web: $(WEB_BIN)
 
-# The remote console.  Not in all: it alone needs libjpeg-turbo and OpenH264.
-swm-console: FORCE
+# The remote console, and its page beside it.
+$(CONSOLE_BIN) $(CONSOLE_PAGE) &: FORCE
 	cd bin/swm-console && $(MAKE) BUILDDIR=$(BUILDDIR)
+swm-console: $(CONSOLE_BIN) $(CONSOLE_PAGE)
 
 $(WL_BIN): $(LIBSWM_A) $(LIBBUS_A) $(LIBMONITOR_A) $(LIBTT_A) $(LIBSESSION_A) \
     $(LIBKEYS_A) $(LIBCOMPAT_A) $(VERSION_FILE) FORCE
@@ -2792,6 +2795,7 @@ RELEASE_FILES = $(REL)/swmstub.efi $(REL)/swmstub.signed $(REL)/keymaps/.made \
 # (the package's, dom0.signed's initramfs) and the gfx VM's vmm-gfx.  The
 # worlds' repo packs byol's scrotwmd and swmtool.
 REL_BINS = $(addprefix $(REL)/byol/build/,bin/swm-wl/swm-wl \
+	bin/swm-console/swm-console \
 	bin/scrotwmctl/scrotwmctl bin/scrotwmd/scrotwmd bin/ttd/ttd \
 	bin/tt/tt \
 	bin/swm-exchange/swm-exchange \

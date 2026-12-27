@@ -153,6 +153,49 @@ At power off, the compositor stops its sessions first.
 .Cm MOD+Shift+Delete
 locks the screen with swaylock, and so do five idle minutes.
 The box locks before it sleeps.
+.Ss The desktop on another machine
+.Xr swm-console 1
+moves the desktop, with its sessions, to a web browser on another
+machine, and back.
+It needs sshd here.
+The package set
+.Li shell
+installs it, and it is off.
+.Pp
+byol has one password, and it also opens the disk.
+So let sshd take keys only.
+As the login user, put the public key of the other machine in
+.Pa ~/.ssh/authorized_keys .
+Then, as root, write
+.Pa /etc/ssh/sshd_config.d/20-keys.conf :
+.Bd -literal -offset indent
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+.Ed
+.Pp
+Then turn sshd on:
+.Bd -literal -offset indent
+# ln -s /etc/sv/sshd /var/service/
+.Ed
+.Pp
+On the other machine, which needs
+.Xr swm-console 1
+too:
+.Bd -literal -offset indent
+$ swm-console connect user@host.example
+.Ed
+.Pp
+The desktop locks, and the browser asks for the password.
+If the other machine has no
+.Xr swm-console 1 ,
+its manual shows how to use
+.Xr ssh 1
+alone.
+.Pp
+.Cm swm-console new
+starts a second desktop.
+It has no root, so its container sessions do not start.
 .Ss Sessions
 Workspaces with no session belong to
 .Li host :
@@ -363,6 +406,10 @@ It adds no package to the box, not even qemu:
 names each package it lacks and the
 .Xr xbps-install 1
 line that adds them.
+A box from before
+.Xr swm-console 1
+needs three:
+.Ql xbps-install libwebsockets libjpeg-turbo openh264 .
 The task keeps a config file edited since the install and shows what
 the release adds to it.
 It refuses an older release.
@@ -468,6 +515,7 @@ has the rest: Fedora and OpenBSD images, a VM moved over from another
 box, clones, and temporary VMs.
 .Sh SEE ALSO
 .Xr scrotwmctl 1 ,
+.Xr swm-console 1 ,
 .Xr swm-wl 1 ,
 .Xr scrotwmos.conf 5 ,
 .Xr swmtool-answer 5 ,

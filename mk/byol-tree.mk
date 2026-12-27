@@ -18,8 +18,8 @@
 # mk/byol-tree.mk -- byol's scrotwmos tree, the one list: what swmtool
 # fill byol copies under /usr/lib/scrotwmos, laid out as the launcher
 # walks it (session_launcher_tree_root: up from its binary to the
-# directory holding kernel/TREE).  The glibc compositor and
-# scrotwmctl, the static agent, the static swmtool, swm-vmm, byol's boot
+# directory holding kernel/TREE).  The glibc compositor,
+# swm-console with its page and scrotwmctl, the static agent, the static swmtool, swm-vmm, byol's boot
 # stub, the signed guest blob with its index and the tree key, the
 # guest's native-context Mesa and its manifest (each by its index line),
 # swmtool vm create's sizes, the man pages, and the version.  With a
@@ -62,13 +62,14 @@ BYOL_SIZES = $(BYOL_VM_SIZES) $(BYOL_CT_SIZES)
 # The man pages of what the tree ships, under man/: swmtool fill byol
 # links each into /usr/local/share/man, on man's path.
 BYOL_MAN = bin/swm-wl/swm-wl.1 bin/scrotwmctl/scrotwmctl.1 \
+	bin/swm-console/swm-console.1 \
 	share/man/man7/scrotwmos.7 share/man/man7/scrotwmos-byol.7 \
 	lib/libswm/scrotwmos.conf.5 installer/swmtool.8 \
 	installer/swmtool-answer.5 vmm/swm-vmm.8 bin/scrotwmd/scrotwmd.8
 
 # The top make's targets that build what byol_take and byol_take_kernel
 # take, but vmm-gfx: a suite that makes the tree has them as its needs.
-BYOL_NEEDS = swm-wl scrotwmctl scrotwmd ttd tt swm-exchange \
+BYOL_NEEDS = swm-wl swm-console scrotwmctl scrotwmd ttd tt swm-exchange \
 	swmtool-static vmm stub kernel nctx-mesa
 
 # The one list: each file the tree takes, "<from> <to, under the tree>
@@ -77,6 +78,10 @@ BYOL_NEEDS = swm-wl scrotwmctl scrotwmd ttd tt swm-exchange \
 # $(call byol_take_kernel,<build>) is the index, its signature and the
 # files its lines name, known once the kernels are made.
 byol_take = $(1)/bin/swm-wl/swm-wl build/bin/swm-wl/swm-wl 0755 \
+	$(1)/bin/swm-console/swm-console \
+	    build/bin/swm-console/swm-console 0755 \
+	$(1)/bin/swm-console/www/console.html \
+	    build/bin/swm-console/www/console.html 0644 \
 	$(1)/bin/scrotwmctl/scrotwmctl build/bin/scrotwmctl/scrotwmctl 0755 \
 	$(1)/bin/ttd/ttd build/bin/ttd/ttd 0755 \
 	$(1)/bin/tt/tt build/bin/tt/tt 0755 \

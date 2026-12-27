@@ -156,14 +156,15 @@ static const char *const	rescue_base[] = { "base-container",
  * OVMF, cdrtools' mkisofs its install ISO (vm_image_openbsd.c), curl and
  * gnupg's gpgv the builds' fetches and checks: vm_deps.c's need lists;
  * qrencode the TOTP secret's QR code for a phone (tpm.c preboot_tpm_totp);
- * wireless-regdb the WiFi's channels and power where the box is.
+ * wireless-regdb the WiFi's channels and power where the box is;
+ * libwebsockets, libjpeg-turbo and openh264 what swm-console links.
  */
 static const char *const	byol_base[] = {
 	"base-system", "linux7.3", "linux-base", "device-mapper", "dosfstools",
 	"wlroots0.20", "fontconfig", "xkeyboard-config", "openntpd", "acpid",
 	"sudo", "swaylock", "swayidle", "xdg-utils", "qemu-system-amd64",
 	"qemu-img", "qemu-firmware", "cdrtools", "curl", "gnupg", "qrencode",
-	"wireless-regdb", NULL
+	"wireless-regdb", "libwebsockets", "libjpeg-turbo", "openh264", NULL
 };
 
 static int	copy_tree(const char *, const char *, uid_t);
@@ -1545,6 +1546,7 @@ static const char	byol_sudoers[] = "%wheel ALL=(ALL:ALL) ALL\n";
 /* What byol's PATH runs from the tree: <name> -> tree/<rel>. */
 static const char *const	byol_links[][2] = {
 	{ "swm-wl", "build/bin/swm-wl/swm-wl" },
+	{ "swm-console", "build/bin/swm-console/swm-console" },
 	{ "scrotwmctl", "build/bin/scrotwmctl/scrotwmctl" },
 	{ "swmtool", "build/static/swmtool" },
 	{ "tt", "build/bin/tt/tt" }
@@ -1553,6 +1555,7 @@ static const char *const	byol_links[][2] = {
 /* Its man pages, the tree's man/ (mk/byol-tree.mk), on man's path. */
 static const char *const	byol_man[][2] = {
 	{ "man1", "swm-wl.1" },
+	{ "man1", "swm-console.1" },
 	{ "man1", "scrotwmctl.1" },
 	{ "man7", "scrotwmos.7" },
 	{ "man5", "scrotwmos.conf.5" },
