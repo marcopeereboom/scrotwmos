@@ -30,8 +30,9 @@ byol_root() {
 	mkdir -p "$1/man" "$2/etc/sv/swm-wl" "$2/etc/scrotwmos" \
 	    "$2/usr/lib/scrotwmos" || return 1
 	echo "0.0.2 2026-11-11" > "$1/VERSION"
-	for _m in swm-wl.1 scrotwmctl.1 scrotwmos.7 scrotwmos.conf.5 \
-	    swmtool.8 swmtool-answer.5 swm-vmm.8 scrotwmd.8; do
+	for _m in swm-wl.1 swm-console.1 scrotwmctl.1 scrotwmos.7 \
+	    scrotwmos.conf.5 swmtool.8 swmtool-answer.5 swm-vmm.8 \
+	    scrotwmd.8; do
 		echo ".Dd $_m" > "$1/man/$_m"
 	done
 	printf "SWM_USER='%s'\nSWM_KEYBOARD='us'\n" "${3:-marco}" \
