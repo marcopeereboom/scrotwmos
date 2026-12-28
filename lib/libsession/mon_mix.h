@@ -42,6 +42,12 @@
  * gets a period: a VM records silence.  It goes off as its source ends.
  *
  * A source that sends a bad record, or more than its credits, is ended.
+ * A container's FIFO has no credits: at most MIX_READS reads of it a
+ * period, so one that writes without end is held to that, and costs the
+ * other sources, the card and the monitor's calls below nothing they
+ * hear.  What a listener can hear go wrong is logged, each source's at
+ * most once in MIX_SAY_NS: periods lost, gaps, and a microphone whose
+ * periods its session does not take.
  * The mixer is a thread of the monitor's own: the monitor's loop can
  * wait seconds (an unlock's bcrypt, a disk's answer), and the card's
  * buffer is 40 ms, up to 160 ms for a card with no 10 ms period.  The
@@ -51,6 +57,8 @@
 #include <sys/types.h>
 
 #define MIX_SRC_MAX	256		/* MONITOR_MAX_SESSIONS */
+#define MIX_READS	16		/* each a period of bytes, or more */
+#define MIX_SAY_NS	10000000000ULL
 
 /*
  * The mixer's thread, the mixer empty, its card none, its nodes under

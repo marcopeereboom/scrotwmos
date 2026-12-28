@@ -22,14 +22,17 @@
  * period past the source's credits, ends the source: its socket closed.
  * mix_end closes it.  A container's FIFO: drained as its writer writes,
  * never holding it; its microphone's made beside it, its session's own;
- * mix_end lets it go.  The microphone: on for a source alone, off as that
- * source ends.  check-sound plays and records a card.
+ * one that writes without end is held to MIX_READS a period, on or
+ * yanked; mix_end lets it go.  The microphone: on for a source alone,
+ * off as that source ends.  check-sound plays and records a card.
  *
  * A stream's ring (mix_ring.c): it plays once primed and keeps its
  * writer's frames whole across its end and a byte at a time; a writer
  * faster or slower than the card by 2000 ppm plays on, a frame slipped
  * now and then, never a period lost or of silence; a full ring drops its
- * oldest period.
+ * oldest period.  A sound shorter than the prime plays as soon as a
+ * longer one, to its last frame, and leaves none for the next; a stop
+ * short of 200 ms is counted as a gap.
  */
 
 #include "lib/libsession/mix_ring.h"
@@ -118,7 +121,7 @@ ring_drift(int ppm, uint32_t burst, int periods, int *slips)
 			per += burst;
 		ring_feed(per, 1000);
 		fed += per;
-		if (mix_ring_due(&ring) == 0) {
+		if (!mix_ring_due(&ring, (uint64_t)(i + 1) * SND_PERIOD_NS)) {
 			if (played)
 				return (0);
 			continue;	/* not primed yet */
@@ -139,6 +142,28 @@ ring_drift(int ppm, uint32_t burst, int periods, int *slips)
 		}
 	}
 	return (1);
+}
+
+/*
+ * The bytes a FIFO's writer that never stops gets rid of in ms, the most
+ * the mixer may take in that time in *most: a pipe's worth, and
+ * MIX_READS reads of the ring's size at most for each period begun.
+ */
+static uint64_t
+flood(int w, int ms, uint64_t *most)
+{
+	static uint8_t	b[65536];
+	uint64_t	n = 0;
+	int64_t		t0 = now_ms();
+	ssize_t		r;
+
+	while (now_ms() - t0 < ms)
+		if ((r = write(w, b, sizeof(b))) > 0)
+			n += (uint64_t)r;
+	*most = sizeof(b) + (uint64_t)((now_ms() - t0) / 10 + 1) *
+	    (2 * MIX_RING_FRAMES * SND_FRAME_BYTES +
+	    (MIX_READS - 2) * SND_PERIOD_BYTES);
+	return (n);
 }
 
 /* A period to the mixer: 0, or -1. */
@@ -193,7 +218,7 @@ main(void)
 	int	sv[2], tv[2], k, ok;
 	int64_t	t0;
 
-	tally_plan(27);
+	tally_plan(32);
 	printf("--- test_mon_mix ---\n");
 	if (mix_start("/nonexistent") != 0)
 		errx(1, "no mixer");
@@ -284,6 +309,24 @@ main(void)
 		tally_check(off == sizeof(pcm),
 		    "its writer never held: half a second of bytes taken, past "
 		    "the FIFO's room");
+		{
+			uint64_t	most, n1, n2;
+
+			if (fcntl(w, F_SETFL, O_NONBLOCK) != 0)
+				err(1, "O_NONBLOCK");
+			n1 = flood(w, 300, &most);
+			ok = n1 > SND_PERIOD_BYTES && n1 <= most;
+			mix_set(6, 0);
+			n2 = flood(w, 300, &most);
+			tally_check(ok && n2 > SND_PERIOD_BYTES && n2 <= most,
+			    "a writer without end held to a bound each "
+			    "period, on or yanked");
+			if (!ok || n2 > most)
+				fprintf(stderr, "    took %llu, %llu of "
+				    "%llu\n", (unsigned long long)n1,
+				    (unsigned long long)n2,
+				    (unsigned long long)most);
+		}
 		(void)close(w);
 		mix_end(6);
 		/* The thread's poll lets the FIFO go as it wakes. */
@@ -306,23 +349,56 @@ main(void)
 		int16_t		out[SND_PERIOD_FRAMES * SND_CHANNELS];
 		uint8_t		*at;
 		uint32_t	j;
+		uint64_t	t = 1000000000ULL;
 		int		slips;
 
 		mix_ring_reset(&ring);
 		next = 0;
 		ring_feed(MIX_RING_PRIME - 1, SND_FRAME_BYTES * 2048);
-		ok = mix_ring_periods(&ring) == 0;
+		ok = !mix_ring_due(&ring, t);
 		ring_feed(1, SND_FRAME_BYTES * 2048);
-		tally_check(ok && mix_ring_periods(&ring) ==
-		    MIX_RING_PRIME / SND_PERIOD_FRAMES,
-		    "a ring plays once primed, its whole periods");
+		tally_check(ok && mix_ring_due(&ring, t),
+		    "a ring plays once primed");
+
+		/* Two periods and 40 frames, none 0; nothing after them. */
+		mix_ring_reset(&ring);
+		next = 1;
+		ring_feed(2 * SND_PERIOD_FRAMES + 40, SND_FRAME_BYTES * 2048);
+		ok = !mix_ring_due(&ring, t) &&
+		    !mix_ring_due(&ring, t + MIX_RING_WAIT_NS - 1);
+		t += MIX_RING_WAIT_NS;
+		tally_check(ok && mix_ring_due(&ring, t),
+		    "a sound shorter than the prime plays in the prime's time");
+		for (slips = 0; mix_ring_due(&ring, t) && slips < 10; slips++) {
+			mix_ring_period(&ring, out);
+			t += SND_PERIOD_NS;
+		}
+		for (j = 0; j < SND_PERIOD_FRAMES && out[2 * j] != 0; j++)
+			;
+		ok = slips == 3 && j >= 40 && j <= 42 &&
+		    out[2 * j - 2] == 2 * SND_PERIOD_FRAMES + 40;
+		for (; j < SND_PERIOD_FRAMES; j++)
+			ok = ok && out[2 * j] == 0 && out[2 * j + 1] == 0;
+		tally_check(ok && ring.held == 0 && !mix_ring_due(&ring, t),
+		    "to its last frame, then silence, none kept for the next");
+		tally_check(ring.gaps == 0 && ring.lost == 0,
+		    "its end is no gap");
+		ring_feed(MIX_RING_PRIME, SND_FRAME_BYTES * 2048);
+		ok = mix_ring_due(&ring, t + MIX_RING_GAP_NS) &&
+		    ring.gaps == 0;
+		while (mix_ring_due(&ring, t))
+			mix_ring_period(&ring, out);
+		ring_feed(MIX_RING_PRIME, SND_FRAME_BYTES * 2048);
+		tally_check(ok && mix_ring_due(&ring, t + MIX_RING_WAIT_NS) &&
+		    ring.gaps == 1, "a gap counted when it plays again within "
+		    "200 ms, not later");
 
 		/* A byte at a time, its first period across the ring's end. */
 		mix_ring_reset(&ring);
 		ring.first = MIX_RING_FRAMES - 100;
 		next = 1000;
 		ring_feed(MIX_RING_PRIME + 7, 1);
-		ok = mix_ring_periods(&ring) > 0;
+		ok = mix_ring_due(&ring, t);
 		mix_ring_period(&ring, out);
 		for (j = 1; ok && j < SND_PERIOD_FRAMES - 1; j++)
 			ok = out[2 * j] == (int16_t)(out[0] + j) &&
@@ -351,7 +427,8 @@ main(void)
 		ok = mix_ring_room(&ring, &at) == 0 &&
 		    ring.held == MIX_RING_FRAMES;
 		ring_feed(1, SND_FRAME_BYTES * 2048);
-		tally_check(ok && ring.first == SND_PERIOD_FRAMES,
+		tally_check(ok && ring.first == SND_PERIOD_FRAMES &&
+		    ring.lost == 1,
 		    "a full ring: no room, its oldest period dropped only for "
 		    "a new frame");
 		mix_ring_period(&ring, out);

@@ -25,6 +25,18 @@ mix_ring_reset(struct mix_ring *r)
 {
 	r->first = r->held = r->part = r->mean = 0;
 	r->primed = 0;
+	r->since = r->stopped = 0;
+	r->lost = r->gaps = 0;
+}
+
+/* It plays from here, its mean what it holds after a period. */
+static void
+prime(struct mix_ring *r)
+{
+	r->primed = 1;
+	r->since = 0;
+	r->mean = r->held > SND_PERIOD_FRAMES ?
+	    16 * (r->held - SND_PERIOD_FRAMES) : 0;
 }
 
 /* n frames taken from first. */
@@ -71,42 +83,62 @@ mix_ring_put(struct mix_ring *r, size_t n)
 	r->part += (uint32_t)n;
 	r->held += r->part / SND_FRAME_BYTES;
 	r->part %= SND_FRAME_BYTES;
-	if (!r->primed && r->held >= MIX_RING_PRIME) {
-		r->primed = 1;
-		r->mean = 16 * (r->held - SND_PERIOD_FRAMES);
+	if (!r->primed && r->held >= MIX_RING_PRIME)
+		prime(r);
+}
+
+/* Its last frame played: it waits for a prime again. */
+static void
+stop(struct mix_ring *r)
+{
+	r->primed = 0;
+	r->stopped = r->now;
+}
+
+int
+mix_ring_due(struct mix_ring *r, uint64_t now)
+{
+	r->now = now;
+	if (r->held == 0) {
+		if (r->primed)
+			stop(r);
+		return (0);
 	}
-}
-
-uint32_t
-mix_ring_periods(const struct mix_ring *r)
-{
-	return (r->primed ? r->held / SND_PERIOD_FRAMES : 0);
-}
-
-uint32_t
-mix_ring_due(struct mix_ring *r)
-{
-	if (r->primed && r->held < SND_PERIOD_FRAMES)
-		r->primed = 0;
-	return (mix_ring_periods(r));
+	if (!r->primed) {
+		if (r->since == 0)
+			r->since = now;
+		if (now - r->since < MIX_RING_WAIT_NS)
+			return (0);
+		prime(r);
+	}
+	if (r->stopped != 0 && now - r->stopped < MIX_RING_GAP_NS)
+		r->gaps++;
+	r->stopped = 0;
+	return (1);
 }
 
 void
 mix_ring_period(struct mix_ring *r, int16_t *out)
 {
-	uint32_t	k, use = SND_PERIOD_FRAMES, at;
+	uint32_t	k, use = SND_PERIOD_FRAMES, n = SND_PERIOD_FRAMES, at;
 
 	/* Past the top (a stall's backlog): back to the mean at once. */
 	if (r->held > MIX_RING_TOP) {
 		while (r->held > MIX_RING_PRIME)
-			take(r, SND_PERIOD_FRAMES);
-		r->mean = 16 * (r->held - SND_PERIOD_FRAMES);
+			mix_ring_drop(r);
+		prime(r);
 	}
 	if (r->mean / 16 > MIX_RING_HIGH && r->held > SND_PERIOD_FRAMES)
 		use++;		/* the frame past the period skipped */
 	else if (r->mean / 16 < MIX_RING_LOW)
 		use--;		/* the last frame said twice */
-	for (k = 0; k < SND_PERIOD_FRAMES; k++) {
+	if (r->held < use) {
+		memset(out + (size_t)r->held * SND_CHANNELS, 0,
+		    (size_t)(SND_PERIOD_FRAMES - r->held) * SND_FRAME_BYTES);
+		n = use = r->held;
+		stop(r);
+	}
+	for (k = 0; k < n; k++) {
 		at = (r->first + (k < use ? k : use - 1)) % MIX_RING_FRAMES;
 		memcpy(out + (size_t)k * SND_CHANNELS,
 		    r->f + (size_t)at * SND_CHANNELS, SND_FRAME_BYTES);
@@ -120,4 +152,5 @@ void
 mix_ring_drop(struct mix_ring *r)
 {
 	take(r, SND_PERIOD_FRAMES);
+	r->lost++;
 }

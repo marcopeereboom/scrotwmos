@@ -68,6 +68,9 @@ struct mix_src {
 	int		stream;		/* raw bytes, no credits: a container's */
 	int		on;
 	uint32_t	first, n;	/* a VM's periods held, a ring */
+	uint64_t	later;		/* a stream is not read before this */
+	int		deaf;		/* its last microphone period refused */
+	uint64_t	said, deaf_said;	/* 0: not yet */
 };
 
 /*
@@ -128,6 +131,8 @@ src_add(int slot, int fd, int wfd, int mfd)
 	s->stream = wfd >= 0;
 	s->on = 1;
 	s->first = s->n = 0;
+	s->later = s->said = s->deaf_said = 0;
+	s->deaf = 0;
 	if (s->stream)
 		mix_ring_reset(&buf[slot].ring);
 	return (0);
@@ -372,9 +377,28 @@ cap_open(void)
 }
 
 /*
+ * The microphone's period for slot written, or not (ok 0, errno why):
+ * the first one not after one that was, said.
+ */
+static void
+heard_by(int slot, int ok)
+{
+	struct mix_src	*s = &mx.src[slot];
+	uint64_t	 t = now_ns();
+
+	if (!ok && !s->deaf && (s->deaf_said == 0 ||
+	    t - s->deaf_said >= MIX_SAY_NS)) {
+		warn("monitor: sound: slot %d does not take its microphone",
+		    slot);
+		s->deaf_said = t;
+	}
+	s->deaf = !ok;
+}
+
+/*
  * One period of the capture to the microphone's session, as it came:
  * a VM's as an SND_REC record, a container's raw into its microphone
- * FIFO.  A peer with no room loses the period; a VM gone ends it.  An
+ * FIFO.  A peer with no room loses the period, said; a VM gone ends it.  An
  * overrun is PREPARE, START and on; a card gone closes the capture.
  */
 static void
@@ -404,36 +428,33 @@ hear(void)
 	if (s->stream) {
 		/* A period is under PIPE_BUF: it goes whole, or not at all. */
 		if (s->mfd >= 0)
-			(void)write(s->mfd, mx.heard.pcm, SND_PERIOD_BYTES);
+			heard_by(mx.mic, write(s->mfd, mx.heard.pcm,
+			    SND_PERIOD_BYTES) == SND_PERIOD_BYTES);
 		return;
 	}
 	if (send(s->fd, &mx.heard, sizeof(mx.heard), MSG_DONTWAIT |
-	    MSG_NOSIGNAL) < 0 && errno != EAGAIN && errno != ENOBUFS)
+	    MSG_NOSIGNAL) >= 0)
+		heard_by(mx.mic, 1);
+	else if (errno == EAGAIN || errno == ENOBUFS)
+		heard_by(mx.mic, 0);
+	else
 		src_end(mx.mic);
 }
 
-/* The whole periods slot holds. */
-static uint32_t
-periods(int slot)
+/* 1 when slot's samples go to the card: on, and a card that plays. */
+static int
+plays(int slot)
 {
-	return (mx.src[slot].stream ? mix_ring_periods(&buf[slot].ring) :
-	    mx.src[slot].n);
+	return (mx.src[slot].on && mx.card >= 0 && !mx.refused);
 }
 
-/*
- * Slot's oldest period taken: a stream's dropped, a VM's a credit back.
- * A peer gone ends it.
- */
+/* A VM's oldest period taken, a credit back.  A peer gone ends it. */
 static void
 take(int slot)
 {
 	struct mix_src		*s = &mx.src[slot];
 	struct snd_credit	 c;
 
-	if (s->stream) {
-		mix_ring_drop(&buf[slot].ring);
-		return;
-	}
 	s->first = (s->first + 1) % SND_WINDOW;
 	s->n--;
 	c.op = SND_CREDIT;
@@ -445,7 +466,9 @@ take(int slot)
 
 /*
  * A stream's bytes, as they came, into its ring (mix_ring: its writer's
- * clock and the card's drift apart).
+ * clock and the card's drift apart), or nowhere while it does not play.
+ * With more there after MIX_READS, the rest a period later: the card
+ * takes a period in that time, and the lock is held for no more.
  */
 static void
 read_stream(int slot)
@@ -454,21 +477,25 @@ read_stream(int slot)
 	uint8_t		*at;
 	size_t		 room;
 	ssize_t		 r;
+	int		 i, on = plays(slot);
 
-	for (;;) {
-		if ((room = mix_ring_room(g, &at)) == 0) {
-			/* Full: the oldest period goes only for new bytes. */
-			if ((r = read(mx.src[slot].fd, mx.spill,
-			    sizeof(mx.spill))) <= 0)
-				break;
-			mix_ring_drop(g);
-			mix_ring_fill(g, mx.spill, (size_t)r);
+	for (i = 0; i < MIX_READS; i++) {
+		if (on && (room = mix_ring_room(g, &at)) > 0) {
+			if ((r = read(mx.src[slot].fd, at, room)) <= 0)
+				return;	/* EAGAIN, or no writer: ours stays */
+			mix_ring_put(g, (size_t)r);
 			continue;
 		}
-		if ((r = read(mx.src[slot].fd, at, room)) <= 0)
-			break;		/* EAGAIN, or no writer: ours stays */
-		mix_ring_put(g, (size_t)r);
+		if ((r = read(mx.src[slot].fd, mx.spill,
+		    sizeof(mx.spill))) <= 0)
+			return;
+		if (!on)
+			continue;
+		/* Full: the oldest period goes only for new bytes. */
+		mix_ring_drop(g);
+		mix_ring_fill(g, mx.spill, (size_t)r);
 	}
+	mx.src[slot].later = now_ns() + SND_PERIOD_NS;
 }
 
 /* One record from slot's socket: a period held, or the source ended. */
@@ -498,15 +525,14 @@ recv_one(int slot)
 	s->n++;
 }
 
-/* 1 when a source the clock takes has a period: yanked, or no card. */
+/* 1 when a VM the clock takes from has a period: yanked, or no card. */
 static int
 have_dropped(void)
 {
 	int	i;
 
 	for (i = 0; i < MIX_SRC_MAX; i++)
-		if (mx.src[i].fd >= 0 && periods(i) > 0 &&
-		    (!mx.src[i].on || mx.card < 0 || mx.refused))
+		if (mx.src[i].fd >= 0 && mx.src[i].n > 0 && !plays(i))
 			return (1);
 	return (0);
 }
@@ -520,7 +546,7 @@ static int
 next_period(int slot, int16_t *one)
 {
 	if (mx.src[slot].stream) {
-		if (mix_ring_due(&buf[slot].ring) == 0)
+		if (!mix_ring_due(&buf[slot].ring, now_ns()))
 			return (-1);
 		mix_ring_period(&buf[slot].ring, one);
 		return (0);
@@ -655,12 +681,39 @@ play(void)
 	}
 }
 
-/* The clock's periods: one of each dropped source's, each tick due. */
+/*
+ * Every stream's: one that does not play holds nothing, or it would be
+ * heard as it plays again; what one that plays has lost, said.
+ */
+static void
+streams(uint64_t t)
+{
+	struct mix_ring	*g;
+	struct mix_src	*s;
+	int		 i;
+
+	for (i = 0; i < MIX_SRC_MAX; i++) {
+		s = &mx.src[i];
+		if (s->fd < 0 || !s->stream)
+			continue;
+		g = &buf[i].ring;
+		if (!plays(i))
+			mix_ring_reset(g);
+		if ((g->lost == 0 && g->gaps == 0) || (s->said != 0 &&
+		    t - s->said < MIX_SAY_NS))
+			continue;
+		warnx("monitor: sound: slot %d: %u periods lost, %u gaps", i,
+		    g->lost, g->gaps);
+		g->lost = g->gaps = 0;
+		s->said = t;
+	}
+}
+
+/* The clock's periods: one of each dropped VM's, each tick due. */
 static void
 drop(uint64_t t)
 {
 	int	i;
-	struct mix_src *s;
 
 	if (!have_dropped()) {
 		mx.tick = t;
@@ -670,14 +723,21 @@ drop(uint64_t t)
 	if (mx.tick + SND_PERIOD_NS < t)
 		mx.tick = t;
 	while (mx.tick <= t) {
-		for (i = 0; i < MIX_SRC_MAX; i++) {
-			s = &mx.src[i];
-			if (s->fd >= 0 && periods(i) > 0 &&
-			    (!s->on || mx.card < 0 || mx.refused))
+		for (i = 0; i < MIX_SRC_MAX; i++)
+			if (mx.src[i].fd >= 0 && mx.src[i].n > 0 && !plays(i))
 				take(i);
-		}
 		mx.tick += SND_PERIOD_NS;
 	}
+}
+
+/* *ms at most the time from t until at, a timeout for poll. */
+static void
+sooner(int *ms, uint64_t at, uint64_t t)
+{
+	int	d = at > t ? (int)((at - t) / 1000000) + 1 : 0;
+
+	if (*ms < 0 || d < *ms)
+		*ms = d;
 }
 
 /*
@@ -687,12 +747,17 @@ drop(uint64_t t)
 static int
 fds(struct pollfd *pfd, int max, int *ms)
 {
-	uint64_t	t;
+	uint64_t	t = now_ns();
 	int		i, n = 0;
 
+	*ms = -1;
 	for (i = 0; i < MIX_SRC_MAX && n < max; i++) {
 		if (mx.src[i].fd < 0)
 			continue;
+		if (mx.src[i].later > t) {
+			sooner(ms, mx.src[i].later, t);
+			continue;
+		}
 		pfd[n].fd = mx.src[i].fd;
 		pfd[n].events = POLLIN;
 		pfd[n++].revents = 0;
@@ -707,11 +772,8 @@ fds(struct pollfd *pfd, int max, int *ms)
 		pfd[n].events = POLLIN;
 		pfd[n++].revents = 0;
 	}
-	*ms = -1;
-	if (have_dropped()) {
-		t = now_ns();
-		*ms = mx.tick > t ? (int)((mx.tick - t) / 1000000) + 1 : 0;
-	}
+	if (have_dropped())
+		sooner(ms, mx.tick, t);
 	return (n);
 }
 
@@ -758,6 +820,7 @@ run(const struct pollfd *pfd, int n)
 	if (mx.cap < 0 && mx.mic >= 0 && mx.card >= 0 && !mx.cap_refused)
 		(void)cap_open();
 	t = now_ns();
+	streams(t);
 	drop(t);
 }
 
@@ -916,14 +979,19 @@ mix_get(int slot)
 
 /*
  * The microphone FIFO's periods no reader took: the ones from before the
- * microphone was on for it.  Read off through the mixer's own end.
+ * microphone was on for it.  Read off through the mixer's own end, as
+ * much as the FIFO holds and no more: its session can write there too.
  */
 static void
 mic_flush(struct mix_src *s)
 {
 	uint8_t	b[SND_PERIOD_BYTES];
+	int	n;
 
-	while (s->mfd >= 0 && read(s->mfd, b, sizeof(b)) > 0)
+	if (s->mfd < 0)
+		return;
+	for (n = fcntl(s->mfd, F_GETPIPE_SZ); n > 0 &&
+	    read(s->mfd, b, sizeof(b)) > 0; n -= (int)sizeof(b))
 		;
 }
 
