@@ -1286,6 +1286,20 @@ near(uint32_t a, uint32_t b)
 	return (true);
 }
 
+/* The page has this color in its middle, in a while. */
+static bool
+has_color(struct page *p, uint32_t px)
+{
+	int64_t	end = now_ms() + WAIT;
+
+	while (p->w == 0 || !near(middle(p), px)) {
+		if (now_ms() > end)
+			return (false);
+		(void)hear(p, 50);
+	}
+	return (true);
+}
+
 /* The page sees the lock, and nothing before it but black. */
 static bool
 lock_alone(struct page *p)
@@ -1348,12 +1362,15 @@ test_lock(void)
 	(void)hear(&p, WAIT);
 	tally_check(lock_alone(&p),
 	    "the next one sees the lock alone");
-	tell(in, "key b");
+	tell(in, "key b");		/* KEY_B is 48 */
 	(void)listed(&p, "wayland-1: remote 1280x720 HEADLESS-1");
-	paint_for(&p, 500);
+	tell(in, "key b");
 	tell(in, "key Return");
 	tally_check(listed(NULL, "wayland-1: HEADLESS-1 1280x720\n"),
 	    "the password at the desk takes the desktop back");
+	/* A press and a release. */
+	tally_check(times("lock.log", "KEY 48\n") == 2,
+	    "the lock had the desk's keys, but not the first");
 	paint_for(&p, WAIT);
 	page_close(&p);
 	stop(pid, &st);
@@ -1769,6 +1786,92 @@ test_programs(void)
 	setenv("WAYLAND_DISPLAY", "wayland-0", 1);
 }
 
+/* A monitor that is off before the desktop leaves. */
+static void
+test_off(void)
+{
+	struct page	 p;
+	char		 path[256];
+	const char	*away[] = { path, "HEADLESS-remote", NULL };
+	const char	*other[] = { path, "HEADLESS-2", NULL };
+	const char	*slash = strrchr(app_bin, '/');
+	pid_t		 pid, wm;
+	int		 in, on1, on2;
+
+	snprintf(path, sizeof(path), "%.*s/wl_power", (int)(slash - app_bin),
+	    app_bin);
+	wm = lock_desktop("2", "", &in);
+	(void)start("power2.log", &on2, other);
+	(void)wait_times(NULL, "power2.log", "READY", 1);
+	tell(on2, "off");
+	tally_check(listed(NULL, "wayland-1: HEADLESS-1 1280x720\n"),
+	    "a power tool turns a monitor off");
+	pid = console("attach.log", "attach", NULL, NULL);
+	page_open(&p);
+	(void)hear(&p, WAIT);
+	(void)start("power1.log", &on1, away);
+	(void)wait_times(&p, "power1.log", "READY", 1);
+	tell(on1, "off");
+	tally_check(wait_times(&p, "power1.log", "SENT off", 1) &&
+	    listed(&p, AWAY) &&
+	    strstr(said("wl2.log"), "no power change") != NULL,
+	    "but not the virtual output of a remote desktop");
+	tell(in, "key b");
+	tally_check(listed(&p,
+	    "wayland-1: remote 1280x720 HEADLESS-1 1280x720\n"),
+	    "a key at the desk lights only the monitor that was on");
+	(void)lock_ready(&p, 1);
+	tell(in, "key Return");
+	tally_check(listed(&p, "wayland-1: HEADLESS-1 1280x720\n"),
+	    "and the other one stays off when the desktop is back");
+	page_close(&p);
+	stop(pid, NULL);
+	tell(on2, "on");
+	tally_check(listed(NULL, DESK),
+	    "till the power tool turns it on");
+	close(on1);
+	close(on2);
+	close(in);
+	stop(wm, NULL);
+	setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+}
+
+/* Windows of a desktop that has no monitor. */
+static void
+test_none(void)
+{
+	char		 conf[128];
+	const char	*wl[] = { keys_bin, "-f", conf, NULL };
+	const char	*app[] = { app_bin, "-m", "-c", "33cc33", NULL };
+	struct page	 p;
+	pid_t		 pid, wm;
+	int		 in, st;
+
+	snprintf(conf, sizeof(conf), "%s/lock.conf", dir);
+	setenv("WLR_HEADLESS_OUTPUTS", "0", 1);
+	wm = start("wl2.log", NULL, wl);
+	setenv("WAYLAND_DISPLAY", "wayland-1", 1);
+	(void)listed(NULL, "wayland-1:");
+	pid = start("app3.log", &in, app);
+	(void)wait_times(NULL, "app3.log", "MAPPED", 1);
+	close(in);
+	stop(pid, NULL);
+	(void)start("app2.log", &app2_in, app);
+	tally_check(wait_times(NULL, "app2.log", "MAPPED", 1) &&
+	    kill(wm, 0) == 0 && waitpid(wm, &st, WNOHANG) == 0,
+	    "no monitor: a window opens and closes, and another opens");
+	pid = console("attach.log", "attach", NULL, NULL);
+	page_open(&p);
+	tally_check(has_color(&p, 0xff196619), "the browser shows it");
+	tally_check(type(&p, 30, "KEY press a ", 1), "and types in it");
+	page_close(&p);
+	stop(pid, NULL);
+	stop(wm, &st);
+	tally_check(WIFEXITED(st) && WEXITSTATUS(st) == 0,
+	    "and swm-wl ends in order");
+	setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+}
+
 /* Two regions on a monitor: the one with the focus goes, and comes back. */
 static void
 test_region(void)
@@ -1786,9 +1889,7 @@ test_region(void)
 	(void)wait_times(NULL, "app3.log", "FOCUS_IN", 1);
 	pid = console("attach.log", "attach", NULL, NULL);
 	page_open(&p);
-	(void)hear(&p, WAIT);
-	paint_for(&p, 500);
-	tally_check(p.w == 1280 && middle(&p) == 0xff661919,
+	tally_check(has_color(&p, 0xff661919) && p.w == 1280,
 	    "the region with the focus is the one that is remote");
 	(void)command("detach", NULL, &st);
 	page_close(&p);
@@ -2299,7 +2400,7 @@ main(int argc, char **argv)
 	if (argc != 7)
 		errx(1, "usage: test_console swm-wl swm-console wl_testapp "
 		    "wl_test_client testkeys stream|gpu|lock|both|programs|"
-		    "connect|menu");
+		    "connect|menu|monitors");
 	wl_bin = argv[1];
 	console_bin = argv[2];
 	app_bin = argv[3];
@@ -2354,7 +2455,7 @@ main(int argc, char **argv)
 		return (tally_done());
 	}
 	if (strcmp(argv[6], "lock") == 0) {
-		tally_plan(23);
+		tally_plan(24);
 		test_lock();
 		test_attach_lock();
 		test_region();
@@ -2363,6 +2464,12 @@ main(int argc, char **argv)
 	if (strcmp(argv[6], "both") == 0) {
 		tally_plan(11);
 		test_both();
+		return (tally_done());
+	}
+	if (strcmp(argv[6], "monitors") == 0) {
+		tally_plan(9);
+		test_off();
+		test_none();
 		return (tally_done());
 	}
 	if (strcmp(argv[6], "programs") == 0) {

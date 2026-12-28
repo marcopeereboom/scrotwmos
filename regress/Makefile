@@ -2303,6 +2303,21 @@ $(B)/wl_vptr: wl_vptr.c $(B)/wlr-virtual-pointer-unstable-v1-client.h \
     $(B)/wlr-virtual-pointer-unstable-v1-protocol.c $(MKDEPS) | $(B)
 	$(cmd_cc)
 
+# An output on or off, as a power tool asks for it.
+POWER_PROTO = wlr-output-power-management-unstable-v1
+
+$(B)/$(POWER_PROTO)-client.h: ../bin/swm-wl/$(POWER_PROTO).xml | $(B)
+	wayland-scanner client-header $< $@.tmp && mv $@.tmp $@
+
+$(B)/$(POWER_PROTO)-protocol.c: ../bin/swm-wl/$(POWER_PROTO).xml | $(B)
+	wayland-scanner private-code $< $@.tmp && mv $@.tmp $@
+
+$(B)/wl_power: private cmd_cc = $(CC) $(CFLAGS) $(WL_CFLAGS) -I$(B) \
+		-o $@ wl_power.c $(B)/$(POWER_PROTO)-protocol.c $(WL_LIBS)
+$(B)/wl_power: wl_power.c $(B)/$(POWER_PROTO)-client.h \
+    $(B)/$(POWER_PROTO)-protocol.c $(MKDEPS) | $(B)
+	$(cmd_cc)
+
 # Screenshot region analyzer for compositor rendering tests.
 $(B)/ppm_region: private cmd_cc = $(CC) $(CFLAGS) -o $@ ppm_region.c
 $(B)/ppm_region: ppm_region.c $(MKDEPS) | $(B)
@@ -3781,18 +3796,20 @@ check-wl: $(B)/wl_globals $(B)/buf_session $(B)/big_session $(B)/wl_test_client 
 	@echo ""
 
 # The remote console: a headless swm-wl and a browser in C.
+CONSOLE_PARTS = stream gpu lock both programs connect menu monitors
+
 check-console: $(B)/test_console $(B)/wl_testapp $(B)/wl_test_client \
-    $(B)/wl_lock_client $(B)/wl_vkbd $(B)/wl_vptr \
+    $(B)/wl_lock_client $(B)/wl_vkbd $(B)/wl_vptr $(B)/wl_power \
     $(BUILDDIR)/bin/swm-wl/swm-wl $(BUILDDIR)/bin/swm-wl/testkeys/swm-wl \
     $(BUILDDIR)/bin/swm-console/swm-console
 	@echo "=== Running the remote console (headless) ==="
-	@rc=0; pids=; for p in stream gpu lock both programs connect menu; do \
+	@rc=0; pids=; for p in $(CONSOLE_PARTS); do \
 	    $(DISPLAY_ANY) $(B)/test_console $(BUILDDIR)/bin/swm-wl/swm-wl \
 	    $(BUILDDIR)/bin/swm-console/swm-console $(B)/wl_testapp \
 	    $(B)/wl_test_client $(BUILDDIR)/bin/swm-wl/testkeys/swm-wl $$p \
 	    > $(B)/console-$$p.log 2>&1 & pids="$$pids $$!"; done; \
 	for p in $$pids; do wait $$p || rc=1; done; \
-	for p in stream gpu lock both programs connect menu; do echo "--- $$p"; \
+	for p in $(CONSOLE_PARTS); do echo "--- $$p"; \
 	    cat $(B)/console-$$p.log; done; exit $$rc
 	@echo ""
 
