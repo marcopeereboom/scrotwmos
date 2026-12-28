@@ -27,7 +27,7 @@
 
 /*
  * What this reads of wlroots 0.20 (types/xdg_shell/wlr_xdg_popup.c,
- * 0.20.2 read): a menu's grab is wlr_xdg_popup_grab.pointer_grab on
+ * 0.20.3 read): a menu's grab is wlr_xdg_popup_grab.pointer_grab on
  * wlr_xdg_shell.popup_grabs; its enter clears the focus on another
  * client's surface; its button ends the grab (popup_done to each menu)
  * only when no surface has the focus; its cancel, which
