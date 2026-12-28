@@ -7765,6 +7765,7 @@ output_power_set_mode_handler(struct wl_listener *listener, void *data)
 		warnx("output power: commit failed for %s",
 		    event->output->name);
 	wlr_output_state_finish(&state);
+	update_output_config();
 }
 
 /* --- Output events ------------------------------------------------------- */
@@ -8462,6 +8463,17 @@ output_unlisten(struct wl_output *wlo)
 	wl_list_remove(&wlo->commit.link);
 }
 
+/* Off the layout: with no scene output, it draws nothing of the desktop. */
+static void
+output_layout_leave(struct wlr_output *output)
+{
+	struct wlr_scene_output	*sout;
+
+	if ((sout = wlr_scene_get_scene_output(scene, output)) != NULL)
+		wlr_scene_output_destroy(sout);
+	wlr_output_layout_remove(output_layout, output);
+}
+
 /* The output into the layout and the scene. */
 static bool
 output_layout_add(struct wl_output *wlo)
@@ -8474,15 +8486,11 @@ output_layout_add(struct wl_output *wlo)
 	 * failure; wlr_scene_output_layout_add_output() asserts non-NULL and
 	 * would abort (a reboot on the PID-1 appliance): false instead. */
 	lo = wlr_output_layout_add_auto(output_layout, output);
-	if ((sout = wlr_scene_get_scene_output(scene, output)) == NULL)
-		sout = wlr_scene_output_create(scene, output);
+	sout = wlr_scene_output_create(scene, output);
 	if (lo == NULL || sout == NULL) {
 		warnx("output: layout/scene-output alloc failed for %s",
 		    output->name);
-		if (sout != NULL)
-			wlr_scene_output_destroy(sout);
-		if (lo != NULL)
-			wlr_output_layout_remove(output_layout, output);
+		output_layout_leave(output);
 		return (false);
 	}
 	wlr_scene_output_layout_add_output(scene_layout, lo, sout);
@@ -8792,16 +8800,16 @@ output_again(struct wl_output *wlo)
 	return (ok);
 }
 
-/* The monitors on, in the layout, with no region; false when none is. */
 static bool
-monitors_on(void)
+monitors_light(bool all)
 {
 	struct wl_output	*wlo;
 	bool			 any = false;
 
 	wl_list_for_each(wlo, &outputs, link) {
-		if (!wlo->away || (!wlo->wlr_output->enabled &&
-		    !output_again(wlo)))
+		if (!wlo->away || (wlo->away_off && !all))
+			continue;
+		if (!wlo->wlr_output->enabled && !output_again(wlo))
 			continue;
 		/* It says why; the others may do. */
 		if (wlr_output_layout_get(output_layout, wlo->wlr_output) ==
@@ -8813,25 +8821,41 @@ monitors_on(void)
 	return (any);
 }
 
+/*
+ * The monitors on, in the layout, with no region; false when none is.
+ * One that was off before stays off, unless no other comes on.
+ */
+static bool
+monitors_on(void)
+{
+	return (monitors_light(false) || monitors_light(true));
+}
+
+/*
+ * One that does not go off keeps its place in the layout, where no region
+ * is: off the layout it would show the desktop.
+ */
 static void
 monitors_off(void)
 {
 	struct wl_output	*wlo;
+	struct wlr_output	*o;
 	struct wlr_output_state	 off;
+	bool			 ok;
 
 	wl_list_for_each(wlo, &outputs, link) {
-		if (!wlo->away || (!wlo->wlr_output->enabled &&
-		    wlr_output_layout_get(output_layout, wlo->wlr_output) ==
-		    NULL))
+		o = wlo->wlr_output;
+		if (!wlo->away)
 			continue;
-		layer_close_for_output(wlo->wlr_output);
-		wlr_output_layout_remove(output_layout, wlo->wlr_output);
+		layer_close_for_output(o);
 		wlr_output_state_init(&off);
 		wlr_output_state_set_enabled(&off, false);
-		if (!output_modeset(wlo, &off))
-			warnx("output %s: does not go off",
-			    wlo->wlr_output->name);
+		ok = !o->enabled || output_modeset(wlo, &off);
 		wlr_output_state_finish(&off);
+		if (ok)
+			output_layout_leave(o);
+		else
+			warnx("output %s: does not go off", o->name);
 	}
 	update_output_config();
 }
@@ -9037,7 +9061,7 @@ desktop_away(void)
 	}
 	if (!output_layout_add(to) ||
 	    (wr == NULL && !output_region_new(to))) {
-		wlr_output_layout_remove(output_layout, spare);
+		output_layout_leave(spare);
 		wlr_output_state_init(&off);
 		wlr_output_state_set_enabled(&off, false);
 		(void)wlr_output_commit_state(spare, &off);
@@ -9055,6 +9079,7 @@ desktop_away(void)
 			continue;
 		o = wlo->wlr_output;
 		wlo->away = true;
+		wlo->away_off = !o->enabled;
 		wlo->away_mode = o->current_mode;
 		wlo->away_w = o->width;
 		wlo->away_h = o->height;
@@ -9084,12 +9109,14 @@ desktop_back(void)
 		warnx("no monitor comes on: the desktop stays remote");
 		return (false);
 	}
+	/* One that stays off has its place again too, for when it is on. */
 	wl_list_for_each(wlo, &outputs, link)
-		if (wlo->away && wlo->wlr_output->enabled)
+		if (wlo->away && (wlo->wlr_output->enabled ||
+		    (wlo->away_off && output_layout_add(wlo))))
 			wlo->away = false;
 	remote = desk_on = false;
 	layer_close_for_output(spare);
-	wlr_output_layout_remove(output_layout, spare);
+	output_layout_leave(spare);
 
 	/* Home, else to a monitor that has no region yet. */
 	home = wr->home != NULL ? output_of(wr->home) : NULL;
@@ -9098,7 +9125,7 @@ desktop_back(void)
 	if (home == NULL) {
 		wr->spec = -1;
 		wl_list_for_each(wlo, &outputs, link)
-			if (wlo != from && !wlo->away &&
+			if (wlo != from && wlo->wlr_output->enabled &&
 			    wlo->region == NULL) {
 				home = wlo;
 				break;
@@ -9113,7 +9140,7 @@ desktop_back(void)
 		regions_park(spare);
 		regions_drop_parked(from);
 		TAILQ_FOREACH(r, &parked, entry)
-			if (!output_of(WL_REGION(r)->output)->away) {
+			if (WL_REGION(r)->output->enabled) {
 				r->ws = ws;
 				break;
 			}
@@ -9122,7 +9149,8 @@ desktop_back(void)
 		if (wlo == from || wlo->away)
 			continue;
 		regions_unpark(wlo->wlr_output);
-		if (wlo->region == NULL && !output_region_new(wlo))
+		if (wlo->region == NULL && wlo->wlr_output->enabled &&
+		    !output_region_new(wlo))
 			warnx("output %s: it has no workspace",
 			    wlo->wlr_output->name);
 	}
@@ -9294,7 +9322,7 @@ new_output_handler(struct wl_listener *listener, void *data)
 
 	output_listen(wlo);
 	if (!output_layout_add(wlo) || !output_region_new(wlo)) {
-		wlr_output_layout_remove(output_layout, output);
+		output_layout_leave(output);
 		output_unlisten(wlo);
 		free(wlo);
 		return;
