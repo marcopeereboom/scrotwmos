@@ -231,7 +231,7 @@ usb_let(const char *sysroot, const char *port,
 		return (-1);
 	}
 	if (nic && !net) {
-		warnx("usb %s: no network link: put out again", port);
+		warnx("usb %s: no network link: held", port);
 		(void)usb_floor_out(sysroot, port);
 		return (-1);
 	}
@@ -341,6 +341,50 @@ usb_devnum(const char *sysroot, const char *port)
 
 	return (snprintf(dir, sizeof(dir), "%s/bus/usb/devices/%s", sysroot,
 	    port) >= (int)sizeof(dir) ? 0 : sys_num(dir, "devnum", 0));
+}
+
+/* port's index in nolink, or -1. */
+static int
+usb_nolink_find(const struct usb_floor *f, const char *port)
+{
+	size_t	i;
+
+	for (i = 0; i < f->nl; i++)
+		if (strcmp(f->nolink[i].port, port) == 0)
+			return ((int)i);
+	return (-1);
+}
+
+/* Whether port's device, this same plug, was tried and gave no link. */
+static int
+usb_nolink(const struct usb_floor *f, const char *sysroot, const char *port)
+{
+	int	i;
+
+	return ((i = usb_nolink_find(f, port)) >= 0 &&
+	    f->nolink[i].devnum == usb_devnum(sysroot, port));
+}
+
+/*
+ * port's device, this plug, tried: it gave no link.  One whose devnum
+ * does not read, or with no room, is tried again at the next scan.
+ */
+static void
+usb_nolink_add(struct usb_floor *f, const char *sysroot, const char *port)
+{
+	unsigned long long	devnum;
+	int			i;
+
+	if ((devnum = usb_devnum(sysroot, port)) == 0)
+		return;
+	if ((i = usb_nolink_find(f, port)) < 0) {
+		if (f->nl == USB_FLOOR_MAX)
+			return;
+		i = (int)f->nl++;
+		(void)strlcpy(f->nolink[i].port, port,
+		    sizeof(f->nolink[i].port));
+	}
+	f->nolink[i].devnum = devnum;
 }
 
 /*
@@ -485,7 +529,8 @@ usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 	} else if (SYS_USB_HAS(have, SYS_USB_HID) && f->late) {
 		SYS_USB_ADD(want, SYS_USB_HID);
 		why = USB_LATE;
-	} else if (f->nic && usb_nic_only(have)) {
+	} else if (f->nic && usb_nic_only(have) &&
+	    !usb_nolink(f, sysroot, port)) {
 		memcpy(want, have, sizeof(want));
 		why = USB_NIC;
 	} else {
@@ -507,8 +552,11 @@ usb_floor_admit(struct usb_floor *f, const char *sysroot, const char *port)
 	/* Held or not, before it is let in; not held, it binds whole. */
 	f->held = usb_hold(sysroot) == 0;
 	if ((!f->held && !usb_within(have, want)) ||
-	    usb_let(sysroot, port, want, why == USB_NIC) != 0)
+	    usb_let(sysroot, port, want, why == USB_NIC) != 0) {
+		if (why == USB_NIC)
+			usb_nolink_add(f, sysroot, port);
 		return (USB_HELD);
+	}
 	if (onto)
 		floor_add(f, port, &u);
 	if (why == USB_SETTLE && SYS_USB_HAS(have, SYS_USB_DISK) &&

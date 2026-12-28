@@ -87,7 +87,9 @@ int	usb_dev_listed(const char *sysroot, const char *port,
  * not onto the floor (allow_hotplug).  nic: the install stick's rule: a
  * device whose classes are a network adapter's alone (CDC's, a
  * vendor's) is let in whole, at any time, and put out again when it
- * gives no network link: the stick fetches over it.  held:
+ * gives no network link: the stick fetches over it.  nolink: the ports
+ * of those put out, nl of them, each with its plug's devnum, so one is
+ * tried once a plug, not at each scan.  held:
  * each root hub holds its devices' interfaces at their coming, as the
  * last scan found it.  boot: whether the boot disk is known
  * (usb_floor_boot), its USB device's port boot_port ("" for a disk
@@ -108,6 +110,11 @@ struct usb_floor {
 	int			 settle;
 	int			 late;
 	int			 nic;
+	size_t			 nl;
+	struct {
+		char			 port[SYS_USB_PORT];
+		unsigned long long	 devnum;
+	}			 nolink[USB_FLOOR_MAX];
 	int			 held;
 	int			 again;
 	int			(*recorded)(const char *, const char *,
@@ -176,7 +183,8 @@ const char	*usb_why_words(enum usb_why);
  *                        keyboard that comes to a box with none
  *   late                 its HID interfaces, not onto the floor
  *   nic                  a network adapter's classes alone: whole, put
- *                        out again when it gives no network link
+ *                        out again when it gives no network link, and
+ *                        then held until it is plugged in again
  *   any other            held, unauthorized, for an approval
  * A HID device the settle let in, or the first, goes onto the floor.
  * When the hold fails, a

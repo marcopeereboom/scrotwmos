@@ -3771,6 +3771,17 @@ boot_more_cases(const char *r)
 	    usb_floor_admit(&f, r, "1-41") == USB_HELD &&
 	    fake_auth(r, "1-41") == '0',
 	    "the stick: a vendor's device that gives no link put out again");
+	/* Tried once a plug: a link that is there now is not seen. */
+	ASSERT(fake_sys(r, "devices/pci0/usb1/1-41/devnum", "7") == 0 &&
+	    usb_floor_admit(&f, r, "1-41") == USB_HELD && f.nl == 1 &&
+	    fake_sys(r, "devices/pci0/usb1/1-41/1-41:1.0/net/eth8/.keep",
+	    "") == 0 && usb_floor_admit(&f, r, "1-41") == USB_HELD &&
+	    fake_auth(r, "1-41") == '0',
+	    "the stick: one that gave no link is not tried again");
+	ASSERT(fake_sys(r, "devices/pci0/usb1/1-41/devnum", "8") == 0 &&
+	    usb_floor_admit(&f, r, "1-41") == USB_NIC &&
+	    fake_auth(r, "1-41") == '1',
+	    "the stick: plugged in again, it is tried again");
 	ASSERT(fake_usb(r, "1-42", "5598", "D42", 62, "0") == 0 &&
 	    fake_class(r, "1-42", 0x08) == 0 &&
 	    usb_floor_admit(&f, r, "1-42") == USB_HELD &&
