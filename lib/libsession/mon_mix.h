@@ -91,6 +91,12 @@ int	mix_mic_get(void);
 /* The card the mix plays on, N, or -1 for none (the output off). */
 void	mix_card(int card);
 /*
+ * The test tone into the mix, half a second on the left then on the
+ * right, from its start; a card or an amp that failed is tried again.
+ * 0, or -1 with no card.
+ */
+int	mix_tone(void);
+/*
  * The output as the mixer has it: HELPER_SOUND_OUT_NONE, REFUSED, GONE,
  * AMP, READY or PLAYING, a sample not zero in the last second.
  */

@@ -1491,7 +1491,8 @@ test_f12(void)
 
 	tally_check(strcmp(keys(&f12_keys, PANEL_S_ROWS, WIDTH, &first),
 	    "Esc close    Up/Down select    + increase    - decrease    "
-	    "h help") == 0, "F12: common keys, + and -, h last");
+	    "t test tone    h help") == 0,
+	    "F12: common keys, +, - and t, h last");
 	for (row = 0; row < F12_ROWS; row++) {
 		f12_line(raw, sizeof(raw), f12_sel_line(row, false), &s, "",
 		    &ns);
@@ -1607,7 +1608,9 @@ test_f12(void)
 	tally_check(help_has(&f12_keys, PANEL_S_ROWS, "also: = and keypad "
 	    "+ / -") && strcmp(keys(&f12_keys, PANEL_S_ROWS, WIDTH,
 	    &first), "Esc close    Up/Down select    + increase    - decrease"
-	    "    h help") == 0, "F12: keys line + and -, help says = and "
+	    "    t test tone    h help") == 0 && help_has(&f12_keys,
+	    PANEL_S_ROWS, "play a short tone: left, then right"),
+	    "F12: keys line + - and t, help says the tone, = and "
 	    "the keypad");
 	tally_check(f12_change(&s, &ns, F12_TAP, XKB_KEY_plus, KEY_PROGRAM,
 	    true, true) == F12_REFUSED && f12_change(&s, &ns, F12_TAP,
@@ -1615,6 +1618,28 @@ test_f12(void)
 	    f12_change(&s, &ns, F12_TAP, XKB_KEY_plus, KEY_REAL, true, false) ==
 	    F12_REFUSED && s.tap == KEYS_SET_OFF,
 	    "F12: a program's + or -, or one on an F12 not drawn, refused");
+
+	memset(&ss, 0, sizeof(ss));
+	s = f12_s;
+	ok = f12_change(&s, &ss, F12_TAP, XKB_KEY_t, KEY_PROGRAM, true,
+	    true) == F12_REFUSED && !ss.tone && f12_change(&s, &ss, F12_TAP,
+	    XKB_KEY_t, KEY_REAL, true, true) == F12_TONE && ss.tone;
+	f12_line(raw, sizeof(raw), 1, &s, "no card", &ss);
+	ok = ok && strcmp(raw, "  test tone       failed: no card") == 0;
+	tally_check(ok && f12_change(&s, &ss, F12_TAP, XKB_KEY_minus,
+	    KEY_REAL, true, true) == F12_CHANGED && !ss.tone,
+	    "F12: t from a real key asks for the tone, its failure named; a "
+	    "program's refused");
+	s = f12_s;
+	ok = f12_tone_why(&s) == NULL;
+	s.volume = 1;
+	ok = ok && strcmp(f12_tone_why(&s), "the volume is 0%") == 0;
+	s.mute = KEYS_SET_ON;
+	ok = ok && strcmp(f12_tone_why(&s), "mute is on") == 0;
+	s.sound = KEYS_SET_OFF;
+	tally_check(ok && strcmp(f12_tone_why(&s), "the output is off") == 0,
+	    "F12: no tone with the volume at 0, mute on or the output off, "
+	    "and why");
 
 	memset(&ss, 0, sizeof(ss));
 	ss.n = 2;
@@ -3855,7 +3880,7 @@ main(int argc, char *argv[])
 	while ((ch = getopt(argc, argv, "r")) != -1)
 		if (ch == 'r')
 			print = true;
-	tally_plan(173);
+	tally_plan(175);
 	test_keys();
 	test_help();
 	test_popup();

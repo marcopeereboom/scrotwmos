@@ -1375,7 +1375,7 @@ $(B)/test_mon_mix: test_mon_mix.c ../lib/libsession/mon_mix.c ../lib/libsession/
 	$(cmd_cc)
 
 # The mixer and the controls on a fake card, its ioctls the test's.
-$(B)/test_mon_card: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -pthread -Wl,--wrap=ioctl -o $@ test_mon_card.c ../lib/libsession/mon_mix.c ../lib/libsession/mix_ring.c ../lib/libsession/mon_sound.c tally.c $(COMPAT)
+$(B)/test_mon_card: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -pthread -Wl,--wrap=ioctl -Wl,--wrap=poll -o $@ test_mon_card.c ../lib/libsession/mon_mix.c ../lib/libsession/mix_ring.c ../lib/libsession/mon_sound.c tally.c $(COMPAT)
 $(B)/test_mon_card: test_mon_card.c ../lib/libsession/mon_mix.c ../lib/libsession/mon_sound.c \
     ../lib/libsession/mix_ring.c ../lib/libsession/mix_ring.h \
     ../lib/libsession/mon_mix.h ../lib/libsession/mon_sound.h \

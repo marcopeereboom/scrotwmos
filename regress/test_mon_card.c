@@ -16,7 +16,7 @@
 
 /*
  * test_mon_card -- the monitor's mixer and controls on a fake card: its
- * nodes plain files, the sound ioctls answered here (the linker's
+ * nodes plain files, the sound ioctls and poll answered here (the linker's
  * --wrap), the controls and the PCM's limits set by each check.
  *
  *   amps   a pair of rt1316: both on, the first left, the second right;
@@ -27,6 +27,8 @@
  *          has not; a rate it has not, refused
  *   out    the mixer's word on the output: ready, playing, refused, an
  *          amp that stays off, the card gone
+ *   tone   the test tone: left, right, then silence to the close; one
+ *          after a refusal opens the card again; no card, none
  *
  * It does not show that a real amp plays.
  */
@@ -45,6 +47,7 @@
 #include <err.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -57,6 +60,8 @@
 
 int	__real_ioctl(int, unsigned long, ...);
 int	__wrap_ioctl(int, unsigned long, ...);
+int	__real_poll(struct pollfd *, nfds_t, int);
+int	__wrap_poll(struct pollfd *, nfds_t, int);
 
 struct ctl {
 	const char	*name;
@@ -77,6 +82,9 @@ static struct {
 	int		amps_dead;		/* no control is written */
 	int		dead;			/* no period is taken */
 	uint64_t	t0, frames;		/* since the first write */
+	int		n;			/* periods written */
+	int		peak[256][2];		/* each one's, left and right */
+	int		closed;			/* n as it was dropped */
 } pcm;
 
 static char	dir[] = "/tmp/test_mon_card.XXXXXX";
@@ -198,22 +206,34 @@ pcm_params(struct snd_pcm_hw_params *p, int choose)
 	return (0);
 }
 
-/* A write of the mix: taken at the card's rate, its buffer ahead. */
+/* Room for a period: the card plays at its rate, its buffer ahead. */
+static int
+pcm_room(void)
+{
+	return (pcm.frames == 0 || pcm.frames + SND_PERIOD_FRAMES <=
+	    (now_us() - pcm.t0) * SND_RATE / 1000000 + pcm.buffer);
+}
+
+/* A write of the mix. */
 static int
 pcm_writei(struct snd_xferi *x)
 {
-	uint64_t	played;
+	const int16_t	*s = x->buf;
+	int		 k, *p;
 
 	if (pcm.dead)
 		return (refuse(ENODEV));
+	if (!pcm_room())
+		return (refuse(EAGAIN));
 	if (pcm.frames == 0)
 		pcm.t0 = now_us();
-	played = (now_us() - pcm.t0) * SND_RATE / 1000000;
-	if (pcm.frames + x->frames > played + pcm.buffer) {
-		(void)usleep(1000);	/* a file always polls ready */
-		return (refuse(EAGAIN));
-	}
 	pcm.frames += x->frames;
+	for (k = 0; pcm.n < 256 && k < SND_PERIOD_FRAMES * 2; k++) {
+		p = &pcm.peak[pcm.n][k % 2];
+		if (abs(s[k]) > *p)
+			*p = abs(s[k]);
+	}
+	pcm.n++;
 	x->result = (snd_pcm_sframes_t)x->frames;
 	return (0);
 }
@@ -252,10 +272,13 @@ __wrap_ioctl(int fd, unsigned long req, ...)
 	case SNDRV_PCM_IOCTL_WRITEI_FRAMES:
 		rv = pcm_writei(arg);
 		break;
+	case SNDRV_PCM_IOCTL_DROP:
+		pcm.closed = pcm.n;
+		rv = 0;
+		break;
 	case SNDRV_PCM_IOCTL_USER_PVERSION:
 	case SNDRV_PCM_IOCTL_SW_PARAMS:
 	case SNDRV_PCM_IOCTL_PREPARE:
-	case SNDRV_PCM_IOCTL_DROP:
 		rv = 0;
 		break;
 	default:
@@ -264,6 +287,32 @@ __wrap_ioctl(int fd, unsigned long req, ...)
 	}
 	(void)pthread_mutex_unlock(&mtx);
 	return (rv);
+}
+
+/*
+ * The mixer's poll, the PCM the one fd it asks POLLOUT of: a file is always
+ * ready, the card only with room, looked at each 2 ms.
+ */
+int
+__wrap_poll(struct pollfd *pfd, nfds_t n, int ms)
+{
+	nfds_t	i, out = n;
+	int	rv, room;
+
+	for (i = 0; i < n; i++)
+		if (pfd[i].events == POLLOUT)
+			out = i;
+	if (out == n)
+		return (__real_poll(pfd, n, ms));
+	for (;;) {
+		(void)pthread_mutex_lock(&mtx);
+		room = pcm.dead || pcm_room();
+		(void)pthread_mutex_unlock(&mtx);
+		pfd[out].events = room ? POLLOUT : 0;
+		rv = __real_poll(pfd, n, 2);
+		if (rv != 0 || (ms >= 0 && (ms -= 2) <= 0))
+			return (rv);
+	}
 }
 
 /* The fake card's controls and limits. */
@@ -310,6 +359,36 @@ out_is(int want, int ms)
 	return (0);
 }
 
+/*
+ * The tone played whole in 3 s, the PCM closed: half a second at a tenth
+ * of full scale on the left alone, then on the right, then a buffer of
+ * silence at least.  1, or 0.
+ */
+static int
+toned(void)
+{
+	int	i, n = 0, side, ok = 1;
+
+	for (i = 0; i < 300 && n == 0; i++) {
+		(void)usleep(10000);
+		(void)pthread_mutex_lock(&mtx);
+		n = pcm.closed;
+		(void)pthread_mutex_unlock(&mtx);
+	}
+	if (n < 100 + (int)(pcm.buffer / SND_PERIOD_FRAMES) || n > 256)
+		return (0);
+	for (i = 0; i < n; i++) {
+		side = i / 50;
+		if (side > 1)
+			ok = ok && pcm.peak[i][0] == 0 && pcm.peak[i][1] == 0;
+		else
+			ok = ok && pcm.peak[i][side] > 3000 &&
+			    pcm.peak[i][side] < 3300 &&
+			    pcm.peak[i][!side] == 0;
+	}
+	return (ok);
+}
+
 /* dir/snd/name, an empty file, or gone: 0, or -1. */
 static int
 node(const char *name, int make)
@@ -325,6 +404,7 @@ node(const char *name, int make)
 	return (close(fd));
 }
 
+#define MIX_LONG	(SND_WINDOW * SND_PERIOD_FRAMES)	/* a period */
 #define N(a)	(sizeof(a) / sizeof((a)[0]))
 #define SELECT	{ "L,R", "L,L", "R,R", NULL }
 
@@ -354,7 +434,7 @@ main(void)
 	char		p[64];
 	int		sv[2], ok;
 
-	tally_plan(12);
+	tally_plan(15);
 	printf("--- test_mon_card ---\n");
 	if (mkdtemp(dir) == NULL)
 		err(1, "mkdtemp");
@@ -429,8 +509,29 @@ main(void)
 	mix_card(0);
 	tally_check(out_is(HELPER_SOUND_OUT_GONE, 2000),
 	    "a card that fails as it plays: gone");
+	ok = mix_tone() != 0;
 
+	/* No session from here: the tone alone opens the card. */
 	mix_end(1);
+	mix_card(-1);
+	card(two, N(two), SND_PERIOD_FRAMES, SND_RATE);
+	mix_card(0);
+	ok = ok && mix_tone() == 0;
+	tally_check(ok && toned(), "tone: none on a card gone; left, right, "
+	    "silence, the card closed");
+
+	card(two, N(two), MIX_LONG, SND_RATE);
+	tally_check(mix_tone() == 0 && toned(), "tone: whole on a card with "
+	    "the longest buffer too");
+
+	card(two, N(two), SND_PERIOD_FRAMES, 44100);
+	(void)mix_tone();
+	ok = out_is(HELPER_SOUND_OUT_REFUSED, 2000);
+	card(two, N(two), SND_PERIOD_FRAMES, SND_RATE);
+	tally_check(ok && mix_tone() == 0 && toned() &&
+	    out_is(HELPER_SOUND_OUT_READY, 2000),
+	    "tone: tries a refused card again");
+
 	(void)close(sv[1]);
 	(void)node("controlC0", 0);
 	(void)node("pcmC0D0p", 0);

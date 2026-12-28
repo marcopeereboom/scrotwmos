@@ -34,6 +34,8 @@ static const struct panel_key	f12_key[] = {
 	    "acceleration: adaptive", PANEL_S_ROWS },
 	{ "-", "decrease", "decrease selected setting; on/off: off, "
 	    "acceleration: flat", PANEL_S_ROWS },
+	{ "t", "test tone", "play a short tone: left, then right",
+	    PANEL_S_ROWS },
 };
 
 static const char *const	f12_note[] = {
@@ -46,6 +48,7 @@ static const char *const	f12_note[] = {
 	"output shows ready, playing, or what is wrong; - then + starts "
 	    "the card again",
 	"volume: 0 to 100%, in steps of 5; also the volume keys",
+	"test tone: plays at the volume set, on any row",
 	"a session's row: - yanks its sound, + gives it back",
 	"microphone: + and - step through the sessions, then off; "
 	    "never saved",
@@ -141,7 +144,8 @@ f12_line(char *raw, size_t len, int idx, const struct keys_settings *s,
 	raw[0] = '\0';
 	if (msg[0] != '\0' && idx == 1) {
 		(void)snprintf(why, sizeof(why), "failed: %s", msg);
-		(void)panel_status(raw, len, "save", why);
+		(void)panel_status(raw, len, snd->tone ? "test tone" : "save",
+		    why);
 		return;
 	}
 	i = idx - f12_top(msg[0] != '\0');
@@ -307,11 +311,21 @@ f12_mic_key(const struct f12_snd *snd, const char *focus, bool locked,
 	return (F12_MIC);
 }
 
+const char *
+f12_tone_why(const struct keys_settings *s)
+{
+	if (s->sound == KEYS_SET_OFF)
+		return ("the output is off");
+	if (s->mute == KEYS_SET_ON)
+		return ("mute is on");
+	return (s->volume == 1 ? "the volume is 0%" : NULL);
+}
+
 int
 f12_change(struct keys_settings *s, struct f12_snd *snd, int row,
     xkb_keysym_t sym, enum key_trust key, bool real, bool drawn)
 {
-	int	dir;
+	int	dir = 0;
 
 	/* = is + without Shift; the keypad's + and - the same. */
 	if (sym == XKB_KEY_plus || sym == XKB_KEY_equal ||
@@ -319,10 +333,13 @@ f12_change(struct keys_settings *s, struct f12_snd *snd, int row,
 		dir = 1;
 	else if (sym == XKB_KEY_minus || sym == XKB_KEY_KP_Subtract)
 		dir = -1;
-	else
+	else if (sym != XKB_KEY_t)
 		return (F12_NONE);
 	if (!panel_may_act(key, KEY_REAL, real, drawn))
 		return (F12_REFUSED);
+	snd->tone = dir == 0;
+	if (snd->tone)
+		return (F12_TONE);
 	if (row == f12_mic_row(snd)) {
 		/* Off, each session, off: 0 to n, round. */
 		snd->mic = (snd->mic + (dir > 0 ? 1 : snd->n)) % (snd->n + 1);

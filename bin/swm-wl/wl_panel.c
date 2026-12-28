@@ -5733,9 +5733,11 @@ f12_snd_done(int rc, const char *err, void *arg)
 		}
 		warnx("panel 12: sound: %s", err);
 		(void)strlcpy(f12_msg, err, sizeof(f12_msg));
+		f12_snd.tone = f12_snd_req.mode == HELPER_SOUND_TONE;
 		asked = false;
 	} else {
 		memset(&f12_snd, 0, sizeof(f12_snd));
+		f12_snd.tone = was.tone;
 		f12_snd.out = f12_snd_req.out;
 		for (i = 0; i < f12_snd_req.n && i < F12_SND_MAX; i++) {
 			(void)strlcpy(f12_snd.name[i], f12_snd_req.row[i].name,
@@ -5828,6 +5830,7 @@ f12_told(int rc, const char *err)
 	if (rc != 0) {
 		warnx("panel 12: not saved: %s", err);
 		(void)strlcpy(f12_msg, err, sizeof(f12_msg));
+		f12_snd.tone = false;
 	} else if (panel_open == 12)
 		(void)f12_snd_ask(-1);	/* the output as it is now */
 	if (panel_open == 12)
@@ -5837,7 +5840,8 @@ f12_told(int rc, const char *err)
 static void
 f12_key(xkb_keysym_t sym, enum key_trust key)
 {
-	struct keys_settings	s;
+	struct keys_settings	 s;
+	const char		*why;
 
 	if (panel_real && key == KEY_PROGRAM) {
 		warnx("panel 12: a client's keyboard cannot use F12");
@@ -5864,6 +5868,14 @@ f12_key(xkb_keysym_t sym, enum key_trust key)
 		if (f12_snd_ask(f12_sel) != 0)
 			(void)strlcpy(f12_msg, "busy, press again",
 			    sizeof(f12_msg));
+		panel_draw();
+		return;
+	case F12_TONE:
+		if ((why = f12_tone_why(&s)) == NULL &&
+		    f12_snd_send(HELPER_SOUND_TONE, "", 0) != 0)
+			why = "busy, press again";
+		(void)strlcpy(f12_msg, why != NULL ? why : "",
+		    sizeof(f12_msg));
 		panel_draw();
 		return;
 	default:

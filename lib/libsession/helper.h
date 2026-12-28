@@ -53,7 +53,7 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		85	/* v85: SOUND's out;
+#define HELPER_VERSION		85	/* v85: SOUND's out and TONE;
 					 * v84: DEVICE's UNIT_ACCEPT and
 					 * UNIT_REMOVE, GPU_STATUS's tb,
 					 * tb_role and tb_own, and its
@@ -1138,11 +1138,13 @@ _Static_assert(sizeof(struct helper_settings) == 24,
  * each on or yanked, HELPER_SOUND_MIC_ON on the one the microphone is on
  * for.  SET: row[0]'s session on (1) or yanked (0), then the rows as
  * GET's.  MIC: the microphone on for row[0]'s session, or off for an
- * empty name, then the rows as GET's.  The reply a status then a
+ * empty name, then the rows as GET's.  TONE: the test tone started
+ * (mix_tone), then the rows as GET's.  The reply a status then a
  * helper_sound; refused, an error string ("no such session with sound",
- * "a request F12 does not make").  A yank and the microphone are never
- * saved: a session starts on, the microphone off.  Each reply's out is
- * the onboard output as it is, not as it is set: HELPER_SOUND_OUT_*.
+ * "a request F12 does not make", for TONE "no card").  A yank and the
+ * microphone are never saved: a session starts on, the microphone off.
+ * Each reply's out is the onboard output as it is, not as it is set:
+ * HELPER_SOUND_OUT_*.
  */
 #define HELPER_SOUND_OUT_OFF	0	/* the settings' */
 #define HELPER_SOUND_OUT_NONE	1	/* the box has no onboard sound */
@@ -1155,6 +1157,7 @@ _Static_assert(sizeof(struct helper_settings) == 24,
 #define HELPER_SOUND_GET	1
 #define HELPER_SOUND_SET	2
 #define HELPER_SOUND_MIC	3
+#define HELPER_SOUND_TONE	4
 #define HELPER_SOUND_MIC_ON	2	/* in a row's on */
 #define HELPER_SOUND_ROWS	16
 struct helper_sound_row {

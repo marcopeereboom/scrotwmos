@@ -54,6 +54,12 @@
 #define MIX_PERIOD_MAX	(SND_WINDOW * SND_PERIOD_FRAMES)
 /* The mix sounds this long past its last sample not zero: 1 s. */
 #define MIX_SOUNDS_NS	1000000000ULL
+/*
+ * The test tone, in periods: the left channel, the right, then silence as
+ * long as the longest buffer, so the PCM's close cuts no tone.
+ */
+#define MIX_TONE_SIDE	50
+#define MIX_TONE	(2 * MIX_TONE_SIDE + MIX_PERIODS * SND_WINDOW)
 
 struct mix_src {
 	int		fd;		/* -1: no source */
@@ -84,6 +90,7 @@ static struct {
 	int		 gone;		/* it failed as it played */
 	int		 amp;		/* an amp stayed off */
 	uint64_t	 sounded;	/* the last period not of silence */
+	int		 tone;		/* the test tone's periods to go */
 	int		 mic;		/* the slot it records for, or -1 */
 	int		 cap;		/* the capture PCM, -1 closed */
 	int		 cap_refused;	/* its open's failure said */
@@ -192,6 +199,7 @@ card_set(int card)
 	cap_close();
 	mx.card = card;
 	mx.refused = mx.cap_refused = mx.gone = mx.amp = 0;
+	mx.tone = 0;
 }
 
 /* The mask m holds bit alone. */
@@ -341,6 +349,7 @@ pcm_open(void)
 	if (!mx.refused)
 		warn("monitor: sound: card %d's PCM", mx.card);
 	mx.refused = 1;
+	mx.tone = 0;
 	return (-1);
 }
 
@@ -524,8 +533,39 @@ next_period(int slot, int16_t *one)
 }
 
 /*
- * One period of every source on that has one, summed and clipped into
- * mx.out, each taken; silence when none has.
+ * Period n of the test tone added to sum: 1 kHz at a tenth of full scale,
+ * the left channel's periods then the right's, each side faded in and out
+ * over a period, no click; past both, nothing.
+ */
+static void
+tone_add(int32_t *sum, int n)
+{
+	/* A quarter of the sine, 48 frames a cycle. */
+	static const int16_t	quarter[13] = {
+		0, 428, 848, 1254, 1638, 1995, 2317, 2600, 2838, 3028, 3165,
+		3249, 3277
+	};
+	int			k, i, v, side = n / MIX_TONE_SIDE;
+
+	if (side > 1)
+		return;
+	n %= MIX_TONE_SIDE;
+	for (k = 0; k < SND_PERIOD_FRAMES; k++) {
+		i = k % 24;
+		v = quarter[i > 12 ? 24 - i : i];
+		if (k % 48 >= 24)
+			v = -v;
+		if (n == 0)
+			v = v * k / SND_PERIOD_FRAMES;
+		else if (n == MIX_TONE_SIDE - 1)
+			v = v * (SND_PERIOD_FRAMES - k) / SND_PERIOD_FRAMES;
+		sum[k * SND_CHANNELS + side] += v;
+	}
+}
+
+/*
+ * One period of every source on that has one, and of the test tone,
+ * summed and clipped into mx.out, each taken; silence when none has.
  */
 static void
 mix_one(void)
@@ -543,6 +583,8 @@ mix_one(void)
 		for (k = 0; k < SND_PERIOD_FRAMES * SND_CHANNELS; k++)
 			sum[k] += one[k];
 	}
+	if (mx.tone > 0)
+		tone_add(sum, MIX_TONE - mx.tone--);
 	for (k = 0; k < SND_PERIOD_FRAMES * SND_CHANNELS; k++) {
 		mx.out[k] = (int16_t)(sum[k] > INT16_MAX ? INT16_MAX :
 		    sum[k] < INT16_MIN ? INT16_MIN : sum[k]);
@@ -578,12 +620,14 @@ pcm_write(void)
 	return (-1);
 }
 
-/* 1 when the mixer holds a source, on or yanked. */
+/* 1 when the mixer holds a source, on or yanked, or the test tone. */
 static int
 have_src(void)
 {
 	int	i;
 
+	if (mx.tone > 0)
+		return (1);
 	for (i = 0; i < MIX_SRC_MAX; i++)
 		if (mx.src[i].fd >= 0)
 			return (1);
@@ -607,6 +651,7 @@ play(void)
 		pcm_close();
 		mx.card = -1;
 		mx.gone = 1;
+		mx.tone = 0;
 	}
 }
 
@@ -920,6 +965,25 @@ mix_card(int card)
 	card_set(card);
 	(void)pthread_mutex_unlock(&mx.mtx);
 	wake();
+}
+
+int
+mix_tone(void)
+{
+	int	rv = -1;
+
+	(void)pthread_mutex_lock(&mx.mtx);
+	if (mx.card >= 0) {
+		/* What failed, tried again: the amps are the open's. */
+		if (mx.amp)
+			pcm_close();
+		mx.refused = 0;
+		mx.tone = MIX_TONE;
+		rv = 0;
+	}
+	(void)pthread_mutex_unlock(&mx.mtx);
+	wake();
+	return (rv);
 }
 
 int

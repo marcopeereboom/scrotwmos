@@ -62,9 +62,12 @@
  * The running sessions with sound, as the monitor said, each on or off,
  * and the one the microphone is on for: mic 1 + its index, 0 off.  out is
  * the output as it is (HELPER_SOUND_OUT_*), the output's row's value.
+ * tone: the last key asked for the test tone, so a failure is its, not a
+ * save's.
  */
 struct f12_snd {
 	unsigned int	out;
+	bool	tone;
 	int	n;
 	char	name[F12_SND_MAX][F12_SND_NAME];
 	bool	on[F12_SND_MAX];
@@ -102,14 +105,18 @@ void	f12_step(struct keys_settings *s, int row, int dir);
 				 * real keyboard opened and drew */
 #define F12_SESSION	3	/* a session's row turned: snd's, to send */
 #define F12_MIC		4	/* the microphone's row turned: snd's mic */
+#define F12_TONE	5	/* the test tone asked for, on any row */
 
 /*
  * Key sym on row of s: + (or =, keypad +) steps it up, - (keypad -)
- * down (f12_step), only when panel_may_act lets key on an F12 opened by
- * a real keyboard (real) and drawn.
+ * down (f12_step), t asks for the test tone, only when panel_may_act
+ * lets key on an F12 opened by a real keyboard (real) and drawn.
  */
 int	f12_change(struct keys_settings *s, struct f12_snd *snd, int row,
 	    xkb_keysym_t sym, enum key_trust key, bool real, bool drawn);
+
+/* Why s lets no test tone be heard, or NULL. */
+const char	*f12_tone_why(const struct keys_settings *s);
 
 /*
  * A volume key sym (XF86AudioRaiseVolume, XF86AudioLowerVolume,

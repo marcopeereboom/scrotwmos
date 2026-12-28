@@ -6773,11 +6773,32 @@ monitor_sound_late(void)
 		mix_card(card);
 }
 
+/* The test tone started: NULL, or why not, F12's to show. */
+static const char *
+monitor_sound_tone(void)
+{
+	monitor_sound_late();
+	switch (mon_sound_out()) {
+	case HELPER_SOUND_OUT_OFF:
+		return ("the output is off");
+	case HELPER_SOUND_OUT_NONE:
+		return ("no card");
+	case HELPER_SOUND_OUT_DEAD:
+		return ("the card did not start");
+	default:
+		break;
+	}
+	if (mix_tone() != 0)
+		return ("the card is gone");
+	warnx("monitor: sound: test tone");
+	return (NULL);
+}
+
 /*
  * SOUND: F12's session rows (helper.h).  SET yanks row[0]'s session's
- * sound, or gives it back, by its name; then, as GET, each session the
- * mixer holds a source of, in slot order, and the output as it is.  The
- * log says the yank.
+ * sound, or gives it back, by its name, and TONE starts the test tone;
+ * then, as GET, each session the mixer holds a source of, in slot order,
+ * and the output as it is.  The log says the yank.
  */
 static int
 handle_sound(int ctl_fd)
@@ -6790,9 +6811,11 @@ handle_sound(int ctl_fd)
 		return (-1);	/* the stream is dead */
 	b.row[0].name[sizeof(b.row[0].name) - 1] = '\0';
 	if ((b.mode != HELPER_SOUND_GET && b.mode != HELPER_SOUND_SET &&
-	    b.mode != HELPER_SOUND_MIC) ||
+	    b.mode != HELPER_SOUND_MIC && b.mode != HELPER_SOUND_TONE) ||
 	    (b.mode == HELPER_SOUND_SET && b.row[0].on > 1))
 		why = "a request F12 does not make";
+	else if (b.mode == HELPER_SOUND_TONE)
+		why = monitor_sound_tone();
 	else if (b.mode != HELPER_SOUND_GET) {
 		for (i = 0; i < MONITOR_MAX_SESSIONS && slot < 0; i++)
 			if (msessions[i].active && strcmp(msessions[i].name,
