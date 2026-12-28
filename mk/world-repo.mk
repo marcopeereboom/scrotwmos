@@ -28,8 +28,10 @@
 # /usr/local/bin/scrotwmctl: a VM session's asks the compositor through
 # its scrotwmd (bus_msg.h's CTL_CHAN_*).
 #
-# Each is versioned 0.<commits>_<rev>, so a newer build wins xbps's
-# version compare, as the dom0's scrotwmos package is (make pkg).  The
+# Each is versioned 1.<commits>_<rev>, so a newer build wins xbps's
+# version compare, as the dom0's scrotwmos package is (make pkg).  The 1
+# goes up when the commit count starts again lower: xbps skips a package
+# older than the installed one and says nothing.  The
 # repo is a local one, on the release (and the stick, and in rescue's
 # root): xbps checks each package against the index's sha256.
 #
@@ -56,7 +58,7 @@ WORLD_REPO_TOP := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 WORLD_ARCH = x86_64
 include $(WORLD_REPO_TOP)/mk/session-files.mk
 world_repo_no = { echo "world repo: $(1)" >&2; exit 1; }
-world_repo_ver = 0.$(word 1,$(file <$(1)))_$(word 2,$(file <$(1)))
+world_repo_ver = 1.$(word 1,$(file <$(1)))_$(word 2,$(file <$(1)))
 # <dir>, <name>, <summary>, <from>, <to, under the root>, <version file>
 define world_repo_pkg
 install -D -m 0755 $(4) $(1).work/$(2)/$(5)

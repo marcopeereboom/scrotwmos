@@ -26,7 +26,7 @@
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/regress/tally.sh"
-PLAN=7
+PLAN=8
 AGENT="$ROOT/build/agent/scrotwmd"
 TOOL="$ROOT/build/installer/swmtool"
 CTL="$ROOT/build/agent/scrotwmctl"
@@ -53,7 +53,7 @@ repo() {
 repo "$W/r1" "$AGENT" 1 > "$W/r1.log" 2>&1 &&
     mkdir "$W/root" && xbps-install -y -r "$W/root" -R "$W/r1" scrotwmd \
     swmtool > "$W/i1.log" 2>&1 &&
-    case $(ver scrotwmd) in scrotwmd-0.*_1) true ;; *) false ;; esac &&
+    case $(ver scrotwmd) in scrotwmd-1.*_1) true ;; *) false ;; esac &&
     cmp -s "$AGENT" "$W/root/opt/scrotwmd/scrotwmd" &&
     cmp -s "$TOOL" "$W/root/usr/local/bin/swmtool" &&
     cmp -s "$CTL" "$W/root/usr/local/bin/scrotwmctl" &&
@@ -80,16 +80,28 @@ repo "$W/r1b" "$AGENT" 1 > "$W/r1b.log" 2>&1 &&
 
 repo "$W/r2" "$AGENT" 2 > "$W/r2.log" 2>&1 &&
     xbps-install -Syu -y -r "$W/root" -R "$W/r2" > "$W/u2.log" 2>&1 &&
-    case $(ver scrotwmd) in scrotwmd-0.*_2) true ;; *) false ;; esac &&
-    case $(ver swmtool) in swmtool-0.*_2) true ;; *) false ;; esac &&
+    case $(ver scrotwmd) in scrotwmd-1.*_2) true ;; *) false ;; esac &&
+    case $(ver swmtool) in swmtool-1.*_2) true ;; *) false ;; esac &&
     pass "revision 2 is an update: -Syu takes the agent and the tool" ||
     { cat "$W/r2.log" "$W/u2.log"; fail "revision 2 is not taken"; }
 
 xbps-install -Syu -y -r "$W/root" -R "$W/r1" > "$W/d1.log" 2>&1
 case $(ver scrotwmd) in
-scrotwmd-0.*_2)	pass "revision 1 again is no update: 2 stays" ;;
+scrotwmd-1.*_2)	pass "revision 1 again is no update: 2 stays" ;;
 *)		fail "an older revision replaced the newer" ;;
 esac
+
+# A world installed when the count was higher, under 0.
+mkdir -p "$W/old/opt/scrotwmd" "$W/r0" "$W/root0" &&
+    echo old > "$W/old/opt/scrotwmd/scrotwmd" &&
+    (cd "$W/r0" && xbps-create -A x86_64 -n scrotwmd-0.9999_2 -s old \
+    "$W/old" && XBPS_ARCH=x86_64 xbps-rindex -a ./*.xbps) \
+    > "$W/r0.log" 2>&1 &&
+    xbps-install -y -r "$W/root0" -R "$W/r0" scrotwmd >> "$W/r0.log" 2>&1 &&
+    xbps-install -Syu -y -r "$W/root0" -R "$W/r1" >> "$W/r0.log" 2>&1 &&
+    cmp -s "$AGENT" "$W/root0/opt/scrotwmd/scrotwmd" &&
+    pass "a 0.<count> agent of a higher count is updated" ||
+    { cat "$W/r0.log"; fail "a 0.<count> agent stays old"; }
 
 cp /bin/sh "$W/dyn"
 ! repo "$W/rd" "$W/dyn" 1 > "$W/rd.log" 2>&1 &&

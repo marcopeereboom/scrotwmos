@@ -2634,9 +2634,9 @@ check-gfx-fuzz: $(MUSL_GFX_FUZZ) vmm
 # and the VM blobs, VM_FLAVORS), verified here
 # as the launcher will; and beside the blobs the guest's native-context Mesa and the
 # manifest of the glibc root that built it (make nctx-mesa), verified the
-# same way: dom0 only carries them, for a VM.  Its version is the commit
-# count, so a newer build wins xbps' compare (that is what makes
-# xbps-install -u an update).  The tree is held to the dom0's three
+# same way: dom0 only carries them, for a VM.  Its version is 1.<commit
+# count> (mk/world-repo.mk says why), so a newer build wins xbps' compare
+# (that is what makes xbps-install -u an update).  The tree is held to the dom0's three
 # programs (mk/dom0-payload.mk) before it is packed, and the repo keeps one
 # scrotwmos.  The files it packs are read from the kernel index when the
 # recipe runs, after the kernels and the overlay it depends on.  It
@@ -2647,7 +2647,7 @@ PKGREPO = $(BUILDDIR)/pkg
 PKG_STAMP = $(PKGREPO)/scrotwmos.stamp
 PKG_STAGE = $(BUILDDIR)/pkg-stage
 PKG_COUNT := $(shell git rev-list --count HEAD 2>/dev/null)
-PKGVER = scrotwmos-0.$(PKG_COUNT)_1
+PKGVER = scrotwmos-1.$(PKG_COUNT)_1
 # The VM kernels and archives, each a line of the kernel index: the
 # release's kernels/ ($(REL)/kernels), which swmtool lays in each world's
 # kernel store; the package carries none.  VM_LINES prints the first line
