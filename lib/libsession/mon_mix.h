@@ -90,5 +90,10 @@ int	mix_mic(int slot);
 int	mix_mic_get(void);
 /* The card the mix plays on, N, or -1 for none (the output off). */
 void	mix_card(int card);
+/*
+ * The output as the mixer has it: HELPER_SOUND_OUT_NONE, REFUSED, GONE,
+ * AMP, READY or PLAYING, a sample not zero in the last second.
+ */
+int	mix_out(void);
 
 #endif

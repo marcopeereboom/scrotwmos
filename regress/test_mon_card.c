@@ -25,10 +25,14 @@
  *   open   the mixer turns the amps on before it opens the PCM; a
  *          period of 10 ms where the card has it, its shortest where it
  *          has not; a rate it has not, refused
+ *   out    the mixer's word on the output: ready, playing, refused, an
+ *          amp that stays off, the card gone
  *
  * It does not show that a real amp plays.
  */
 
+#include "lib/libcompat/strl.h"
+#include "lib/libsession/helper.h"
 #include "lib/libsession/mon_mix.h"
 #include "lib/libsession/mon_sound.h"
 #include "vmm/snd_wire.h"
@@ -70,6 +74,8 @@ static struct {
 	unsigned int	period, buffer;		/* as set */
 	int		opened;			/* HW_PARAMS taken */
 	int		amps_first;		/* amps on before it */
+	int		amps_dead;		/* no control is written */
+	int		dead;			/* no period is taken */
 	uint64_t	t0, frames;		/* since the first write */
 } pcm;
 
@@ -147,6 +153,8 @@ ctl_write(const struct snd_ctl_elem_value *v)
 
 	if (c == NULL)
 		return (refuse(ENOENT));
+	if (pcm.amps_dead)
+		return (refuse(EIO));
 	for (i = 0; i < c->count; i++)
 		c->v[i] = c->item[0] != NULL ?
 		    (long)v->value.enumerated.item[i] :
@@ -196,6 +204,8 @@ pcm_writei(struct snd_xferi *x)
 {
 	uint64_t	played;
 
+	if (pcm.dead)
+		return (refuse(ENODEV));
 	if (pcm.frames == 0)
 		pcm.t0 = now_us();
 	played = (now_us() - pcm.t0) * SND_RATE / 1000000;
@@ -286,6 +296,20 @@ opened(int ms)
 	return (0);
 }
 
+/* mix_out() is want in ms: 1, or 0. */
+static int
+out_is(int want, int ms)
+{
+	int	i;
+
+	for (i = 0; i < ms / 10; i++) {
+		if (mix_out() == want)
+			return (1);
+		(void)usleep(10000);
+	}
+	return (0);
+}
+
 /* dir/snd/name, an empty file, or gone: 0, or -1. */
 static int
 node(const char *name, int make)
@@ -326,10 +350,11 @@ main(void)
 		{ "Master Playback Switch", 1, { NULL }, { 0, 0 }, 0 },
 		{ "Speaker Playback Switch", 2, { NULL }, { 0, 0 }, 0 },
 	};
+	static struct snd_play	loud;
 	char		p[64];
-	int		sv[2];
+	int		sv[2], ok;
 
-	tally_plan(8);
+	tally_plan(12);
 	printf("--- test_mon_card ---\n");
 	if (mkdtemp(dir) == NULL)
 		err(1, "mkdtemp");
@@ -363,9 +388,20 @@ main(void)
 	if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0)
 		err(1, "socketpair");
 	mix_card(0);
+	ok = mix_out() == HELPER_SOUND_OUT_READY;
 	(void)mix_add(1, sv[0]);
 	tally_check(opened(2000) && pcm.period == SND_PERIOD_FRAMES &&
 	    pcm.amps_first, "the mixer: the amps on, then the PCM at 10 ms");
+	(void)usleep(50000);
+	tally_check(ok && mix_out() == HELPER_SOUND_OUT_READY,
+	    "output: ready, with no session and with a silent one");
+	loud.op = SND_PLAY;
+	loud.frames = SND_PERIOD_FRAMES;
+	memset(loud.pcm, 1, sizeof(loud.pcm));
+	(void)send(sv[1], &loud, sizeof(loud), MSG_NOSIGNAL);
+	ok = out_is(HELPER_SOUND_OUT_PLAYING, 1000);
+	tally_check(ok && out_is(HELPER_SOUND_OUT_READY, 2000),
+	    "output: playing as a session sounds, then ready");
 
 	mix_card(-1);
 	card(two, N(two), 1024, SND_RATE);
@@ -377,7 +413,22 @@ main(void)
 	mix_card(-1);
 	card(two, N(two), SND_PERIOD_FRAMES, 44100);
 	mix_card(0);
-	tally_check(!opened(200), "a card with no 48000 Hz: refused");
+	tally_check(out_is(HELPER_SOUND_OUT_REFUSED, 2000) && !opened(100),
+	    "a card with no 48000 Hz: refused, and said");
+
+	mix_card(-1);
+	card(two, N(two), SND_PERIOD_FRAMES, SND_RATE);
+	pcm.amps_dead = 1;
+	mix_card(0);
+	tally_check(out_is(HELPER_SOUND_OUT_AMP, 2000) && opened(100),
+	    "an amp that stays off: said, the card open");
+
+	mix_card(-1);
+	card(two, N(two), SND_PERIOD_FRAMES, SND_RATE);
+	pcm.dead = 1;
+	mix_card(0);
+	tally_check(out_is(HELPER_SOUND_OUT_GONE, 2000),
+	    "a card that fails as it plays: gone");
 
 	mix_end(1);
 	(void)close(sv[1]);

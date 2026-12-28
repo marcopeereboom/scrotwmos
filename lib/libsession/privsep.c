@@ -6763,10 +6763,21 @@ handle_settings(int ctl_fd)
 	return (send_record(ctl_fd, &b, sizeof(b)));
 }
 
+/* A card its driver made after mon_sound_apply's wait: the mixer's now. */
+static void
+monitor_sound_late(void)
+{
+	int	card;
+
+	if ((card = mon_sound_late("/sys", "/dev")) >= 0)
+		mix_card(card);
+}
+
 /*
  * SOUND: F12's session rows (helper.h).  SET yanks row[0]'s session's
  * sound, or gives it back, by its name; then, as GET, each session the
- * mixer holds a source of, in slot order.  The log says the yank.
+ * mixer holds a source of, in slot order, and the output as it is.  The
+ * log says the yank.
  */
 static int
 handle_sound(int ctl_fd)
@@ -6809,6 +6820,10 @@ handle_sound(int ctl_fd)
 		send_error(ctl_fd, why);
 		return (0);
 	}
+	monitor_sound_late();
+	b.out = (uint32_t)mon_sound_out();
+	if (b.out == HELPER_SOUND_OUT_READY)
+		b.out = (uint32_t)mix_out();
 	b.n = 0;
 	memset(b.row, 0, sizeof(b.row));
 	for (i = 0; i < MONITOR_MAX_SESSIONS && b.n < HELPER_SOUND_ROWS; i++) {
@@ -13166,6 +13181,7 @@ monitor_loop(int ctl_fd, pid_t compositor_pid, int seat_fd, int chan_fd,
 		if (monitor_pci_held && dev_box_back(&devs))
 			device_pci_come("/sys");
 		device_tb_tick("/sys", monitor_now_ms());
+		monitor_sound_late();
 		monitor_devvm_tick();
 		pfd[5].fd = net_trunk_wants_write(&monitor_trunk) ?
 		    monitor_trunk.ctl : -1;

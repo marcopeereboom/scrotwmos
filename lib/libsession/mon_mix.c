@@ -20,6 +20,7 @@
 
 #define _GNU_SOURCE	/* pipe2 */
 
+#include "lib/libsession/helper.h"	/* HELPER_SOUND_OUT_* */
 #include "lib/libsession/mix_ring.h"
 #include "lib/libsession/mon_mix.h"
 #include "lib/libsession/mon_sound.h"
@@ -51,6 +52,8 @@
  */
 #define MIX_PERIODS	4
 #define MIX_PERIOD_MAX	(SND_WINDOW * SND_PERIOD_FRAMES)
+/* The mix sounds this long past its last sample not zero: 1 s. */
+#define MIX_SOUNDS_NS	1000000000ULL
 
 struct mix_src {
 	int		fd;		/* -1: no source */
@@ -78,6 +81,9 @@ static struct {
 	int		 card;
 	int		 pcm;		/* -1 closed */
 	int		 refused;	/* the open's failure said */
+	int		 gone;		/* it failed as it played */
+	int		 amp;		/* an amp stayed off */
+	uint64_t	 sounded;	/* the last period not of silence */
 	int		 mic;		/* the slot it records for, or -1 */
 	int		 cap;		/* the capture PCM, -1 closed */
 	int		 cap_refused;	/* its open's failure said */
@@ -185,7 +191,7 @@ card_set(int card)
 	pcm_close();
 	cap_close();
 	mx.card = card;
-	mx.refused = mx.cap_refused = 0;
+	mx.refused = mx.cap_refused = mx.gone = mx.amp = 0;
 }
 
 /* The mask m holds bit alone. */
@@ -327,7 +333,7 @@ bad:
 static int
 pcm_open(void)
 {
-	(void)sound_amps(mx.devdir, mx.card);
+	mx.amp = sound_amps(mx.devdir, mx.card) != 0;
 	if ((mx.pcm = pcm_setup('p')) >= 0) {
 		warnx("monitor: sound: card %d playing", mx.card);
 		return (0);
@@ -527,7 +533,7 @@ mix_one(void)
 	int32_t	sum[SND_PERIOD_FRAMES * SND_CHANNELS];
 	int16_t	one[SND_PERIOD_FRAMES * SND_CHANNELS];
 	size_t	k;
-	int	i;
+	int	i, sounds = 0;
 
 	memset(sum, 0, sizeof(sum));
 	for (i = 0; i < MIX_SRC_MAX; i++) {
@@ -537,9 +543,13 @@ mix_one(void)
 		for (k = 0; k < SND_PERIOD_FRAMES * SND_CHANNELS; k++)
 			sum[k] += one[k];
 	}
-	for (k = 0; k < SND_PERIOD_FRAMES * SND_CHANNELS; k++)
+	for (k = 0; k < SND_PERIOD_FRAMES * SND_CHANNELS; k++) {
 		mx.out[k] = (int16_t)(sum[k] > INT16_MAX ? INT16_MAX :
 		    sum[k] < INT16_MIN ? INT16_MIN : sum[k]);
+		sounds |= mx.out[k] != 0;
+	}
+	if (sounds)
+		mx.sounded = now_ns();
 }
 
 /*
@@ -596,6 +606,7 @@ play(void)
 	if (pcm_write() < 0) {
 		pcm_close();
 		mx.card = -1;
+		mx.gone = 1;
 	}
 }
 
@@ -909,4 +920,27 @@ mix_card(int card)
 	card_set(card);
 	(void)pthread_mutex_unlock(&mx.mtx);
 	wake();
+}
+
+int
+mix_out(void)
+{
+	int	rv;
+
+	(void)pthread_mutex_lock(&mx.mtx);
+	if (mx.gone)
+		rv = HELPER_SOUND_OUT_GONE;
+	else if (mx.card < 0)
+		rv = HELPER_SOUND_OUT_NONE;
+	else if (mx.refused)
+		rv = HELPER_SOUND_OUT_REFUSED;
+	else if (mx.amp)
+		rv = HELPER_SOUND_OUT_AMP;
+	else if (mx.pcm >= 0 && mx.sounded != 0 &&
+	    now_ns() - mx.sounded < MIX_SOUNDS_NS)
+		rv = HELPER_SOUND_OUT_PLAYING;
+	else
+		rv = HELPER_SOUND_OUT_READY;
+	(void)pthread_mutex_unlock(&mx.mtx);
+	return (rv);
 }

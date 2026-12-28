@@ -30,12 +30,28 @@
 /*
  * s put to the card of the onboard function addr (NULL: none) under
  * sysroot (/sys) and devdir (/dev): the master's volume and mute, and the
- * capture's volume (the microphone's), when s has the sound on.  Each failure said in the log, never a value; the
- * box plays on as it was.  The card's number, the mixer's to play on, or
- * -1 for none: no card, or the sound off.
+ * capture's volume (the microphone's), when s has the sound on.  Each
+ * failure said in the log, never a value; the box plays on as it was.
+ * The card's number, the mixer's to play on, or -1 for none: no card, or
+ * the sound off.  A card is waited for (up to 2 s) as addr is first
+ * asked for, or asked for again after the sound was off; a later call
+ * with still none does not wait.
  */
 int	mon_sound_apply(const char *sysroot, const char *devdir,
 	    const char *addr, const struct keys_settings *s);
+
+/*
+ * The card the last mon_sound_apply found none of, when its driver has
+ * made it since (a DSP's firmware can take longer than the wait): set as
+ * that call's settings say, its number; else -1, no wait.
+ */
+int	mon_sound_late(const char *sysroot, const char *devdir);
+
+/*
+ * The output after the last mon_sound_apply: HELPER_SOUND_OUT_OFF, NONE
+ * or DEAD, or READY for a card, the mixer's to say more of (mix_out).
+ */
+int	mon_sound_out(void);
 
 /*
  * The master on the control node fd: its volume at pct percent of the

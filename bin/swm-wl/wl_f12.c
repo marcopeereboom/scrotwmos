@@ -20,6 +20,7 @@
 
 #include "bin/swm-wl/wl_f12.h"
 #include "bin/swm-wl/wl_gate.h"	/* panel_may_act */
+#include "lib/libsession/helper.h"	/* HELPER_SOUND_OUT_* */
 
 #include <stdio.h>
 
@@ -41,7 +42,9 @@ static const char *const	f12_note[] = {
 	"cursor size: 16, 24, 32 or 48 px",
 	"repeat delay: 100 to 2000 ms, in steps of 50",
 	"repeat rate: 5 to 100 per second, in steps of 5",
-	"output: onboard or off; off frees the onboard card",
+	"output: + turns the onboard card on, - off, which frees it",
+	"output shows ready, playing, or what is wrong; - then + starts "
+	    "the card again",
 	"volume: 0 to 100%, in steps of 5; also the volume keys",
 	"a session's row: - yanks its sound, + gives it back",
 	"microphone: + and - step through the sessions, then off; "
@@ -79,6 +82,35 @@ static const char *
 f12_on(uint8_t v)
 {
 	return (v == KEYS_SET_ON ? "on" : "off");
+}
+
+/*
+ * The output's value: off as set, else as the monitor said it is.  On, its
+ * last answer still off or none yet: starting.
+ */
+static const char *
+f12_out(const struct keys_settings *s, const struct f12_snd *snd)
+{
+	if (s->sound == KEYS_SET_OFF)
+		return ("off");
+	switch (snd->out) {
+	case HELPER_SOUND_OUT_NONE:
+		return ("no card");
+	case HELPER_SOUND_OUT_DEAD:
+		return ("card did not start");
+	case HELPER_SOUND_OUT_REFUSED:
+		return ("card refused");
+	case HELPER_SOUND_OUT_GONE:
+		return ("card gone");
+	case HELPER_SOUND_OUT_AMP:
+		return ("speakers did not turn on");
+	case HELPER_SOUND_OUT_READY:
+		return ("ready");
+	case HELPER_SOUND_OUT_PLAYING:
+		return ("playing");
+	default:
+		return ("starting");
+	}
 }
 
 int
@@ -164,8 +196,7 @@ f12_line(char *raw, size_t len, int idx, const struct keys_settings *s,
 		(void)snprintf(v, sizeof(v), "%u per second", s->rate);
 		break;
 	case F12_OUTPUT:
-		(void)snprintf(v, sizeof(v), "%s", s->sound == KEYS_SET_OFF ?
-		    "off" : "onboard");
+		(void)snprintf(v, sizeof(v), "%s", f12_out(s, snd));
 		break;
 	case F12_VOLUME:
 		(void)snprintf(v, sizeof(v), "%u%%", s->volume - 1);

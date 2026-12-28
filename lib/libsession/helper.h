@@ -53,7 +53,8 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		84	/* v84: DEVICE's UNIT_ACCEPT and
+#define HELPER_VERSION		85	/* v85: SOUND's out;
+					 * v84: DEVICE's UNIT_ACCEPT and
 					 * UNIT_REMOVE, GPU_STATUS's tb,
 					 * tb_role and tb_own, and its
 					 * held Thunderbolt functions;
@@ -1140,8 +1141,17 @@ _Static_assert(sizeof(struct helper_settings) == 24,
  * empty name, then the rows as GET's.  The reply a status then a
  * helper_sound; refused, an error string ("no such session with sound",
  * "a request F12 does not make").  A yank and the microphone are never
- * saved: a session starts on, the microphone off.
+ * saved: a session starts on, the microphone off.  Each reply's out is
+ * the onboard output as it is, not as it is set: HELPER_SOUND_OUT_*.
  */
+#define HELPER_SOUND_OUT_OFF	0	/* the settings' */
+#define HELPER_SOUND_OUT_NONE	1	/* the box has no onboard sound */
+#define HELPER_SOUND_OUT_DEAD	2	/* its driver made no card */
+#define HELPER_SOUND_OUT_REFUSED 3	/* the card did not open */
+#define HELPER_SOUND_OUT_GONE	4	/* the card failed as it played */
+#define HELPER_SOUND_OUT_AMP	5	/* a speaker's amp stayed off */
+#define HELPER_SOUND_OUT_READY	6	/* nothing sounds now */
+#define HELPER_SOUND_OUT_PLAYING 7
 #define HELPER_SOUND_GET	1
 #define HELPER_SOUND_SET	2
 #define HELPER_SOUND_MIC	3
@@ -1154,9 +1164,10 @@ struct helper_sound_row {
 struct helper_sound {
 	uint32_t		mode;	/* HELPER_SOUND_* */
 	uint32_t		n;
+	uint32_t		out;	/* the reply's: HELPER_SOUND_OUT_* */
 	struct helper_sound_row	row[HELPER_SOUND_ROWS];
 };
-_Static_assert(sizeof(struct helper_sound) == 8 + HELPER_SOUND_ROWS *
+_Static_assert(sizeof(struct helper_sound) == 12 + HELPER_SOUND_ROWS *
     (SESSION_NAME_MAX + 4), "helper_sound is packed");
 
 /*

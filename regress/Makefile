@@ -1362,16 +1362,16 @@ $(B)/test_vrng: $(VRNG_SRCS) $(RO)/virtqueue.o ../vmm/virtio_pci.h \
 	$(cmd_cc)
 
 # The onboard function's card on a fake sysfs.
-$(B)/test_mon_sound: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ test_mon_sound.c ../lib/libsession/mon_sound.c tally.c
+$(B)/test_mon_sound: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ test_mon_sound.c ../lib/libsession/mon_sound.c tally.c $(COMPAT)
 $(B)/test_mon_sound: test_mon_sound.c ../lib/libsession/mon_sound.c \
-    ../lib/libsession/mon_sound.h $(MKDEPS) | $(B)
+    ../lib/libsession/mon_sound.h ../lib/libsession/helper.h $(LIBCOMPAT) $(MKDEPS) | $(B)
 	$(cmd_cc)
 
 # The monitor's mixer with no card, the test a VMM on a socketpair.
-$(B)/test_mon_mix: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -pthread -o $@ test_mon_mix.c ../lib/libsession/mon_mix.c ../lib/libsession/mix_ring.c ../lib/libsession/mon_sound.c tally.c
+$(B)/test_mon_mix: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -pthread -o $@ test_mon_mix.c ../lib/libsession/mon_mix.c ../lib/libsession/mix_ring.c ../lib/libsession/mon_sound.c tally.c $(COMPAT)
 $(B)/test_mon_mix: test_mon_mix.c ../lib/libsession/mon_mix.c ../lib/libsession/mon_sound.c \
     ../lib/libsession/mix_ring.c ../lib/libsession/mix_ring.h \
-    ../lib/libsession/mon_mix.h ../vmm/snd_wire.h $(MKDEPS) | $(B)
+    ../lib/libsession/mon_mix.h ../lib/libsession/helper.h ../vmm/snd_wire.h $(LIBCOMPAT) $(MKDEPS) | $(B)
 	$(cmd_cc)
 
 # The mixer and the controls on a fake card, its ioctls the test's.
@@ -1379,7 +1379,7 @@ $(B)/test_mon_card: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -pthread -Wl,--w
 $(B)/test_mon_card: test_mon_card.c ../lib/libsession/mon_mix.c ../lib/libsession/mon_sound.c \
     ../lib/libsession/mix_ring.c ../lib/libsession/mix_ring.h \
     ../lib/libsession/mon_mix.h ../lib/libsession/mon_sound.h \
-    ../vmm/snd_wire.h $(LIBCOMPAT) $(MKDEPS) | $(B)
+    ../lib/libsession/helper.h ../vmm/snd_wire.h $(LIBCOMPAT) $(MKDEPS) | $(B)
 	$(cmd_cc)
 
 # The sound device on virtio-pci, on the bus, a fake KVM, the test

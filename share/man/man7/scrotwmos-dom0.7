@@ -245,6 +245,29 @@ The volume keys change the onboard sound's volume and mute from any tab,
 and while the screen is locked.
 F12 sets the output's volume and the microphone's.
 F12 can turn the onboard sound off; the dom0 then stops driving its card.
+The
+.Dq output
+row shows the card as it is now:
+.Bl -tag -width "speakers did not turn on" -compact
+.It off
+F12 turned it off
+.It starting
+the monitor has not answered yet
+.It no card
+the machine has no onboard sound
+.It card did not start
+its driver made no sound card
+.It card refused
+the card did not open
+.It card gone
+the card failed while it played
+.It speakers did not turn on
+a speaker's amp stayed off
+.It ready
+the card works, and nothing sounds
+.It playing
+the card plays sound now
+.El
 .Pp
 The microphone is off for every session.
 F12 turns it on for one session at a time.

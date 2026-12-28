@@ -60,9 +60,11 @@
 
 /*
  * The running sessions with sound, as the monitor said, each on or off,
- * and the one the microphone is on for: mic 1 + its index, 0 off.
+ * and the one the microphone is on for: mic 1 + its index, 0 off.  out is
+ * the output as it is (HELPER_SOUND_OUT_*), the output's row's value.
  */
 struct f12_snd {
+	unsigned int	out;
 	int	n;
 	char	name[F12_SND_MAX][F12_SND_NAME];
 	bool	on[F12_SND_MAX];

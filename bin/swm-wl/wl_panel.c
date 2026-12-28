@@ -5695,28 +5695,48 @@ static char		f12_msg[PANEL_RAW - PANEL_STATUS_COL -
 			    sizeof("failed: ")];
 /*
  * The sessions with sound, as the monitor last said (HELPER_OP_SOUND):
- * asked as F12 opens, and again as a row is turned, the answer the rows
- * and the microphone's mark.  While the microphone is on, asked again
- * each F12_MIC_ASK_MS: it goes off as its session ends, and the mark with
- * it.
+ * asked as F12 opens, and again as a row is turned, the answer the rows,
+ * the output and the microphone's mark.  Asked again each F12_ASK_MS as
+ * F12 is open (a card starts, plays or fails unasked), and each
+ * F12_MIC_ASK_MS while the microphone is on: it goes off as its session
+ * ends, and the mark with it.
  */
+#define F12_ASK_MS	1000
 #define F12_MIC_ASK_MS	2000
 static struct f12_snd		f12_snd;
 static struct helper_sound	f12_snd_req;
 static struct wl_event_source	*f12_mic_timer;
 
+/* The next ask, as long as F12 is open or the microphone on. */
+static void
+f12_ask_later(void)
+{
+	if (f12_mic_timer != NULL && (panel_open == 12 || f12_snd.mic > 0))
+		(void)wl_event_source_timer_update(f12_mic_timer,
+		    panel_open == 12 ? F12_ASK_MS : F12_MIC_ASK_MS);
+}
+
 /* The monitor's rows: F12's, or why not in the body. */
 static void
 f12_snd_done(int rc, const char *err, void *arg)
 {
+	struct f12_snd	was = f12_snd;
 	uint32_t	i;
+	bool		asked = f12_snd_req.mode == HELPER_SOUND_GET;
 
 	(void)arg;
 	if (rc != 0) {
+		/* Asked each second: a reason said once. */
+		if (asked && strcmp(f12_msg, err) == 0) {
+			f12_ask_later();
+			return;
+		}
 		warnx("panel 12: sound: %s", err);
 		(void)strlcpy(f12_msg, err, sizeof(f12_msg));
+		asked = false;
 	} else {
 		memset(&f12_snd, 0, sizeof(f12_snd));
+		f12_snd.out = f12_snd_req.out;
 		for (i = 0; i < f12_snd_req.n && i < F12_SND_MAX; i++) {
 			(void)strlcpy(f12_snd.name[i], f12_snd_req.row[i].name,
 			    sizeof(f12_snd.name[i]));
@@ -5727,12 +5747,12 @@ f12_snd_done(int rc, const char *err, void *arg)
 		f12_snd.n = (int)i;
 		mic_mark(f12_snd.mic > 0 ? f12_snd.name[f12_snd.mic - 1] : "");
 	}
-	if (f12_snd.mic > 0 && f12_mic_timer != NULL)
-		(void)wl_event_source_timer_update(f12_mic_timer,
-		    F12_MIC_ASK_MS);
+	f12_ask_later();
 	if (f12_sel >= f12_rows(&f12_snd))
 		f12_sel = f12_rows(&f12_snd) - 1;
-	if (panel_open == 12)
+	/* Nothing new: not drawn again. */
+	if (panel_open == 12 && (!asked ||
+	    memcmp(&was, &f12_snd, sizeof(was)) != 0))
 		panel_draw();
 }
 
@@ -5791,14 +5811,13 @@ panel_mic_key(void)
 		warnx("mic key: busy, press again");
 }
 
-/* The microphone on: the rows asked again, its mark with them. */
+/* F12 open or the microphone on: the rows asked again. */
 static int
 f12_mic_tick(void *data)
 {
 	(void)data;
-	if (f12_snd.mic > 0 && f12_snd_ask(-1) != 0)
-		(void)wl_event_source_timer_update(f12_mic_timer,
-		    F12_MIC_ASK_MS);
+	if ((panel_open == 12 || f12_snd.mic > 0) && f12_snd_ask(-1) != 0)
+		f12_ask_later();
 	return (0);
 }
 
@@ -5809,7 +5828,8 @@ f12_told(int rc, const char *err)
 	if (rc != 0) {
 		warnx("panel 12: not saved: %s", err);
 		(void)strlcpy(f12_msg, err, sizeof(f12_msg));
-	}
+	} else if (panel_open == 12)
+		(void)f12_snd_ask(-1);	/* the output as it is now */
 	if (panel_open == 12)
 		panel_draw();
 }

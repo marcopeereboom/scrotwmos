@@ -50,6 +50,7 @@
 #include "lib/libcompat/strl.h"
 #include "lib/libsession/alert.h"
 #include "lib/libsession/gpu_top.h"
+#include "lib/libsession/helper.h"	/* HELPER_SOUND_OUT_* */
 #include "lib/libsession/mon_points.h"	/* POINTS_* */
 #include "lib/libsession/session.h"	/* NET_TRUNK_NAME */
 #include "regress/tally.h"
@@ -1429,6 +1430,12 @@ render_f11(void)
 /* No session with sound: F12's rows alone. */
 static struct f12_snd			ns;
 
+/* The output's row with the sound on, by HELPER_SOUND_OUT_*. */
+static const char *const		f12_outs[] = {
+	"starting", "no card", "card did not start", "card refused",
+	"card gone", "speakers did not turn on", "ready", "playing"
+};
+
 /* F12 at its defaults: wl_f12.c's lines, msg a failed save's or "". */
 static const struct keys_settings	f12_s = { 21, KEYS_SET_ADAPTIVE,
 					    KEYS_SET_OFF, KEYS_SET_OFF,
@@ -1515,7 +1522,7 @@ test_f12(void)
 	s = f12_s;
 	f12_line(raw, sizeof(raw), f12_sel_line(F12_OUTPUT, false), &s, "",
 	    &ns);
-	ok = strcmp(raw, "  output          onboard") == 0;
+	ok = strcmp(raw, "  output          starting") == 0;
 	f12_line(raw, sizeof(raw), f12_sel_line(F12_VOLUME, false), &s, "",
 	    &ns);
 	ok = ok && strcmp(raw, "  volume          60%") == 0;
@@ -1544,9 +1551,19 @@ test_f12(void)
 		f12_step(&s, F12_VOLUME, -1);
 	tally_check(ok && s.volume == 1,
 	    "F12: the volume stops at its top and at 0");
+	memset(&ss, 0, sizeof(ss));
+	for (ok = 1, ss.out = 0; ss.out <= HELPER_SOUND_OUT_PLAYING; ss.out++) {
+		f12_line(raw, sizeof(raw), f12_sel_line(F12_OUTPUT, false), &s,
+		    "", &ss);
+		ok = ok && strncmp(raw, "  output          ", 18) == 0 &&
+		    strcmp(raw + 18, f12_outs[ss.out]) == 0;
+	}
+	tally_check(ok, "F12: the output's row says how the card is, not how "
+	    "it is set");
+	ss.out = HELPER_SOUND_OUT_READY;
 	f12_step(&s, F12_OUTPUT, -1);
 	f12_line(raw, sizeof(raw), f12_sel_line(F12_OUTPUT, false), &s, "",
-	    &ns);
+	    &ss);
 	tally_check(s.sound == KEYS_SET_OFF &&
 	    strcmp(raw, "  output          off") == 0 &&
 	    f12_sound_key(&s, XKB_KEY_XF86AudioRaiseVolume) == F12_REFUSED &&
@@ -3838,7 +3855,7 @@ main(int argc, char *argv[])
 	while ((ch = getopt(argc, argv, "r")) != -1)
 		if (ch == 'r')
 			print = true;
-	tally_plan(172);
+	tally_plan(173);
 	test_keys();
 	test_help();
 	test_popup();

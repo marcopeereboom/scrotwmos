@@ -19,6 +19,8 @@
  * (mon_sound.h).
  */
 
+#include "lib/libcompat/strl.h"
+#include "lib/libsession/helper.h"	/* HELPER_SOUND_OUT_* */
 #include "lib/libsession/mon_sound.h"
 
 #include <sys/ioctl.h>
@@ -434,30 +436,45 @@ sound_pcm(const char *devdir, int card, char dir)
 	return (pick >= 0 ? pick : first >= 0 ? first : 0);
 }
 
-int
-mon_sound_apply(const char *sysroot, const char *devdir, const char *addr,
-    const struct keys_settings *s)
-{
-	struct timespec		 ts = { 0, SOUND_CARD_STEP_MS * 1000000L };
-	struct snd_ctl_elem_id	 id;
-	char			 p[PATH_MAX];
-	int			 card, fd, i, pct;
+/* The onboard sound as mon_sound_apply was last asked for it. */
+static struct {
+	int			on;
+	char			addr[32];	/* "" none */
+	int			card;		/* -1 none yet */
+	struct keys_settings	s;
+} asked = { .card = -1 };
 
-	if (addr == NULL || s->sound == KEYS_SET_OFF)
+/*
+ * The function asked for's card, whole: its control node is the last its
+ * driver makes.  N, or -1.
+ */
+static int
+sound_card_whole(const char *sysroot, const char *devdir)
+{
+	char	p[PATH_MAX];
+	int	card;
+
+	if ((card = sound_card(sysroot, asked.addr)) < 0 || snprintf(p,
+	    sizeof(p), "%s/snd/controlC%d", devdir, card) >= (int)sizeof(p) ||
+	    access(p, F_OK) != 0)
 		return (-1);
-	/* Just given its driver: its card a moment later. */
-	for (i = 0; (card = sound_card(sysroot, addr)) < 0 &&
-	    i < SOUND_CARD_WAIT_MS / SOUND_CARD_STEP_MS; i++)
-		(void)nanosleep(&ts, NULL);
-	if (card < 0) {
-		warnx("monitor: sound: %s has no card", addr);
-		return (-1);
-	}
+	return (card);
+}
+
+/* The levels asked for on card under devdir. */
+static void
+sound_levels(const char *devdir, int card)
+{
+	const struct keys_settings	*s = &asked.s;
+	struct snd_ctl_elem_id		 id;
+	char				 p[PATH_MAX];
+	int				 fd, pct;
+
 	if (snprintf(p, sizeof(p), "%s/snd/controlC%d", devdir, card) >=
 	    (int)sizeof(p) || (fd = open(p, O_RDWR | O_CLOEXEC |
 	    O_NOFOLLOW)) < 0) {
 		warn("monitor: sound: card %d's control", card);
-		return (card);
+		return;
 	}
 	pct = (s->volume != 0 ? s->volume : KEYS_SET_VOLUME_DEFAULT) - 1;
 	if (sound_master(fd, pct, s->mute == KEYS_SET_ON) != 0)
@@ -473,5 +490,55 @@ mon_sound_apply(const char *sysroot, const char *devdir, const char *addr,
 	    sound_volume_of_unity(fd, &id, pct) != 0)
 		warn("monitor: sound: card %d's capture volume", card);
 	(void)close(fd);
-	return (card);
+}
+
+int
+mon_sound_apply(const char *sysroot, const char *devdir, const char *addr,
+    const struct keys_settings *s)
+{
+	struct timespec	ts = { 0, SOUND_CARD_STEP_MS * 1000000L };
+	int		i, wait;
+
+	asked.on = s->sound != KEYS_SET_OFF;
+	asked.s = *s;
+	asked.card = -1;
+	if (addr == NULL || !asked.on) {
+		asked.addr[0] = '\0';
+		return (-1);
+	}
+	/* Just given its driver: its card a moment later. */
+	wait = strcmp(asked.addr, addr) != 0 ?
+	    SOUND_CARD_WAIT_MS / SOUND_CARD_STEP_MS : 0;
+	(void)strlcpy(asked.addr, addr, sizeof(asked.addr));
+	for (i = 0; (asked.card = sound_card_whole(sysroot, devdir)) < 0 &&
+	    i < wait; i++)
+		(void)nanosleep(&ts, NULL);
+	if (asked.card < 0)
+		warnx("monitor: sound: %s has no card", addr);
+	else
+		sound_levels(devdir, asked.card);
+	return (asked.card);
+}
+
+int
+mon_sound_late(const char *sysroot, const char *devdir)
+{
+	if (asked.addr[0] == '\0' || asked.card >= 0 ||
+	    (asked.card = sound_card_whole(sysroot, devdir)) < 0)
+		return (-1);
+	warnx("monitor: sound: %s has its card %d now", asked.addr,
+	    asked.card);
+	sound_levels(devdir, asked.card);
+	return (asked.card);
+}
+
+int
+mon_sound_out(void)
+{
+	if (!asked.on)
+		return (HELPER_SOUND_OUT_OFF);
+	if (asked.addr[0] == '\0')
+		return (HELPER_SOUND_OUT_NONE);
+	return (asked.card < 0 ? HELPER_SOUND_OUT_DEAD :
+	    HELPER_SOUND_OUT_READY);
 }

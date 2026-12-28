@@ -2097,8 +2097,8 @@ privsep_async_wifi(struct helper_wifi *b, privsep_done_fn done, void *arg)
 }
 
 /*
- * SOUND's reply: its mode, its count in range, each name a string, the
- * microphone on for one row at most.
+ * SOUND's reply: its mode, its count and output in range, each name a
+ * string, the microphone on for one row at most.
  */
 static int
 sound_check(void *out, uint32_t mode, char *err, size_t errlen)
@@ -2115,7 +2115,8 @@ sound_check(void *out, uint32_t mode, char *err, size_t errlen)
 		if ((b->row[i].on & HELPER_SOUND_MIC_ON) != 0 && mic++ > 0)
 			break;
 	}
-	if (b->mode != mode || b->n > HELPER_SOUND_ROWS || i < b->n) {
+	if (b->mode != mode || b->n > HELPER_SOUND_ROWS || i < b->n ||
+	    b->out > HELPER_SOUND_OUT_PLAYING) {
 		memset(b, 0, sizeof(*b));
 		(void)snprintf(err, errlen, "bad monitor answer");
 		return (-1);
