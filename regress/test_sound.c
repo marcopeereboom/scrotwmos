@@ -29,8 +29,10 @@
 #include "bin/scrotwmd/sound.h"
 #include "tally.h"
 
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/un.h>
 
 #include <err.h>
 #include <errno.h>
@@ -165,6 +167,26 @@ lacks(void)
 }
 
 static void
+up(void)
+{
+	struct sockaddr_un	sa = { .sun_family = AF_UNIX,
+				    .sun_path = "run/pipewire-0" };
+	struct stat		st;
+	int			s;
+
+	dir("run");
+	tally_check(!sound_up("run"), "PipeWire not started: not up");
+	if ((s = socket(AF_UNIX, SOCK_STREAM, 0)) < 0 ||
+	    bind(s, (struct sockaddr *)&sa, sizeof(sa)) != 0 ||
+	    listen(s, 4) != 0)
+		err(1, "%s", sa.sun_path);
+	tally_check(sound_up("run"), "its socket takes a connection: up");
+	(void)close(s);
+	tally_check(lstat(sa.sun_path, &st) == 0 && S_ISSOCK(st.st_mode) &&
+	    !sound_up("run"), "the socket a killed one leaves: not up");
+}
+
+static void
 nodes(void)
 {
 	int	snd, cls;
@@ -220,11 +242,12 @@ main(void)
 {
 	char	t[] = "/tmp/test_sound.XXXXXX", rm[sizeof(t) + 8];
 
-	tally_plan(17);
+	tally_plan(20);
 	if (mkdtemp(t) == NULL || chdir(t) != 0)
 		err(1, "%s", t);
 	kinds();
 	lacks();
+	up();
 	nodes();
 	(void)snprintf(rm, sizeof(rm), "rm -r %s", t);
 	if (system(rm) != 0)

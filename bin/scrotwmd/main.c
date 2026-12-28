@@ -6781,14 +6781,18 @@ static void	sound_start(void *);
  */
 static struct {
 	pid_t			 server, manager;	/* -1 none */
-	uint32_t		 since;		/* now_msec */
-} snd = { -1, -1, 0 };
+	int			 up;		/* both were started */
+	uint32_t		 since;		/* now_msec: that, or before
+						 * it the server's start */
+	struct wl_event_source	*wait;		/* for the server's socket */
+} snd = { -1, -1, 0, 0, NULL };
 
 /*
  * pid ended.  One of the sound's: the other is of no use without it and
  * is told to end, and once both are gone they are started again, by the
  * loop, not in the reaper's walk of the table.  A pair that did not last
- * SOUND_LIVED_MS would do no better, and stays down, said.
+ * SOUND_LIVED_MS from when both ran, or a PipeWire that never took a
+ * connection, would do no better, and stays down, said.
  */
 static void
 sound_reaped(pid_t pid)
@@ -6807,11 +6811,45 @@ sound_reaped(pid_t pid)
 		(void)kill(snd.server > 0 ? snd.server : snd.manager, SIGTERM);
 		return;
 	}
-	if (now_msec() - snd.since < SOUND_LIVED_MS)
+	if (!snd.up || now_msec() - snd.since < SOUND_LIVED_MS)
 		wlr_log(WLR_ERROR, "sound: ended as it started: no sound "
 		    "until the session starts again");
 	else if (wl_event_loop_add_idle(event_loop, sound_start, NULL) == NULL)
 		wlr_log(WLR_ERROR, "sound: not started again: no sound");
+}
+
+/*
+ * WirePlumber started once PipeWire takes a connection, as it ends when
+ * it finds none: looked for each SOUND_LOOK_MS, for SOUND_UP_MS.
+ */
+#define SOUND_LOOK_MS	100
+
+static int
+sound_wait(void *data)
+{
+	const char	*dir = getenv("XDG_RUNTIME_DIR");
+	char		*argv[] = { (char *)"/bin/sh", (char *)"-c",
+			    (char *)sound_manager(), NULL };
+
+	(void)data;
+	if (snd.server < 0 || stopping)
+		return (0);
+	/* As its programs have it (spawn_env's own fallback). */
+	if (!sound_up(dir != NULL ? dir : "/tmp")) {
+		if (now_msec() - snd.since < SOUND_UP_MS &&
+		    wl_event_source_timer_update(snd.wait,
+		    SOUND_LOOK_MS) == 0)
+			return (0);
+		wlr_log(WLR_ERROR, "sound: %s takes no connection: stopped",
+		    SOUND_PIPEWIRE);
+		(void)kill(snd.server, SIGKILL);
+		return (0);
+	}
+	snd.up = 1;
+	snd.since = now_msec();
+	if ((snd.manager = spawn_tracked(0, argv, "wireplumber", 0)) < 0)
+		(void)kill(snd.server, SIGTERM);
+	return (0);
 }
 
 /*
@@ -6838,13 +6876,16 @@ sound_start(void *data)
 		    lacks);
 		return;
 	}
+	if (snd.wait == NULL && (snd.wait = wl_event_loop_add_timer(
+	    event_loop, sound_wait, NULL)) == NULL) {
+		wlr_log(WLR_ERROR, "sound: no timer: no sound");
+		return;
+	}
+	snd.up = 0;
 	snd.since = now_msec();
 	argv[2] = (char *)sound_server(k);
-	if ((snd.server = spawn_tracked(0, argv, "pipewire", 0)) < 0)
-		return;
-	argv[2] = (char *)sound_manager();
-	if ((snd.manager = spawn_tracked(0, argv, "wireplumber", 0)) < 0)
-		(void)kill(snd.server, SIGTERM);
+	if ((snd.server = spawn_tracked(0, argv, "pipewire", 0)) >= 0)
+		(void)wl_event_source_timer_update(snd.wait, SOUND_LOOK_MS);
 }
 
 static int

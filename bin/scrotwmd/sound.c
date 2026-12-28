@@ -18,7 +18,9 @@
 
 #include "bin/scrotwmd/sound.h"
 
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 
 #include <dirent.h>
 #include <limits.h>
@@ -76,6 +78,23 @@ sound_lacks(const char *root)
 	return (NULL);
 }
 
+int
+sound_up(const char *dir)
+{
+	struct sockaddr_un	sa;
+	int			fd, rv;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sun_family = AF_UNIX;
+	if (snprintf(sa.sun_path, sizeof(sa.sun_path), "%s/pipewire-0",
+	    dir) >= (int)sizeof(sa.sun_path) || (fd = socket(AF_UNIX,
+	    SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0)) < 0)
+		return (0);
+	rv = connect(fd, (struct sockaddr *)&sa, sizeof(sa)) == 0;
+	(void)close(fd);
+	return (rv);
+}
+
 const char *
 sound_server(enum sound_kind k)
 {
@@ -83,15 +102,11 @@ sound_server(enum sound_kind k)
 }
 
 /*
- * WirePlumber ends when it finds no PipeWire, so it waits for its socket,
- * 10 s.  Its policy alone: no device monitor, the one sink and source are
+ * Its policy alone: no device monitor, the one sink and source are
  * PipeWire's own.
  */
 const char *
 sound_manager(void)
 {
-	return ("i=0; until [ -S \"$XDG_RUNTIME_DIR/pipewire-0\" ]; do "
-	    "i=$((i + 1)); [ $i -le 100 ] || { echo 'no PipeWire in 10 s'; "
-	    "exit 1; }; sleep 0.1; done; exec "
-	    SOUND_MANAGER " -p policy");
+	return ("exec " SOUND_MANAGER " -p policy");
 }

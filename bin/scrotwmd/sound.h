@@ -27,7 +27,9 @@
 #define SOUND_PIPEWIRE	"/usr/bin/pipewire"
 #define SOUND_MANAGER	"/usr/bin/wireplumber"
 #define SOUND_CONF	"/usr/share/pipewire/swm.conf"
-/* One that ends sooner after its start than this is not started again. */
+/* PipeWire takes connections in this time, or it is stopped. */
+#define SOUND_UP_MS	10000
+/* A pair that ends sooner than this after its start is not started again. */
 #define SOUND_LIVED_MS	10000
 
 enum sound_kind {
@@ -43,6 +45,12 @@ enum sound_kind {
 enum sound_kind	sound_kind(int guest, const char *snd, const char *fifo);
 /* The first of the three files above the root at root ("") lacks; NULL. */
 const char	*sound_lacks(const char *root);
+/*
+ * 1 when PipeWire takes a connection on its socket in dir, the session's
+ * XDG_RUNTIME_DIR.  One that was killed leaves its socket's file, which
+ * takes none; the next PipeWire puts its own in its place.
+ */
+int		 sound_up(const char *dir);
 /* The two programs as /bin/sh runs them: kind's PipeWire, and WirePlumber. */
 const char	*sound_server(enum sound_kind);
 const char	*sound_manager(void);
