@@ -321,6 +321,7 @@ void	wl_win_free(struct wl_win *);
 void	seat_off_gone(struct wl_win *);
 bool	follow_pointer(unsigned int);
 void	focus_follow(struct wl_win *);
+struct swm_workspace	*workspace_to_map(void);
 void	wl_win_unmapped(struct wl_win *);
 void	wl_win_leave(struct wl_win *);
 void	ftl_create_handle(struct wl_win *);

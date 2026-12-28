@@ -8503,6 +8503,26 @@ workspace_unshown(void)
 	return (NULL);
 }
 
+/* The workspace of the next region. */
+static struct swm_workspace *
+workspace_next(void)
+{
+	return (next_ws_idx < workspace_limit ?
+	    get_workspace(&wscr.base, next_ws_idx) : workspace_unshown());
+}
+
+/*
+ * The workspace of a window that maps: with no monitor, the one that the
+ * next monitor shows.
+ */
+struct swm_workspace *
+workspace_to_map(void)
+{
+	struct swm_region	*r = wscr.base.r_focus;
+
+	return (r != NULL ? r->ws : workspace_next());
+}
+
 /* The regions of an output in the layout, each with a workspace. */
 static bool
 output_region_new(struct wl_output *wlo)
@@ -8553,36 +8573,15 @@ output_region_new(struct wl_output *wlo)
 	r->has_bar = true;
 
 	/* Assign the next workspace to this region. */
-	{
-		struct swm_workspace	*free_ws = NULL;
-
-		if (next_ws_idx < workspace_limit) {
-			free_ws = get_workspace(s, next_ws_idx);
-			next_ws_idx++;
-		} else {
-			/* All sequential slots used; scan for unassigned. */
-			for (i = 0; i < workspace_limit; i++) {
-				struct swm_workspace *candidate;
-
-				candidate = get_workspace(s, i);
-				if (candidate != NULL &&
-				    candidate->r == NULL) {
-					free_ws = candidate;
-					break;
-				}
-			}
-		}
-
-		if (free_ws == NULL) {
-			warnx("no free workspace for output; skipping");
-			free(wr);
-			return (false);
-		}
-
-		r->ws = free_ws;
-		r->ws->r = r;
-		r->ws->cur_layout = &layouts[SWM_V_STACK];
+	if ((r->ws = workspace_next()) == NULL) {
+		warnx("no free workspace for output; skipping");
+		free(wr);
+		return (false);
 	}
+	if (next_ws_idx < workspace_limit)
+		next_ws_idx++;
+	r->ws->r = r;
+	r->ws->cur_layout = &layouts[SWM_V_STACK];
 
 	TAILQ_INSERT_TAIL(&s->rl, r, entry);
 
@@ -8757,8 +8756,10 @@ desktop_moved(void)
 		if (wlo->region != NULL && !wlo->away)
 			lock_new_output(wlo->wlr_output);
 	guru_refresh();
-	if (s->r_focus == NULL)
-		focus_region(TAILQ_FIRST(&s->rl));
+	/* A window that came with no monitor has no focus yet. */
+	if (s->r_focus == NULL || s->focus == NULL)
+		focus_region(s->r_focus != NULL ? s->r_focus :
+		    TAILQ_FIRST(&s->rl));
 	do_stack();
 }
 
@@ -9309,6 +9310,9 @@ new_output_handler(struct wl_listener *listener, void *data)
 
 	update_output_config();
 
+	/* A window that came with no monitor has no focus yet. */
+	if (wscr.base.focus == NULL)
+		focus_region(wscr.base.r_focus);
 	/* Stack the workspace so the stacker string (+S) is initialized. */
 	do_stack();
 }
@@ -9583,12 +9587,10 @@ xdg_toplevel_map(struct wl_listener *listener, void *data)
 	(void)data;
 	ww = wl_container_of(listener, ww, map);
 
-	if (s->r_focus == NULL || s->r_focus->ws == NULL) {
-		warnx("toplevel mapped with no active output; ignoring");
+	if ((ws = workspace_to_map()) == NULL) {
+		warnx("toplevel mapped with no workspace; ignoring");
 		return;
 	}
-
-	ws = s->r_focus->ws;
 	ww->w.ws = ws;
 	ww->w.mapped = true;
 	ww->w.type = SWM_WT_NORMAL;
@@ -9812,7 +9814,8 @@ xdg_toplevel_unmap(struct wl_listener *listener, void *data)
 	(void)data;
 	ww = wl_container_of(listener, ww, unmap);
 	wl_win_unmapped(ww);
-	wl_win_leave(ww);
+	if (ww->w.ws != NULL)		/* else its map failed */
+		wl_win_leave(ww);
 }
 
 static void

@@ -450,13 +450,11 @@ xwayland_surface_map(struct wl_listener *listener, void *data)
 		ww->w.ewmh_flags |= SWM_F_ABOVE;
 	}
 
-	if (s->r_focus == NULL || s->r_focus->ws == NULL) {
-		warnx("xwayland surface mapped with no active output");
+	if ((ws = workspace_to_map()) == NULL) {
+		warnx("xwayland surface mapped with no workspace");
 		ww->w.mapped = false;
 		return;
 	}
-
-	ws = s->r_focus->ws;
 	ww->w.ws = ws;
 
 	win_insert(&ww->w);
@@ -865,10 +863,8 @@ xwayland_surface_set_override_redirect(struct wl_listener *listener, void *data)
 		 */
 		struct swm_workspace	*ws;
 
-		if (s->r_focus == NULL || s->r_focus->ws == NULL)
+		if ((ws = workspace_to_map()) == NULL)
 			return;
-
-		ws = s->r_focus->ws;
 		ww->w.ws = ws;
 
 		/* Refresh type, input model, and quirks from current state. */
