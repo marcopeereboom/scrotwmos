@@ -229,6 +229,7 @@ struct wl_output {
 	/* A monitor, off while the desktop is remote, and its mode then. */
 	bool			away;
 	bool			away_off;	/* it was off before */
+	bool			asleep;		/* off by a power tool */
 	struct wlr_output_mode	*away_mode;
 	int			away_w, away_h, away_hz;
 };

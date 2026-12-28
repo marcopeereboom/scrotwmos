@@ -7556,6 +7556,9 @@ update_output_config(void)
 		    &box);
 		head->state.x = box.x;
 		head->state.y = box.y;
+		/* A tool that sets outputs up would turn it on again. */
+		if (wlo->asleep && !wlo->away)
+			head->state.enabled = true;
 	}
 
 	wlr_output_manager_v1_set_configuration(output_mgr, config);
@@ -7619,13 +7622,17 @@ static void
 output_config_apply(struct wlr_output_configuration_v1 *config,
     struct wlr_backend_output_state *states, size_t n)
 {
-	size_t	i;
-	bool	ok;
+	struct wl_output	*wlo;
+	size_t			 i;
+	bool			 ok;
 
 	ok = remote ? output_config_remote(states, n, false) :
 	    wlr_backend_commit(backend, states, n);
 	if (ok) {
 		wlr_output_configuration_v1_send_succeeded(config);
+		for (i = 0; !remote && i < n; i++)
+			if ((wlo = output_of(states[i].output)) != NULL)
+				wlo->asleep = false;
 		update_output_config();
 	} else
 		wlr_output_configuration_v1_send_failed(config);
@@ -7764,8 +7771,9 @@ output_power_set_mode_handler(struct wl_listener *listener, void *data)
 	    !output_modeset(wlo, &state))
 		warnx("output power: commit failed for %s",
 		    event->output->name);
+	else
+		wlo->asleep = !state.enabled;
 	wlr_output_state_finish(&state);
-	update_output_config();
 }
 
 /* --- Output events ------------------------------------------------------- */
