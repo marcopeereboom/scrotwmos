@@ -944,18 +944,22 @@ test_storm(void)
 		for (r = 0; r < 64; r++)
 			fence(H0 + c, r, STORM_SENT);
 	tally_check(bad == 0 && sync_point(), "256 timelines, a fence on each");
+	/*
+	 * No message is read till every callback is made, so one that waits
+	 * on the socket never ends.  No bound on the longest: a busy box
+	 * holds a thread off its CPU for as long as it likes.
+	 */
 	piece(H0, 4, 0, "STRM", 4);
 	for (i = 0; i < 3000 && __atomic_load_n(&vf->storm_done,
 	    __ATOMIC_ACQUIRE) < VFAKE_STORM; i++)
 		(void)nanosleep(&ts, NULL);
 	tally_check(vf->storm_done == VFAKE_STORM && vf->storm_calls ==
 	    (uint64_t)STORM_FENCES * vf->storm_n,
-	    "8 threads made every callback, the socket unread");
+	    "8 threads made every callback, the socket unread: none waited "
+	    "on it");
 	printf("  (%llu callbacks, the longest %llu us)\n",
 	    (unsigned long long)vf->storm_calls,
 	    (unsigned long long)vf->storm_max_ns / 1000);
-	tally_check(vf->storm_max_ns < 100ULL * 1000 * 1000,
-	    "no callback waited on the socket (each under 100 ms)");
 	memset(last, 0, sizeof(last));
 	for (left = vf->storm_n; left > 0; ) {
 		if (recv_msg(&f, sizeof(f), 5000, &fd) != sizeof(f) ||

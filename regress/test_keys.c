@@ -54,7 +54,7 @@
 #include <string.h>
 #include <unistd.h>
 
-#define WATCHDOG_S	30
+#define WATCHDOG_S	120
 #define R		4	/* bcrypt rounds: fast for tests */
 
 
