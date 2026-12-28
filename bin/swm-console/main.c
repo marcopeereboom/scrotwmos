@@ -932,9 +932,19 @@ output_scale(void *d, struct wl_output *o, int32_t s)
 {
 }
 
+/*
+ * The first one; of a desktop that moved, the virtual one.  A monitor can
+ * be there too: lit for the lock, or one that does not go off.
+ */
 static void
 output_name(void *d, struct wl_output *o, const char *name)
 {
+	if (output != NULL ||
+	    (attached && strcmp(name, remote.output) != 0)) {
+		wl_output_destroy(o);
+		return;
+	}
+	output = o;
 	(void)snprintf(out_name, sizeof(out_name), "%s", name);
 }
 
@@ -1780,10 +1790,10 @@ global(void *d, struct wl_registry *r, uint32_t name, const char *iface,
 	else if (strcmp(iface, wl_seat_interface.name) == 0 && seat == NULL)
 		seat = wl_registry_bind(r, name, &wl_seat_interface, 1);
 	else if (strcmp(iface, wl_output_interface.name) == 0 &&
-	    output == NULL && ver >= 4) {
-		output = wl_registry_bind(r, name, &wl_output_interface, 4);
-		wl_output_add_listener(output, &output_listener, NULL);
-	} else if (strcmp(iface, zwlr_output_manager_v1_interface.name) ==
+	    output == NULL && ver >= 4)
+		wl_output_add_listener(wl_registry_bind(r, name,
+		    &wl_output_interface, 4), &output_listener, NULL);
+	else if (strcmp(iface, zwlr_output_manager_v1_interface.name) ==
 	    0)
 		outputs_bind(r, name, resize);
 	else if (strcmp(iface, swm_remote_v1_interface.name) == 0)
@@ -2039,7 +2049,7 @@ main(int argc, char **argv)
 		return (0);
 	if ((dpy = wl_display_connect(desk)) == NULL)
 		errx(1, "no Wayland display");
-	/* First: the outputs that the registry names are then the remote's. */
+	/* First: the virtual output is there only then. */
 	if (argc > 0) {
 		desk_attach(dpy, desk);
 		attached = true;
@@ -2055,6 +2065,7 @@ main(int argc, char **argv)
 	wl_registry_add_listener(wl_display_get_registry(dpy),
 	    &registry_listener, NULL);
 	wl_display_roundtrip(dpy);
+	wl_display_roundtrip(dpy);	/* the names of the outputs */
 	if (shm == NULL || seat == NULL || output == NULL ||
 	    copy_mgr == NULL || kbd_mgr == NULL || ptr_mgr == NULL)
 		errx(1, "the compositor lacks screencopy or virtual input");
