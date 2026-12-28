@@ -52,6 +52,7 @@
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 
@@ -240,6 +241,8 @@ probe_app(int out)
 	/* Denied with EPERM, not killed: mount is never in the list. */
 	r[n++] = (syscall(SYS_mount, "none", "/", "tmpfs", 0UL, NULL) == -1 &&
 	    errno == EPERM) ? '1' : '0';
+	/* Allowed: mkfifo, to the kernel, which finds a name there. */
+	r[n++] = (mkfifo("/", 0600) == -1 && errno == EEXIST) ? '1' : '0';
 	(void)write(out, r, (size_t)n);
 	_exit(0);
 }
@@ -420,7 +423,7 @@ main(void)
 	const char		*r;
 	int			i;
 
-	tally_plan(35);
+	tally_plan(36);
 	fprintf(stderr, "--- test_seccomp ---\n");
 
 	r = run(probe_rules, buf, sizeof(buf));
@@ -508,10 +511,12 @@ main(void)
 	}
 
 	r = run(probe_app, buf, sizeof(buf));
-	tally_check(strlen(r) == 2 && r[0] == '1',
+	tally_check(strlen(r) == 3 && r[0] == '1',
 	    "seccomp_app_install lets a listed syscall through");
-	tally_check(strlen(r) == 2 && r[1] == '1',
+	tally_check(strlen(r) == 3 && r[1] == '1',
 	    "seccomp_app_install denies an unlisted syscall with EPERM");
+	tally_check(strlen(r) == 3 && r[2] == '1',
+	    "seccomp_app_install lets mkfifo through");
 
 	/* Refused before anything is installed: this process stays free. */
 	for (i = 0; i < SECCOMP_MAX_RULES + 1; i++) {

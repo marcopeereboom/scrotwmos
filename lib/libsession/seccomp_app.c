@@ -121,6 +121,13 @@ static const int seccomp_app[] = {
 	SYS_fchmodat2,		/* the VMM's FUSE share uses it on 6.6+ */
 #endif
 	/*
+	 * mknodat: mkfifo(3), which PipeWire's pipe-tunnel calls on a
+	 * container's sound FIFOs even when they are there.  A device node
+	 * takes CAP_MKNOD in the first user namespace, which no session
+	 * holds and a nested one does not give.
+	 */
+	SYS_mknodat,
+	/*
 	 * chroot: a browser's namespace sandbox drops its renderer into an
 	 * empty chroot (chromium's ChrootToSafeEmptyDir, firefox's content
 	 * sandbox -- "Sandbox: chroot: EPERM" is firefox refusing to start
