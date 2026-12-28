@@ -1080,7 +1080,6 @@ test_desks(void)
 	    "desktop of its own");
 	page_close(&p);
 	stop(pid, NULL);
-	usleep(300000);
 	s = command("ls", NULL, &st);
 	tally_check(strstr(s, "wayland-0: HEADLESS-1") != NULL &&
 	    strstr(s, "wayland-1: remote") != NULL,
@@ -1786,51 +1785,153 @@ test_programs(void)
 	setenv("WAYLAND_DISPLAY", "wayland-0", 1);
 }
 
+/* What a command prints. */
+static const char *
+output_of(const char *cmd, char *buf, size_t len)
+{
+	FILE	*fp = popen(cmd, "r");
+	size_t	 n;
+
+	if (fp == NULL)
+		err(1, "%s", cmd);
+	n = fread(buf, 1, len - 1, fp);
+	buf[n] = '\0';
+	pclose(fp);
+	return (buf);
+}
+
+#define PLACES	"wlr-randr | grep -E '^HEADLESS|Enabled|Position'"
+
 /* A monitor that is off before the desktop leaves. */
 static void
 test_off(void)
 {
 	struct page	 p;
-	char		 path[256];
+	char		 path[256], was[512], is[512];
 	const char	*away[] = { path, "HEADLESS-remote", NULL };
 	const char	*other[] = { path, "HEADLESS-2", NULL };
 	const char	*slash = strrchr(app_bin, '/');
 	pid_t		 pid, wm;
-	int		 in, on1, on2;
+	int		 in, st, on;
 
 	snprintf(path, sizeof(path), "%.*s/wl_power", (int)(slash - app_bin),
 	    app_bin);
 	wm = lock_desktop("2", "", &in);
-	(void)start("power2.log", &on2, other);
+	(void)output_of(PLACES, was, sizeof(was));
+	(void)start("power2.log", &on, other);
 	(void)wait_times(NULL, "power2.log", "READY", 1);
-	tell(on2, "off");
-	tally_check(listed(NULL, "wayland-1: HEADLESS-1 1280x720\n"),
-	    "a power tool turns a monitor off");
+	tell(on, "off");
+	tally_check(wait_times(NULL, "power2.log", "MODE off", 1) &&
+	    strcmp(output_of(PLACES, is, sizeof(is)), was) == 0,
+	    "a power tool turns a monitor off, and no other tool hears it");
+	/* Its output leaves the layout, and that ends the power tool. */
+	close(on);
+	pid = console("attach.log", "attach", NULL, NULL);
+	(void)command("detach", NULL, &st);
+	stop(pid, NULL);
+	(void)lock_ready(NULL, 1);
+	tell(in, "key Return");
+	(void)wait_times(NULL, "lock.log", "UNLOCKED\n", 1);
+	(void)start("power2.log", &on, other);
+	(void)wait_times(NULL, "power2.log", "READY", 1);
+	tally_check(strstr(said("power2.log"), "MODE off") != NULL &&
+	    strcmp(output_of(PLACES, is, sizeof(is)), was) == 0,
+	    "the same after the desktop left and came back");
+	tell(on, "on");
+	(void)wait_times(NULL, "power2.log", "MODE on", 1);
+	close(on);
+
+	tally_check(system("wlr-randr --output HEADLESS-2 --off") == 0 &&
+	    listed(NULL, "wayland-1: HEADLESS-1 1280x720\n"),
+	    "a monitor is off");
 	pid = console("attach.log", "attach", NULL, NULL);
 	page_open(&p);
 	(void)hear(&p, WAIT);
-	(void)start("power1.log", &on1, away);
+	(void)start("power1.log", &on, away);
 	(void)wait_times(&p, "power1.log", "READY", 1);
-	tell(on1, "off");
+	tell(on, "off");
 	tally_check(wait_times(&p, "power1.log", "SENT off", 1) &&
+	    strstr(said("power1.log"), "MODE off") == NULL &&
 	    listed(&p, AWAY) &&
 	    strstr(said("wl2.log"), "no power change") != NULL,
-	    "but not the virtual output of a remote desktop");
+	    "no power tool turns the virtual output off");
+	close(on);
 	tell(in, "key b");
 	tally_check(listed(&p,
 	    "wayland-1: remote 1280x720 HEADLESS-1 1280x720\n"),
 	    "a key at the desk lights only the monitor that was on");
-	(void)lock_ready(&p, 1);
+	(void)lock_ready(&p, 2);
 	tell(in, "key Return");
 	tally_check(listed(&p, "wayland-1: HEADLESS-1 1280x720\n"),
 	    "and the other one stays off when the desktop is back");
 	page_close(&p);
 	stop(pid, NULL);
-	tell(on2, "on");
-	tally_check(listed(NULL, DESK),
-	    "till the power tool turns it on");
-	close(on1);
-	close(on2);
+	tally_check(system("wlr-randr --output HEADLESS-2 --on") == 0 &&
+	    listed(NULL, DESK) &&
+	    strcmp(output_of(PLACES, is, sizeof(is)), was) == 0,
+	    "till a tool turns it on, and each has the place it had");
+	close(in);
+	stop(wm, NULL);
+	setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+}
+
+/* The only monitor, off before the desktop leaves. */
+static void
+test_off_only(void)
+{
+	struct page	 p;
+	pid_t		 pid, wm;
+	int		 in;
+
+	wm = lock_desktop("1", "", &in);
+	(void)system("wlr-randr --output HEADLESS-1 --off");
+	pid = console("attach.log", "attach", NULL, NULL);
+	page_open(&p);
+	(void)hear(&p, WAIT);
+	tell(in, "key b");
+	tally_check(listed(&p,
+	    "wayland-1: remote 1280x720 HEADLESS-1 1280x720\n"),
+	    "the only monitor, off before: a key at the desk lights it");
+	(void)lock_ready(&p, 1);
+	tell(in, "key Return");
+	tally_check(listed(&p, "wayland-1: HEADLESS-1 1280x720\n"),
+	    "and the desktop is back on it");
+	page_close(&p);
+	stop(pid, NULL);
+	close(in);
+	stop(wm, NULL);
+	setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+}
+
+/* A monitor that does not go off: grim's picture of it is black. */
+static void
+test_stuck(void)
+{
+	struct page	 p;
+	char		 so[256], n[64];
+	const char	*slash = strrchr(app_bin, '/');
+	const char	*lit = "cd \"$XDG_RUNTIME_DIR\" && "
+	    "grim -o HEADLESS-1 -t ppm stuck.ppm && "
+	    "tail -c +17 stuck.ppm | tr -d '\\000' | wc -c";
+	pid_t		 pid, wm;
+	int		 in;
+
+	snprintf(so, sizeof(so), "%.*s/stuck_output.so",
+	    (int)(slash - app_bin), app_bin);
+	setenv("LD_PRELOAD", so, 1);
+	wm = lock_desktop("1", "", &in);
+	unsetenv("LD_PRELOAD");
+	(void)wait_times(NULL, "app2.log", "MAPPED", 1);
+	tally_check(atoi(output_of(lit, n, sizeof(n))) > 100000,
+	    "a monitor shows the desktop");
+	pid = console("attach.log", "attach", NULL, NULL);
+	page_open(&p);
+	tally_check(has_color(&p, 0xff196619) &&
+	    strstr(said("wl2.log"), "HEADLESS-1: does not go off") != NULL &&
+	    strcmp(output_of(lit, n, sizeof(n)), "0\n") == 0,
+	    "it does not go off for the browser: it is black");
+	page_close(&p);
+	stop(pid, NULL);
 	close(in);
 	stop(wm, NULL);
 	setenv("WAYLAND_DISPLAY", "wayland-0", 1);
@@ -2322,7 +2423,8 @@ test_colors(void)
 		tally_check(most <= 8, "%s has the colors: %06x for %06x",
 		    names[i], was & 0xffffff, is & 0xffffff);
 		say2(&p, 's', OUT_W, OUT_H);
-		paint_for(&p, 300);
+		while (p.w != OUT_W && hear(&p, WAIT))
+			;
 		page_close(&p);
 	}
 }
@@ -2467,8 +2569,10 @@ main(int argc, char **argv)
 		return (tally_done());
 	}
 	if (strcmp(argv[6], "monitors") == 0) {
-		tally_plan(9);
+		tally_plan(15);
 		test_off();
+		test_off_only();
+		test_stuck();
 		test_none();
 		return (tally_done());
 	}

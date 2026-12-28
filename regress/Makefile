@@ -2326,6 +2326,13 @@ $(B)/wl_power: wl_power.c $(B)/$(POWER_PROTO)-client.h \
     $(B)/$(POWER_PROTO)-protocol.c $(MKDEPS) | $(B)
 	$(cmd_cc)
 
+# A monitor that does not go off.
+$(B)/stuck_output.so: private cmd_cc = $(CC) $(CFLAGS) -DWLR_USE_UNSTABLE \
+		$(shell pkg-config --cflags wlroots-0.20) -fPIC -shared \
+		$(LDFLAGS) -o $@ stuck_output.c -ldl
+$(B)/stuck_output.so: stuck_output.c $(MKDEPS) | $(B)
+	$(cmd_cc)
+
 # Screenshot region analyzer for compositor rendering tests.
 $(B)/ppm_region: private cmd_cc = $(CC) $(CFLAGS) -o $@ ppm_region.c
 $(B)/ppm_region: ppm_region.c $(MKDEPS) | $(B)
@@ -3815,6 +3822,7 @@ CONSOLE_PARTS = stream gpu lock both programs connect menu monitors
 
 check-console: $(B)/test_console $(B)/wl_testapp $(B)/wl_test_client \
     $(B)/wl_lock_client $(B)/wl_vkbd $(B)/wl_vptr $(B)/wl_power \
+    $(B)/stuck_output.so \
     $(BUILDDIR)/bin/swm-wl/swm-wl $(BUILDDIR)/bin/swm-wl/testkeys/swm-wl \
     $(BUILDDIR)/bin/swm-console/swm-console
 	@echo "=== Running the remote console (headless) ==="

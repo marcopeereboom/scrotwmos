@@ -19,7 +19,8 @@
  *
  * It finds the output, says READY, and for each "on" or "off" line on
  * stdin asks for that, saying SENT on|off once the compositor has
- * answered.  What became of it, the caller looks up.  EOF ends it.
+ * answered, and MODE on|off for each word of the compositor on what it
+ * is.  EOF ends it.
  *
  * Usage: wl_power output
  */
@@ -80,6 +81,26 @@ static const struct wl_output_listener out_listener = {
 };
 
 static void
+power_mode(void *d, struct zwlr_output_power_v1 *pw, uint32_t mode)
+{
+	printf("MODE %s\n", mode == ZWLR_OUTPUT_POWER_V1_MODE_ON ? "on" :
+	    "off");
+	fflush(stdout);
+}
+
+static void
+power_failed(void *d, struct zwlr_output_power_v1 *pw)
+{
+	printf("FAILED\n");
+	fflush(stdout);
+}
+
+static const struct zwlr_output_power_v1_listener power_listener = {
+	.mode = power_mode,
+	.failed = power_failed,
+};
+
+static void
 global(void *d, struct wl_registry *r, uint32_t name, const char *iface,
     uint32_t version)
 {
@@ -124,6 +145,8 @@ main(int argc, char **argv)
 	if (mgr == NULL || found == NULL)
 		errx(1, "no output power manager, or no %s", wanted);
 	pw = zwlr_output_power_manager_v1_get_output_power(mgr, found);
+	zwlr_output_power_v1_add_listener(pw, &power_listener, NULL);
+	wl_display_roundtrip(dpy);
 	printf("READY\n");
 	fflush(stdout);
 	while (fgets(line, sizeof(line), stdin) != NULL) {
