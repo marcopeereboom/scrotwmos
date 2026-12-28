@@ -38,6 +38,7 @@
 #include "wlr-output-management-unstable-v1-client.h"
 
 #define ANSWER_MS	2000		/* a compositor that hangs is none */
+#define MOVE_MS		10000		/* real monitors take their time */
 #define START_MS	15000		/* swm-wl from exec to its socket */
 
 static int64_t
@@ -83,12 +84,12 @@ static const struct wl_registry_listener registry_listener = {
 
 volatile sig_atomic_t	 stopped;
 
-/* Events until *done, for ANSWER_MS at most. */
+/* Events until *done, for ms at most. */
 static bool
-wait_for(struct wl_display *dpy, const int *done)
+wait_for(struct wl_display *dpy, const int *done, int ms)
 {
 	struct pollfd	pf = { .fd = wl_display_get_fd(dpy), .events = POLLIN };
-	int64_t		end = now_ms() + ANSWER_MS, left;
+	int64_t		end = now_ms() + ms, left;
 
 	while (!*done) {
 		if (stopped)
@@ -124,7 +125,7 @@ roundtrip(struct wl_display *dpy)
 
 	done = 0;
 	wl_callback_add_listener(wl_display_sync(dpy), &sync_listener, &done);
-	return (wait_for(dpy, &done));
+	return (wait_for(dpy, &done, ANSWER_MS));
 }
 
 static void
@@ -265,7 +266,7 @@ move(struct wl_display *dpy, const char *name, bool away)
 {
 	answered = 0;
 	remote_move(away);
-	if (!wait_for(dpy, &answered))
+	if (!wait_for(dpy, &answered, MOVE_MS))
 		errx(1, "%s: no answer", name);
 	if (!answer)
 		errx(1, away ? "%s: the desktop does not move" :
