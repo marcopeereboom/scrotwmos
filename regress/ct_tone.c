@@ -18,7 +18,8 @@
  * ct_tone -- check-sound's container (test_sound_boot.sh, the ct leg).
  * Never shipped.  It writes what PipeWire's pipe-tunnel sink writes:
  * raw S16_LE, 48 kHz, stereo, at the real-time pace, CT_S seconds of a
- * 1 kHz tone, to the FIFO the monitor binds in at /tmp/swm/sound.  Then
+ * 1 kHz tone, to the FIFO the monitor binds in at /tmp/swm/sound; and,
+ * CT_QUIET_S later, a click, two periods of it and no more.  Then
  * it reads CT_REC_S seconds from the microphone's FIFO, /tmp/swm/mic, as
  * PipeWire's source does.  It says what it wrote, and what it heard as
  * l2_snd says it, and exits.  Static.
@@ -37,6 +38,7 @@
 #define CT_FIFO		"/tmp/swm/sound"
 #define CT_MIC		"/tmp/swm/mic"
 #define CT_S		3
+#define CT_QUIET_S	1
 #define CT_REC_S	2
 #define CT_LOUD		1000		/* wavpeak's WAV_LOUD */
 #define CT_RATE		48000
@@ -120,6 +122,12 @@ main(void)
 		(void)clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &t, NULL);
 	}
 	printf("cttone: wrote %ld frames\n", wrote);
+	(void)sleep(CT_QUIET_S);
+	for (f = 0; f < 2; f++)
+		if (write(fd, buf, sizeof(buf)) != (ssize_t)sizeof(buf)) {
+			printf("cttone: FAIL click: %s\n", strerror(errno));
+			return (1);
+		}
 	hear();
 	return (0);
 }

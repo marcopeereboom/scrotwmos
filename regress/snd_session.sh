@@ -66,7 +66,8 @@ sink; say "sink again: rc $?"
 alsa $S/t1000.raw; say "alsa again: rc $?"
 
 # Killed as it starts again: said, and not started a third time.
-kill -9 "$(pidof pipewire)"; say "killed again: rc $?"
+kill -9 "$(pidof pipewire)"; _k=$?; say "killed again: rc $_k"
 sleep 3
-[ -z "$(pidof pipewire wireplumber)" ]; say "none left: rc $?"
+[ $_k -eq 0 ] && [ -z "$(pidof pipewire wireplumber)" ]
+say "none left: rc $?"
 rm -r "$W"

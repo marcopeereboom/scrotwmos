@@ -19,7 +19,10 @@
  * check-sound (test_sound_boot.sh): its rate, its frames, its peak, the
  * milliseconds of its loud frames (a sample past WAV_LOUD), and the
  * left channel's tone in Hz over those, from its rising zero crossings.
- * One line: "rate R frames F peak P loud_ms L hz H".  Each hz asked for
+ * One line: "rate R frames F peak P loud_ms L hz H gaps G gap_ms N
+ * last_ms M": the silences of WAV_GAP_MIN to WAV_GAP_MAX ms between two
+ * loud frames, and their time; and the time from the first loud frame
+ * after a longer silence, or the first of all, to the last.  Each hz asked for
  * adds " tH_ms N", the milliseconds that hold that tone whatever plays
  * with it, and two add " both_ms N", those that hold both at once: by
  * the Goertzel sum of each WAV_WIN ms, which holds whole cycles of any
@@ -37,6 +40,8 @@
 #define WAV_WIN		10	/* ms */
 #define WAV_TONE	4000	/* a tone's amplitude, at least */
 #define WAV_TONES	2
+#define WAV_GAP_MIN	2	/* ms: longer than a tone's own zeros */
+#define WAV_GAP_MAX	400	/* ms: past it, one sound's end */
 
 /* The amplitude of hz in the n samples whose Goertzel state is s1, s2. */
 static double
@@ -70,6 +75,7 @@ main(int argc, char *argv[])
 	double		 coeff[WAV_TONES], s1[WAV_TONES] = { 0 };
 	double		 s2[WAV_TONES] = { 0 }, s0;
 	uint64_t	 held[WAV_TONES] = { 0 }, both = 0;
+	uint64_t	 end = 0, start = 0, gaps = 0, gap = 0, d;
 	uint32_t	 win;
 	int		 i, n, nt = argc - 2;
 
@@ -111,6 +117,15 @@ main(int argc, char *argv[])
 		if (a > peak)
 			peak = a;
 		if (a > WAV_LOUD) {
+			/* end the last loud frame's number, from 1. */
+			d = frames - end - 1;
+			if (loud == 0 || d > rate * WAV_GAP_MAX / 1000)
+				start = frames;
+			else if (d >= rate * WAV_GAP_MIN / 1000) {
+				gaps++;
+				gap += d;
+			}
+			end = frames;
 			loud++;
 			if (prev < 0 && l >= 0)
 				rises++;
@@ -134,10 +149,15 @@ main(int argc, char *argv[])
 			both += WAV_WIN;
 	}
 	(void)fclose(f);
-	printf("rate %u frames %llu peak %d loud_ms %llu hz %llu", rate,
+	printf("rate %u frames %llu peak %d loud_ms %llu hz %llu gaps %llu "
+	    "gap_ms %llu last_ms %llu", rate,
 	    (unsigned long long)frames, peak,
 	    (unsigned long long)(loud * 1000 / rate),
-	    (unsigned long long)(loud > 0 ? rises * rate / loud : 0));
+	    (unsigned long long)(loud > 0 ? rises * rate / loud : 0),
+	    (unsigned long long)gaps,
+	    (unsigned long long)(gap * 1000 / rate),
+	    (unsigned long long)(loud > 0 ? (end - start + 1) * 1000 / rate :
+	    0));
 	for (i = 0; i < nt; i++)
 		printf(" t%d_ms %llu", atoi(argv[i + 2]),
 		    (unsigned long long)held[i]);

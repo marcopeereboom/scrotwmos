@@ -18,7 +18,8 @@
 # check-sound).  L1 is QEMU q35 with our host kernel's config and the
 # onboard sound a desktop has: an ICH9 HD Audio at 00:1b.0 with a duplex
 # codec, its sound to a wav file and a 500 Hz tone into its capture,
-# both through ALSA's file plugin.  Its /init is regress/snd_drive.c: the
+# both through ALSA's file plugin, at the clock's pace (snd_pace.c).
+# Its /init is regress/snd_drive.c: the
 # card's master set, the monitor's mixer on it, and a session VM
 # launched with its sound socket (-a) and no quiesce or hot-plug slot,
 # as a disposable is.
@@ -35,7 +36,8 @@
 #      capture's 500 Hz tone, and the wav still holds its own;
 #   ct:   a container, not a VM: its program writes the tone into the
 #      FIFO the monitor binds in, as PipeWire's sink does: the wav holds
-#      it.  The microphone on for it, it reads the 500 Hz tone from its
+#      it, and 20 ms of it alone, a click, whole.  The microphone on
+#      for it, it reads the 500 Hz tone from its
 #      microphone's FIFO, as PipeWire's source does;
 #   ctuser, vmuser: a real session, a container's and a VM's: this tree's
 #      agent on a copy of the test root, told to run a program as the
@@ -43,7 +45,7 @@
 #      session's user and plays by ALSA, by PulseAudio and by PipeWire's
 #      own interface, two at once, and by Firefox; it records; it kills
 #      PipeWire, which is said, and comes back once.  The wav holds each
-#      tone for its time, and both at once.
+#      tone for its time with few gaps, and both at once.
 #
 # Needs QEMU, nested KVM, cpio, signify, swm-vmm and a test root with
 # ALSA's programs and Firefox:
@@ -58,7 +60,7 @@
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/regress/tally.sh"
-PLAN=71
+PLAN=81
 
 [ $# -eq 4 ] || { echo "usage: test_sound_boot.sh <nested dir>" \
     "<out dir> <build dir> <root>" >&2; exit 1; }
@@ -101,7 +103,7 @@ die() {
 [ -f "$KERNEL" ] || die "no $KERNEL (make check-sound builds it)"
 [ -f "$L2KERNEL" ] || die "no $L2KERNEL"
 [ -f "$SESKERNEL" ] || die "no guest-std kernel in $BUILD/kernel"
-for _p in snd_drive wavpeak ct_tone snd_tone; do
+for _p in snd_drive wavpeak ct_tone snd_tone snd_pace.so; do
 	[ -x "$NB/$_p" ] || die "no $NB/$_p (make -C regress nested-sound)"
 done
 
@@ -172,8 +174,9 @@ boot() {
 		format "raw"
 	}
 	EOF
-	ALSA_CONFIG_PATH=$OUT/asound.conf \
-	    timeout 600 qemu-system-x86_64 -machine q35 -accel kvm -cpu host \
+	timeout 600 env ALSA_CONFIG_PATH="$OUT/asound.conf" \
+	    LD_PRELOAD="$NB/snd_pace.so" qemu-system-x86_64 \
+	    -machine q35 -accel kvm -cpu host \
 	    -m 2G -smp 2 -kernel "$KERNEL" -initrd "$OUT/$_l.cpio" \
 	    -append "console=ttyS0" \
 	    -display none -serial stdio -monitor none -no-reboot -nic none \
@@ -199,6 +202,25 @@ peak() {
 field() {
 	echo "$1" | sed -n "s/.* $2 \([0-9]*\).*/\1/p; s/^$2 \([0-9]*\).*/\1/p" |
 	    head -1
+}
+
+# least <leg> <line> <name> <n> <what>: at least n in the wav's line; and
+# most, at most n.
+least() {
+	_v=$(field "$2" "$3")
+	if [ "${_v:-0}" -ge "$4" ]; then
+		pass "$1: $5 ($3 $_v)"
+	else
+		fail "$1: $5" "$3 ${_v:-none}, not $4"
+	fi
+}
+most() {
+	_v=$(field "$2" "$3")
+	if [ -n "$_v" ] && [ "$_v" -le "$4" ]; then
+		pass "$1: $5 ($3 $_v)"
+	else
+		fail "$1: $5" "$3 ${_v:-none}, over $4"
+	fi
 }
 
 for leg in play yank off mic ct; do
@@ -235,11 +257,12 @@ echo "    play: $P"
 has "$OUT/play.log" "monitor: sound: card 0 playing" \
     "play: the mixer opened the card"
 if [ "$(field "$P" peak)" -gt 4000 ] &&
-    [ "$(field "$P" loud_ms)" -ge 2500 ]; then
-	pass "play: the wav holds the tone, loud, about three seconds"
+    [ "$(field "$P" loud_ms)" -ge 2950 ]; then
+	pass "play: the wav holds the tone, loud, its three seconds"
 else
 	fail "play: the wav holds the tone" "$P"
 fi
+most play "$P" gaps 2 "few gaps in it"
 _hz=$(field "$P" hz)
 if [ "$_hz" -ge 950 ] && [ "$_hz" -le 1050 ]; then
 	pass "play: at 1 kHz"
@@ -275,7 +298,7 @@ else
 fi
 P=$(peak mic)
 echo "    mic: $P"
-if [ "$(field "$P" loud_ms)" -ge 2500 ]; then
+if [ "$(field "$P" loud_ms)" -ge 2950 ]; then
 	pass "mic: the wav still holds the guest's tone"
 else
 	fail "mic: the wav still holds the guest's tone" "$P"
@@ -299,11 +322,14 @@ has "$OUT/ct.log" "sndinit: guest ended exit 0" "ct: the container ended"
 P=$(peak ct)
 echo "    ct: $P"
 if [ "$(field "$P" peak)" -gt 4000 ] &&
-    [ "$(field "$P" loud_ms)" -ge 2500 ]; then
+    [ "$(field "$P" loud_ms)" -ge 2950 ]; then
 	pass "ct: the wav holds the container's tone"
 else
 	fail "ct: the wav holds the container's tone" "$P"
 fi
+most ct "$P" gaps 2 "few gaps in it"
+least ct "$P" last_ms 19 "a click of 20 ms plays, alone"
+most ct "$P" last_ms 22 "and no longer"
 has "$OUT/ct.log" "sndinit: mic 0" "ct: the microphone on for the container"
 H=$(heard "$OUT/ct.log" cttone)
 echo "    ct heard: $H"
@@ -316,20 +342,9 @@ else
 	    "${H:-none}"
 fi
 
-# least <leg> <line> <name> <ms> <what>: at least ms of it in the wav.
-least() {
-	_v=$(field "$2" "$3")
-	if [ "${_v:-0}" -ge "$4" ]; then
-		pass "$1: $5 (${_v} ms)"
-	else
-		fail "$1: $5" "${_v:-0} ms, not $4"
-	fi
-}
 # Each tone's file is 3 s: 500 Hz by PulseAudio and by Firefox, 1 kHz by
-# ALSA, by PipeWire, and by ALSA again once PipeWire is back.  qemu's
-# card takes frames slower than the clock and puts silence between them
-# (the play leg's wav has it too), so PipeWire's writer finds the FIFO
-# full at times: four fifths of each is asked for.
+# ALSA, by PipeWire, and by ALSA again once PipeWire is back.  Firefox's
+# is what the user recorded.
 for leg in ctuser vmuser; do
 	L=$OUT/$leg.log
 	has "$L" "sess: uid 500200" "$leg: the program runs as the user"
@@ -339,12 +354,16 @@ for leg in ctuser vmuser; do
 	done
 	P=$(peak $leg 1000 500)
 	echo "    $leg: $P"
-	least $leg "$P" t1000_ms 7200 "1 kHz by ALSA, PipeWire, ALSA again"
-	least $leg "$P" t500_ms 4500 "500 Hz by PulseAudio and by Firefox"
-	least $leg "$P" both_ms 2400 "two at once"
+	least $leg "$P" t1000_ms 8800 "1 kHz by ALSA, PipeWire, ALSA again"
+	least $leg "$P" t500_ms 5800 "500 Hz by PulseAudio and by Firefox"
+	least $leg "$P" both_ms 2850 "two at once"
+	most $leg "$P" gaps 4 "few gaps in five tones"
+	for _s in "killed" "killed again"; do
+		has "$L" "sess: $_s: rc 0" "$leg: PipeWire ran, $_s"
+	done
 	H=$(sed -n 's/^.*sess: heard: //p' "$L" | head -1)
 	echo "    $leg heard: $H"
-	least $leg "${H:-none}" loud_ms 2000 "the user records the card's tone"
+	least $leg "${H:-none}" loud_ms 2900 "the user records the card's tone"
 	has "$L" "sound: /usr/bin/pipewire ended: no sound" \
 	    "$leg: PipeWire's death said"
 	has "$L" "sound: ended as it started: no sound" \
