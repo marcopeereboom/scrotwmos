@@ -35,6 +35,7 @@
  */
 
 #include "bin/scrotwmd/chromium_flags.h"
+#include "bin/scrotwmd/sound.h"
 #include "bin/scrotwmd/spawn_cmd.h"
 #include "bin/scrotwmd/user_dirs.h"
 #include "bin/scrotwmd/frame_copy.h"
@@ -55,6 +56,7 @@
 #include "lib/libbus/bus_msg.h"
 #include "lib/libsession/net_dhcp.h"
 #include "lib/libsession/seccomp_app.h"
+#include "lib/libsession/session.h"	/* SESSION_SOUND_PATH */
 #include "lib/libsession/stop_order.h"
 
 #include <dirent.h>
@@ -2604,7 +2606,7 @@ bus_handle_spawn_out_taken(struct bus_msg *msg)
 #define OPEN_ANS_NOT	1
 #define OPEN_ANS_LOCAL	2
 
-static void	spawn_tracked(uint64_t, char *const [], const char *, int);
+static pid_t	spawn_tracked(uint64_t, char *const [], const char *, int);
 
 struct open_out {
 	int		 cfd;		/* the handler */
@@ -3515,7 +3517,7 @@ bus_handle_open_here(struct bus_msg *msg)
 	(void)snprintf(cd, sizeof(cd), "XDG_CONFIG_DIRS=%s",
 	    open_own("XDG_CONFIG_DIRS", OPEN_CONF_DIRS));
 	wlr_log(WLR_INFO, "open: %s here, as the keyboard asked", last_path);
-	spawn_tracked(0, argv, "open here", 0);
+	(void)spawn_tracked(0, argv, "open here", 0);
 }
 
 /*
@@ -3986,16 +3988,16 @@ bus_handle_spawn(struct bus_msg *msg)
 	argv[1] = (char *)"-c";
 	argv[2] = run;
 	argv[3] = NULL;
-	spawn_tracked(msg->u.spawn.ws, argv, cmd, 1);
+	(void)spawn_tracked(msg->u.spawn.ws, argv, cmd, 1);
 }
 
 /*
  * argv, a /bin/sh's (spawn_child), run on workspace ws with its output
  * logged under label, tracked as the keyboard's spawns are.  A SPAWN's
  * (spawn, 1) is answered SPAWN_DONE, refused or at its end; one of this
- * program's own (OPEN_HERE) is not.
+ * program's own (OPEN_HERE, its sound) is not.  Its pid, or -1.
  */
-static void
+static pid_t
 spawn_tracked(uint64_t ws, char *const argv[], const char *label, int spawn)
 {
 	struct spawn_track	*st = NULL;
@@ -4032,7 +4034,7 @@ spawn_tracked(uint64_t ws, char *const argv[], const char *label, int spawn)
 		free(st);
 		if (spawn)
 			spawn_done(BUS_SPAWN_NOT_RUN);
-		return;
+		return (-1);
 	}
 	wlr_log(WLR_INFO, "spawn: child pid %d: %s", (int)pid, label);
 	st->pid = pid;
@@ -4044,6 +4046,7 @@ spawn_tracked(uint64_t ws, char *const argv[], const char *label, int spawn)
 	/* Truncate command for log labels (intentional). */
 	strlcpy(st->cmd, label, sizeof(st->cmd));
 	spawn_table[spawn_count++] = st;
+	return (pid);
 }
 
 /* *fd closed, if open, and -1. */
@@ -6770,6 +6773,80 @@ setup_bus_keyboard(void)
 
 /* --- signal handling ----------------------------------------------------- */
 
+static void	sound_start(void *);
+
+/*
+ * The session's sound (sound.h): its two programs, spawned as the
+ * keyboard's are, so their words are logged and the stop has them.
+ */
+static struct {
+	pid_t			 server, manager;	/* -1 none */
+	uint32_t		 since;		/* now_msec */
+} snd = { -1, -1, 0 };
+
+/*
+ * pid ended.  One of the sound's: the other is of no use without it and
+ * is told to end, and once both are gone they are started again, by the
+ * loop, not in the reaper's walk of the table.  A pair that did not last
+ * SOUND_LIVED_MS would do no better, and stays down, said.
+ */
+static void
+sound_reaped(pid_t pid)
+{
+	if (pid != snd.server && pid != snd.manager)
+		return;
+	if (pid == snd.server)
+		snd.server = -1;
+	else
+		snd.manager = -1;
+	if (stopping)
+		return;
+	if (snd.server > 0 || snd.manager > 0) {
+		wlr_log(WLR_ERROR, "sound: %s ended: no sound",
+		    snd.server > 0 ? SOUND_MANAGER : SOUND_PIPEWIRE);
+		(void)kill(snd.server > 0 ? snd.server : snd.manager, SIGTERM);
+		return;
+	}
+	if (now_msec() - snd.since < SOUND_LIVED_MS)
+		wlr_log(WLR_ERROR, "sound: ended as it started: no sound "
+		    "until the session starts again");
+	else if (wl_event_loop_add_idle(event_loop, sound_start, NULL) == NULL)
+		wlr_log(WLR_ERROR, "sound: not started again: no sound");
+}
+
+/*
+ * The session's PipeWire and WirePlumber started, as its user, under its
+ * filter.  A session with nothing to play on has none; a root that lacks
+ * them (one made before they were an essential) has no sound, said.
+ */
+static void
+sound_start(void *data)
+{
+	enum sound_kind	 k;
+	const char	*lacks;
+	char		*argv[] = { (char *)"/bin/sh", (char *)"-c", NULL,
+			    NULL };
+
+	(void)data;
+	if ((k = sound_kind(guest, "/dev/snd", SESSION_SOUND_PATH)) ==
+	    SOUND_NONE) {
+		wlr_log(WLR_INFO, "sound: none given");
+		return;
+	}
+	if ((lacks = sound_lacks("")) != NULL) {
+		wlr_log(WLR_ERROR, "sound: this root has no %s: no sound",
+		    lacks);
+		return;
+	}
+	snd.since = now_msec();
+	argv[2] = (char *)sound_server(k);
+	if ((snd.server = spawn_tracked(0, argv, "pipewire", 0)) < 0)
+		return;
+	argv[2] = (char *)sound_manager();
+	if ((snd.manager = spawn_tracked(0, argv, "wireplumber", 0)) < 0)
+		(void)kill(snd.server, SIGTERM);
+}
+
 static int
 sigchld_handler(int signum, void *data)
 {
@@ -6794,6 +6871,7 @@ sigchld_handler(int signum, void *data)
 		/* The satellite gone: the stop signals no reused pid. */
 		if (pid == xwl_pid)
 			xwl_pid = -1;
+		sound_reaped(pid);
 
 		st = spawn_track_find(pid);
 		name = (st != NULL) ? st->cmd : "unknown";
@@ -7464,6 +7542,8 @@ main(int argc, char *argv[])
 	 * connects once the loop below starts dispatching.
 	 */
 	xwl_start();
+	/* Its sound, before any program that plays. */
+	sound_start(NULL);
 
 	/*
 	 * Enter event loop.  Wayland client events and bus messages

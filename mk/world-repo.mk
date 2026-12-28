@@ -20,8 +20,7 @@
 # updates everything else, the agent too.
 #
 #   scrotwmd   the static session agent, /opt/scrotwmd/scrotwmd: every
-#              root's; with PipeWire's sink to the monitor's mixer
-#              (share/pipewire/swm-sound.conf), for a container's sound
+#              root's; with its session's files (mk/session-files.mk)
 #   swmtool    the install and rescue tool, /usr/local/bin/swmtool:
 #              rescue's root's
 #
@@ -55,6 +54,7 @@
 WORLD_REPO_TOP := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 # The worlds' architecture: the packages' and the repo index's.
 WORLD_ARCH = x86_64
+include $(WORLD_REPO_TOP)/mk/session-files.mk
 world_repo_no = { echo "world repo: $(1)" >&2; exit 1; }
 world_repo_ver = 0.$(word 1,$(file <$(1)))_$(word 2,$(file <$(1)))
 # <dir>, <name>, <summary>, <from>, <to, under the root>, <version file>
@@ -83,8 +83,7 @@ define world_repo
     $(call world_repo_no,the time in $(4) is not a number) ;; esac
 rm -rf $(1) $(1).work
 mkdir -p $(1)
-install -D -m 0644 $(WORLD_REPO_TOP)/share/pipewire/swm-sound.conf \
-    $(1).work/scrotwmd/usr/share/pipewire/pipewire.conf.d/50-swm-sound.conf
+$(call session_files,$(1).work/scrotwmd)
 install -D -m 0755 $(5) $(1).work/scrotwmd/usr/local/bin/scrotwmctl
 $(call world_repo_pkg,$(1),scrotwmd,scrotwmos session \
     agent (static),$(2),opt/scrotwmd/scrotwmd,$(4))

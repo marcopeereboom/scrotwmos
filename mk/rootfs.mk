@@ -41,6 +41,7 @@
 ROOTFS_MK := $(lastword $(MAKEFILE_LIST))
 TOP := $(abspath $(dir $(ROOTFS_MK))..)
 BUILDDIR ?= $(TOP)/build
+include $(TOP)/mk/session-files.mk
 
 ROOTFS ?=
 ROOTFS_FLAVOR ?= void
@@ -548,7 +549,8 @@ $(RS)/agent.path: FORCE | $(RS)
 	$(call rootfs_list,$(ROOTFS_AGENT))
 $(ROOTFS_AGENT):
 	@echo "rootfs: no agent at $$ROOTFS_AGENT (make agent)" >&2; exit 1
-$(RS)/agent: $(RS)/verified $(RS)/agent.path $(ROOTFS_AGENT)
+$(RS)/agent: $(RS)/verified $(RS)/agent.path $(ROOTFS_AGENT) \
+    $(SESSION_FILES)
 	@[ -x "$$ROOTFS_AGENT" ] && readelf -h "$$ROOTFS_AGENT" \
 	    > /dev/null 2>&1 && ! readelf -l "$$ROOTFS_AGENT" | \
 	    grep -q INTERP || { echo "rootfs: $$ROOTFS_AGENT is not an" \
@@ -556,5 +558,6 @@ $(RS)/agent: $(RS)/verified $(RS)/agent.path $(ROOTFS_AGENT)
 	$(R) install -m 0755 "$$ROOTFS_AGENT" \
 	    $(RFS)/opt/scrotwmd/scrotwmd.new
 	$(R) mv -f $(RFS)/opt/scrotwmd/scrotwmd.new $(RFS)/opt/scrotwmd/scrotwmd
+	$(call session_files,$(RFS),$(R))
 	touch $@
 endif

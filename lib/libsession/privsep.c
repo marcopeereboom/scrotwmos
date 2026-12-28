@@ -10026,7 +10026,7 @@ monitor_qz_pair(struct monitor_session *ms, struct session_config *cfg)
  * A container gets its sound: two FIFOs the monitor makes, its session's
  * own, by its name.  One bound in at SESSION_SOUND_PATH, where its
  * PipeWire's sink writes; one at SESSION_MIC_PATH, where its source
- * reads (share/pipewire/swm-sound.conf).  The mixer holds their ends, so
+ * reads (share/pipewire/swm.conf).  The mixer holds their ends, so
  * neither reads as hung up.  None made, the container has no sound and
  * runs.
  */

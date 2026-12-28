@@ -628,7 +628,7 @@ const char	*session_end_str(int vm, int code);
 
 /*
  * A container's sound: the FIFO the monitor binds in, where its
- * PipeWire's sink writes (share/pipewire/swm-sound.conf); and its
+ * PipeWire's sink writes (share/pipewire/swm.conf); and its
  * microphone's, where its PipeWire's source reads, periods only while
  * F12 has the microphone on for it.  In the launcher's /tmp, not /run: a
  * nat or switch container takes no mount under /run, where its resolver

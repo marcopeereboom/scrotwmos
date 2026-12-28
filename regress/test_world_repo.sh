@@ -26,7 +26,7 @@
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/regress/tally.sh"
-PLAN=6
+PLAN=7
 AGENT="$ROOT/build/agent/scrotwmd"
 TOOL="$ROOT/build/installer/swmtool"
 CTL="$ROOT/build/agent/scrotwmctl"
@@ -60,6 +60,14 @@ repo "$W/r1" "$AGENT" 1 > "$W/r1.log" 2>&1 &&
     pass "revision 1: the agent, scrotwmctl and the tool install, byte for \
 byte" ||
     { cat "$W/r1.log" "$W/i1.log"; fail "revision 1 does not install"; }
+
+C=$W/root/usr/share/pipewire/swm.conf
+cmp -s "$ROOT/share/pipewire/swm.conf" "$C" &&
+    [ "$(readlink "$W/root/etc/alsa/conf.d/99-pipewire-default.conf")" = \
+    /usr/share/alsa/alsa.conf.d/99-pipewire-default.conf ] &&
+    [ -L "$W/root/etc/alsa/conf.d/50-pipewire.conf" ] &&
+    pass "revision 1: the session's PipeWire config, and ALSA's default" ||
+    fail "revision 1: no PipeWire config or ALSA default"
 
 # A second later: each file's time the version file's, not the build's.
 sleep 1

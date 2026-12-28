@@ -74,6 +74,7 @@ TESTS = $(B)/test_libswm $(B)/test_e2elib $(B)/test_safe_text $(B)/test_panel_ga
 	$(B)/test_wl_screen \
 	$(B)/test_screen \
 	$(B)/test_guest_frame $(B)/test_guest_gpu $(B)/test_guest_fb \
+	$(B)/test_sound \
 	$(B)/test_guest_mesa \
 	$(B)/test_guest_nvver \
 	$(B)/test_guru_set \
@@ -264,6 +265,14 @@ $(B)/test_guest_gpu: private CFLAGS += -D_GNU_SOURCE $(shell pkg-config \
     --cflags libdrm) $(UBSAN)
 $(B)/test_guest_gpu: private LDLIBS += \
     -Wl,--wrap=fstat,--wrap=syscall,--wrap=fchownat
+
+# What a session plays on, and its card's nodes given to the user, on a
+# fake /dev/snd: fstat and fchownat are the test's own.
+$(B)/test_sound: ../bin/scrotwmd/sound.c ../bin/scrotwmd/sound.h \
+    ../bin/scrotwmd/guest_snd.c ../bin/scrotwmd/guest_snd.h \
+    ../bin/scrotwmd/guest_node.c ../bin/scrotwmd/guest_node.h
+$(B)/test_sound: private CFLAGS += -D_GNU_SOURCE $(UBSAN)
+$(B)/test_sound: private LDLIBS += -Wl,--wrap=fstat,--wrap=fchownat
 
 # Which card0 takes PID 1's frames (ggpu_fb_card), on a fake DRM.
 $(B)/test_guest_fb: ../bin/scrotwmd/guest_gpu.c ../bin/scrotwmd/guest_gpu.h \
@@ -813,16 +822,17 @@ nested-handoff: $(NB)/handoff_drive $(NB)/mkrom
 
 # check-sound's own: L1's /init, static; L2's, l2_snd, the top Makefile's
 # nest-l2snd makes into its initramfs; ct_tone, static, the ct leg's
-# container's program; wavpeak reads qemu's wav on L0, and snd_tone
+# container's program; wavpeak reads qemu's wav on L0, and in the session
+# legs what the user recorded, static for their root; snd_tone
 # writes the microphone's tone there.
 $(NB)/l2_snd: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ l2_snd.c
 $(NB)/l2_snd: l2_snd.c $(MKDEPS) | $(NB)
 	$(cmd_cc)
 $(NB)/snd_drive: private cmd_cc = $(CC) $(CFLAGS) -DSWM_TEST_BUILD $(LDFLAGS) \
-	    -static -pthread -o $@ snd_drive.c $(NESTED_LIBS)
-$(NB)/snd_drive: snd_drive.c $(NESTED_LIBS) $(MKDEPS) | $(NB)
+	    -static -pthread -o $@ snd_drive.c $(LIBBUS) $(NESTED_LIBS)
+$(NB)/snd_drive: snd_drive.c $(LIBBUS) $(NESTED_LIBS) $(MKDEPS) | $(NB)
 	$(cmd_cc)
-$(NB)/wavpeak: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -o $@ wavpeak.c
+$(NB)/wavpeak: private cmd_cc = $(CC) $(CFLAGS) -D_GNU_SOURCE $(LDFLAGS) -static -o $@ wavpeak.c -lm
 $(NB)/wavpeak: wavpeak.c $(MKDEPS) | $(NB)
 	$(cmd_cc)
 $(NB)/ct_tone: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -static -o $@ ct_tone.c
@@ -2423,6 +2433,7 @@ SUITES = test_tally \
 	test_screen \
 	test_guest_frame \
 	test_guest_gpu \
+	test_sound \
 	test_guest_fb \
 	test_guest_mesa \
 	test_guest_nvver \
@@ -2750,6 +2761,12 @@ $(OK)/test_vm_d0: $(B)/test_vm_d0 | $(OK)
 $(OK)/test_guest_gpu: $(B)/test_guest_gpu | $(OK)
 	@echo "=== Running a VM's GPU path and render node tests (scrotwmd, its PID 1) ==="
 	@$(B)/test_guest_gpu
+	@echo ""
+	@touch $@
+
+$(OK)/test_sound: $(B)/test_sound | $(OK)
+	@echo "=== Running a session's sound tests (scrotwmd, its PID 1) ==="
+	@$(B)/test_sound
 	@echo ""
 	@touch $@
 

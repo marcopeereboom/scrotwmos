@@ -274,6 +274,18 @@ in F12 plays a short, quiet test tone on the onboard card: the left side,
 then the right.
 F12 says why when it cannot.
 .Pp
+A program in a session plays and records through ALSA, PulseAudio or
+PipeWire, with nothing to set.
+Each session runs its own PipeWire as its user, and the dom0 mixes what
+the sessions play.
+When a session's PipeWire ends, the session's log says so, and the
+session starts it again; one that ends within 10 seconds of its start
+stays down until the session starts again.
+The rescue sessions have no sound.
+The root of a world made before sessions had PipeWire gets it at its next
+.Cm swmtool update\-root ,
+or update from the stick; a session has sound the next time it starts.
+.Pp
 The microphone is off for every session.
 F12 turns it on for one session at a time.
 The keyboard's mic key turns it off, or on for the session of the

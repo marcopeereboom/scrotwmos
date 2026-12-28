@@ -757,6 +757,12 @@ const char *const	answer_essentials[] = {
 	/* the software GL runtime apps need, and TLS roots */
 	"mesa-dri", "ca-certificates",
 	/*
+	 * A session's sound, for scrotwmd to start (bin/scrotwmd/sound.c):
+	 * PipeWire, its PulseAudio server and tools with it; WirePlumber,
+	 * which joins a program to the sink; and ALSA's way to it.
+	 */
+	"pipewire", "wireplumber", "alsa-pipewire",
+	/*
 	 * base-container's tar has gzip alone; a .zst, which is what the
 	 * world hands around, needs the zstd it execs; xz and bzip2 are its
 	 * other two.  And the tools every root is used with before any set

@@ -27,7 +27,8 @@
  * (initramfs_delete); mounts what a userland needs to run
  * (runtime_mounts), makes the session's user its runtime directory and
  * its home (user_places), gives it the GPU device's render node, with
- * sysfs (gpu_node), and binds that Mesa over the root's (mesa_bind);
+ * sysfs (gpu_node), and its sound card (snd_node), and binds that Mesa
+ * over the root's (mesa_bind);
  * with a whole NVIDIA GPU it holds instead the firmware and the glibc
  * compositor the VMM gave, binds the firmware over the root's
  * (gfw_take, gfw_bind), and checks the root's NVIDIA libraries and
@@ -54,6 +55,7 @@
 #include "lib/libsession/net_rec.h"
 #include "bin/scrotwmd/guest_mesa.h"
 #include "bin/scrotwmd/guest_nv.h"
+#include "bin/scrotwmd/guest_snd.h"
 #include "bin/scrotwmd/guest_wifi.h"
 #include "bin/scrotwmd/guest_wipe.h"
 #include "bin/swm-ntp/swm_ntp.h"
@@ -1133,6 +1135,33 @@ gpu_node(const struct guest_user *u)
 	if (sys >= 0)
 		(void)close(sys);
 	(void)close(dri);
+}
+
+/*
+ * The VMM's sound card's nodes, the user's alone (guest_snd.h), as the
+ * render node is: the session's PipeWire opens them (sound.h).  With no
+ * card there is no /dev/snd, and nothing to say.
+ */
+static void
+snd_node(const struct guest_user *u)
+{
+	int	snd, cls;
+
+	snd = open("/dev/snd", O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+	    O_CLOEXEC);
+	if (snd < 0) {
+		if (errno != ENOENT)
+			say_err("sound: /dev/snd", errno);
+		return;
+	}
+	if (guest_sysfs() != 0 || (cls = open("/sys/class/sound", O_RDONLY |
+	    O_DIRECTORY | O_CLOEXEC)) < 0)
+		say_err("sound: /sys/class/sound", errno);
+	else {
+		(void)gsnd_nodes(snd, cls, u->uid, u->gid);
+		(void)close(cls);
+	}
+	(void)close(snd);
 }
 
 /*
@@ -4479,6 +4508,7 @@ guest_init(void)
 	if (gnv >= 0 && !nv)
 		gnv = nouveau_ready(gnv);
 	gpu_node(&u);
+	snd_node(&u);
 	if (mesa >= 0)
 		mesa_bind(mesa);
 	if (gnv >= 0 && nv)

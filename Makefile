@@ -1202,13 +1202,16 @@ nest-l2snd: $(NEST)/l2snd/.config $(NEST)/l2snd.list
 # with qemu's ICH9 HD Audio and its sound to a wav file, its /init
 # regress/snd_drive.c (the card set, the monitor's mixer, the VM
 # launched with its slot and its sound given); the guest plays a tone.
-# The wav holds it, or, yanked or with no card, none of it.  Builds two
-# kernels and needs nested KVM: not in check-all.
+# The wav holds it, or, yanked or with no card, none of it.  Then a real
+# session of each kind, its user's own programs, on a copy of ROOTFS.
+# Builds three kernels and needs nested KVM: not in check-all.
 check-sound.goal = nested-sound
-check-sound.needs = $(NEST_L1) nest-l2snd vmm libsession libkeys libcompat
+check-sound.needs = $(NEST_L1) nest-l2snd $(call KDONE,guest-std) vmm agent \
+    libsession libkeys libbus libcompat
 check-sound:
 	$(REGRESS)
-	sh regress/test_sound_boot.sh $(NEST) $(KOUT)/sound-check $(BUILDDIR)
+	sh regress/test_sound_boot.sh $(NEST) $(KOUT)/sound-check $(BUILDDIR) \
+	    $(ROOTFS)
 
 # The GPU hand-off in nested qemu: the host config under an emulated IOMMU,
 # a bochs-display as the held card with a ROM the suite makes, the test
@@ -3423,7 +3426,7 @@ REPO_LINE := $(shell git rev-list --count HEAD 2>/dev/null) \
 $(REL)/repo/$(WORLD_ARCH)-repodata: mk/world-repo.mk \
     $(BUILDDIR)/agent/scrotwmd $(SWMTOOL_STATIC) \
     $(call value_file,$(REL)/.repo,REPO_LINE) $(BUILDDIR)/agent/scrotwmctl \
-    share/pipewire/swm-sound.conf
+    mk/session-files.mk $(SESSION_FILES)
 	@[ $(words $(REPO_LINE)) -eq 3 ] || { echo "release: no commit" \
 	    "count or time from git: no version for the worlds' repo" >&2; \
 	    exit 1; }
@@ -3587,7 +3590,7 @@ check-kernel.box = sudo kvm
 check-kernel.pkgs = $(GATE_BOOT_PKGS)
 check-handoff.box = sudo kvm
 check-handoff.pkgs = $(GATE_BOOT_PKGS)
-check-sound.box = sudo kvm
+check-sound.box = sudo kvm rootfs
 check-sound.pkgs = $(GATE_BOOT_PKGS)
 check-boot.box = $(GATE_BOOT)
 check-boot.pkgs = $(GATE_BOOT_PKGS)

@@ -36,27 +36,40 @@
 #   ct:   a container, not a VM: its program writes the tone into the
 #      FIFO the monitor binds in, as PipeWire's sink does: the wav holds
 #      it.  The microphone on for it, it reads the 500 Hz tone from its
-#      microphone's FIFO, as PipeWire's source does.
+#      microphone's FIFO, as PipeWire's source does;
+#   ctuser, vmuser: a real session, a container's and a VM's: this tree's
+#      agent on a copy of the test root, told to run a program as the
+#      compositor tells it.  The program (snd_session.sh) runs as the
+#      session's user and plays by ALSA, by PulseAudio and by PipeWire's
+#      own interface, two at once, and by Firefox; it records; it kills
+#      PipeWire, which is said, and comes back once.  The wav holds each
+#      tone for its time, and both at once.
 #
-# Needs QEMU, nested KVM, cpio, signify and swm-vmm.  make check-sound
-# builds first what it boots: L1's kernel and the sound guest's, two
-# kernels, minutes.  Not in check-all.
+# Needs QEMU, nested KVM, cpio, signify, swm-vmm and a test root with
+# ALSA's programs and Firefox:
+#     make rootfs ROOTFS=<root> ROOTFS_EXTRA='alsa-utils firefox'
+# make check-sound builds first what it boots: L1's kernel, the sound
+# guest's and the shipped guest's, minutes, and the agent.  Not in
+# check-all.
 #
 # usage: sh regress/test_sound_boot.sh <nested dir> <out dir> <build dir>
+#     <root>
 #
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/regress/tally.sh"
-PLAN=37
+PLAN=71
 
-[ $# -eq 3 ] || { echo "usage: test_sound_boot.sh <nested dir>" \
-    "<out dir> <build dir>" >&2; exit 1; }
+[ $# -eq 4 ] || { echo "usage: test_sound_boot.sh <nested dir>" \
+    "<out dir> <build dir> <root>" >&2; exit 1; }
 NEST=$(cd "$1" && pwd) || { echo "test_sound_boot.sh: no nested dir $1" \
     >&2; exit 1; }
 OUT=$2
 BUILD=$(cd "$3" && pwd) || { echo "test_sound_boot.sh: no build dir $3" \
     >&2; exit 1; }
+SESROOT=$4
 VMM=$BUILD/vmm/swm-vmm
+AGENT=$BUILD/agent/scrotwmd
 NB=$BUILD/regress/nested
 
 echo "=== A session VM's sound, nested (check-sound) ==="
@@ -68,10 +81,16 @@ command -v signify > /dev/null 2>&1 || skip "no signify"
 [ "$(cat /sys/module/kvm_intel/parameters/nested 2>/dev/null)" = Y ] ||
     skip "no nested KVM (kvm_intel nested=Y)"
 [ -x "$VMM" ] || skip "no $VMM (make vmm)"
+[ -x "$AGENT" ] || skip "no $AGENT (make agent)"
+for _p in aplay firefox; do
+	[ -x "$SESROOT/usr/bin/$_p" ] || skip "no $_p in $SESROOT (make rootfs \
+ROOTFS=$SESROOT ROOTFS_EXTRA='alsa-utils firefox')"
+done
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
 KERNEL=$NEST/l1/arch/x86/boot/bzImage
 L2KERNEL=$NEST/l2snd/arch/x86/boot/bzImage
+SESKERNEL=$(ls "$BUILD"/kernel/Image-guest-std-* 2> /dev/null | head -1)
 KVER=$(awk '{ print $1; exit }' "$ROOT/kernel/upstream")
 
 die() {
@@ -81,6 +100,7 @@ die() {
 
 [ -f "$KERNEL" ] || die "no $KERNEL (make check-sound builds it)"
 [ -f "$L2KERNEL" ] || die "no $L2KERNEL"
+[ -f "$SESKERNEL" ] || die "no guest-std kernel in $BUILD/kernel"
 for _p in snd_drive wavpeak ct_tone snd_tone; do
 	[ -x "$NB/$_p" ] || die "no $NB/$_p (make -C regress nested-sound)"
 done
@@ -94,16 +114,29 @@ signify -G -n -p "$OUT/key/kernel.pub" -s "$OUT/key/kernel.sec" ||
     die "signify could not make the suite's key"
 cp "$ROOT/kernel/TREE" "$OUT/rd/tree/kernel/"
 cp "$OUT/key/kernel.pub" "$OUT/rd/tree/kernel/keys/kernel.pub"
+# blob <kernel>: the guests' kernel in L1's tree, indexed and signed.
 K=$OUT/rd/tree/build/kernel
-cp "$L2KERNEL" "$K/blob-guest"
-printf 'guest-std %s %s blob-guest\n' "$KVER" \
-    "$(sha256sum "$K/blob-guest" | cut -d' ' -f1)" > "$K/index"
-signify -S -s "$OUT/key/kernel.sec" -m "$K/index" -x "$K/index.sig" ||
-    die "signing the index"
-rm -f "$OUT/key/kernel.sec"
+blob() {
+	cp "$1" "$K/blob-guest"
+	printf 'guest-std %s %s blob-guest\n' "$KVER" \
+	    "$(sha256sum "$K/blob-guest" | cut -d' ' -f1)" > "$K/index"
+	signify -S -s "$OUT/key/kernel.sec" -m "$K/index" -x "$K/index.sig" ||
+	    die "signing the index"
+}
+blob "$L2KERNEL"
 cp "$NB/snd_drive" "$OUT/rd/tree/bin/snd_drive"
 cp "$NB/ct_tone" "$OUT/rd/tree/bin/ct_tone"
 cp "$VMM" "$OUT/rd/tree/bin/swm-vmm"
+mkdir "$OUT/rd/tree/share"
+cp "$AGENT" "$NB/wavpeak" "$ROOT/regress/snd_session.sh" "$OUT/rd/tree/bin/"
+cp "$ROOT/share/pipewire/swm.conf" "$OUT/rd/tree/share/"
+for _hz in 500 1000; do
+	"$NB/snd_tone" $_hz 3 > "$OUT/rd/tree/share/t$_hz.raw" ||
+	    die "no $_hz Hz tone"
+done
+rm -f "$OUT/session.img"
+make -s --no-print-directory -C "$ROOT" volume ROOTFS="$SESROOT" \
+    VOLUME="$OUT/session.img" VOLUME_SIZE=6G || die "no session volume"
 ln -sf tree/bin/snd_drive "$OUT/rd/init"
 chmod -R go-w "$OUT/rd"
 
@@ -113,20 +146,22 @@ chmod -R go-w "$OUT/rd"
 # boot <leg>: L1 with /leg <leg>, its console in <leg>.log, its sound in
 # <leg>.wav, the guest's disk a fresh one.  qemu's sound through ALSA's
 # file plugin, on a config of the suite's own: out to the wav, in from
-# the tone; no sound card of L0's is touched.
+# the tone; no sound card of L0's is touched.  More arguments are qemu's.
 boot() {
-	echo "$1" > "$OUT/rd/leg"
+	_l=$1
+	shift
+	echo "$_l" > "$OUT/rd/leg"
 	(cd "$OUT/rd" && find . -mindepth 1 | sed 's|^\./||' |
-	    cpio --quiet -o -H newc -R 0:0) > "$OUT/$1.cpio" ||
+	    cpio --quiet -o -H newc -R 0:0) > "$OUT/$_l.cpio" ||
 	    die "cpio could not write L1's initramfs"
-	dd if=/dev/zero of="$OUT/$1.img" bs=1M count=16 2> /dev/null ||
+	dd if=/dev/zero of="$OUT/$_l.img" bs=1M count=16 2> /dev/null ||
 	    die "no disk"
-	rm -f "$OUT/$1.wav"
+	rm -f "$OUT/$_l.wav"
 	cat > "$OUT/asound.conf" <<-EOF
 	pcm.swmout {
 		type file
 		slave.pcm { type null }
-		file "$OUT/$1.wav"
+		file "$OUT/$_l.wav"
 		format "wav"
 	}
 	pcm.swmin {
@@ -139,22 +174,24 @@ boot() {
 	EOF
 	ALSA_CONFIG_PATH=$OUT/asound.conf \
 	    timeout 600 qemu-system-x86_64 -machine q35 -accel kvm -cpu host \
-	    -m 2G -smp 2 -kernel "$KERNEL" -initrd "$OUT/$1.cpio" \
+	    -m 2G -smp 2 -kernel "$KERNEL" -initrd "$OUT/$_l.cpio" \
 	    -append "console=ttyS0" \
 	    -display none -serial stdio -monitor none -no-reboot -nic none \
-	    -drive "file=$OUT/$1.img,if=virtio,format=raw" \
+	    -drive "file=$OUT/$_l.img,if=virtio,format=raw" \
 	    -audiodev "alsa,id=snd0,out.dev=swmout,in.dev=swmin,out.frequency=48000,out.channels=2,out.format=s16,in.frequency=48000,in.channels=2,in.format=s16" \
 	    -device ich9-intel-hda,addr=0x1b \
-	    -device hda-duplex,audiodev=snd0 \
-	    < /dev/null 2>&1 | tr -d '\r' > "$OUT/$1.log"
-	grep -q '^sndinit: done' "$OUT/$1.log" ||
-	    tail -20 "$OUT/$1.log" | sed 's/^/    /'
+	    -device hda-duplex,audiodev=snd0 "$@" \
+	    < /dev/null 2>&1 | tr -d '\r' > "$OUT/$_l.log"
+	grep -q '^sndinit: done' "$OUT/$_l.log" ||
+	    tail -20 "$OUT/$_l.log" | sed 's/^/    /'
 }
 
-# peak <leg>: wavpeak's line for <leg>.wav, or a silent one when qemu
-# wrote no frame.
+# peak <leg> [hz ...]: wavpeak's line for <leg>.wav, or a silent one when
+# qemu wrote no frame.
 peak() {
-	"$NB/wavpeak" "$OUT/$1.wav" 2> /dev/null ||
+	_l=$1
+	shift
+	"$NB/wavpeak" "$OUT/$_l.wav" "$@" 2> /dev/null ||
 	    echo "rate 0 frames 0 peak 0 loud_ms 0 hz 0"
 }
 
@@ -167,6 +204,15 @@ field() {
 for leg in play yank off mic ct; do
 	boot $leg
 done
+# The session legs, their root's volume as made for each, their VM's
+# kernel the shipped one, the agent its /init.
+blob "$SESKERNEL"
+rm -f "$OUT/key/kernel.sec"
+for leg in ctuser vmuser; do
+	boot $leg -m 4G -smp 4 \
+	    -drive "file=$OUT/session.img,if=virtio,format=raw,snapshot=on"
+done
+rm -f "$OUT/session.img"
 
 for leg in play yank off mic; do
 	has "$OUT/$leg.log" "sndinit: sound given" "$leg: the VM's sound given"
@@ -269,5 +315,42 @@ else
 	fail "ct: the container reads the card's 500 Hz from its FIFO" \
 	    "${H:-none}"
 fi
+
+# least <leg> <line> <name> <ms> <what>: at least ms of it in the wav.
+least() {
+	_v=$(field "$2" "$3")
+	if [ "${_v:-0}" -ge "$4" ]; then
+		pass "$1: $5 (${_v} ms)"
+	else
+		fail "$1: $5" "${_v:-0} ms, not $4"
+	fi
+}
+# Each tone's file is 3 s: 500 Hz by PulseAudio and by Firefox, 1 kHz by
+# ALSA, by PipeWire, and by ALSA again once PipeWire is back.  qemu's
+# card takes frames slower than the clock and puts silence between them
+# (the play leg's wav has it too), so PipeWire's writer finds the FIFO
+# full at times: four fifths of each is asked for.
+for leg in ctuser vmuser; do
+	L=$OUT/$leg.log
+	has "$L" "sess: uid 500200" "$leg: the program runs as the user"
+	for _s in sink alsa pipewire pulse record "sink again" "alsa again" \
+	    "none left"; do
+		has "$L" "sess: $_s: rc 0" "$leg: $_s"
+	done
+	P=$(peak $leg 1000 500)
+	echo "    $leg: $P"
+	least $leg "$P" t1000_ms 7200 "1 kHz by ALSA, PipeWire, ALSA again"
+	least $leg "$P" t500_ms 4500 "500 Hz by PulseAudio and by Firefox"
+	least $leg "$P" both_ms 2400 "two at once"
+	H=$(sed -n 's/^.*sess: heard: //p' "$L" | head -1)
+	echo "    $leg heard: $H"
+	least $leg "${H:-none}" loud_ms 2000 "the user records the card's tone"
+	has "$L" "sound: /usr/bin/pipewire ended: no sound" \
+	    "$leg: PipeWire's death said"
+	has "$L" "sound: ended as it started: no sound" \
+	    "$leg: its second death said, and not started again"
+	has "$L" "sndinit: guest ended exit 0" "$leg: the session stopped"
+	has "$L" "sndinit: done" "$leg: L1 to its end"
+done
 
 tally_done
