@@ -1331,8 +1331,12 @@ focus_view(struct wl_win *ww)
 	 * because every caller either has just put the workspace on a
 	 * region or is making a mistake.
 	 */
-	if (ww->w.ws != NULL && ww->w.ws->r == NULL)
+	if (ww->w.ws != NULL && ww->w.ws->r == NULL) {
+		/* No monitor at all: the next one's focus is this. */
+		if (s->r_focus == NULL)
+			set_ws_focus(ww->w.ws, &ww->w);
 		return (false);
+	}
 
 	/*
 	 * Focus redirect: if focusing a non-transient (main) window that
@@ -8535,8 +8539,14 @@ struct swm_workspace *
 workspace_to_map(void)
 {
 	struct swm_region	*r = wscr.base.r_focus;
+	struct swm_workspace	*ws;
 
-	return (r != NULL ? r->ws : workspace_next());
+	if (r != NULL)
+		return (r->ws);
+	if ((ws = workspace_next()) != NULL)
+		warnx("a window with no monitor: on workspace %d",
+		    ws->idx + 1);
+	return (ws);
 }
 
 /* The regions of an output in the layout, each with a workspace. */

@@ -710,10 +710,6 @@ handle_surface_create(struct bus_session *bs, struct bus_msg *msg)
 		return;
 	}
 
-	if (s->r_focus == NULL || s->r_focus->ws == NULL) {
-		warnx("session %s: no active output for surface", bs->name);
-		return;
-	}
 	/*
 	 * Where the surface lands.  A spawn's workspace hint first:
 	 * scrotwmd resolved the activation token that traveled with the
@@ -730,7 +726,6 @@ handle_surface_create(struct bus_session *bs, struct bus_msg *msg)
 	 */
 	ws = NULL;
 	{
-		struct swm_region	*pr;
 		struct swm_workspace	*cand;
 		uint64_t		 hint;
 		int			 wi;
@@ -758,9 +753,9 @@ handle_surface_create(struct bus_session *bs, struct bus_msg *msg)
 		if (ws == NULL)
 			ws = ws_running_session(s, bs);
 		if (ws == NULL) {
-			pr = s->r_focus;
-			if (pr != NULL && ws_accepts_session(pr->ws, bs))
-				ws = pr->ws;
+			cand = workspace_to_map();
+			if (ws_accepts_session(cand, bs))
+				ws = cand;
 		}
 		for (wi = 0; ws == NULL && wi < workspace_limit; wi++) {
 			cand = get_workspace(s, wi);
