@@ -40,7 +40,9 @@
  * Run as root (sudo).  -u runs command as the user sudo ran for
  * (SUDO_UID, SUDO_GID, SUDO_USER's groups), a suite that calls sudo
  * itself; else as root.  The box ends with command: what is left in its
- * cgroup killed, the cgroup removed.  The exit is command's.
+ * cgroup killed, the cgroup removed.  The exit is command's.  A command
+ * past LIMIT seconds (RUNBOX_LIMIT, when set) is killed with its box, and
+ * the exit is 124.
  */
 
 #define _GNU_SOURCE
@@ -74,6 +76,17 @@ static const char *const controllers[] = { "+memory", "+cpu", "+pids",
     "+io", NULL };
 
 static char	box[64];	/* CG "/swmbox-<pid>" */
+static volatile sig_atomic_t	late;	/* past the bound */
+
+/* The bound on a suite, in seconds: a hung suite is killed, not waited for. */
+#define LIMIT		3600
+
+static void
+on_alarm(int sig)
+{
+	(void)sig;
+	late = 1;
+}
 
 /* s written to path, whole.  0, or -1. */
 static int
@@ -123,15 +136,40 @@ cg_remove(const char *dir, int depth)
 	(void)rmdir(dir);
 }
 
+/* All in the box killed. */
+static void
+box_kill(void)
+{
+	char	p[PATH_MAX];
+
+	(void)snprintf(p, sizeof(p), "%s/cgroup.kill", box);
+	(void)put(p, "1");
+}
+
+/* The bound: RUNBOX_LIMIT seconds, a number over 0, or LIMIT. */
+static unsigned
+limit(void)
+{
+	const char	*s = getenv("RUNBOX_LIMIT");
+	char		*end;
+	unsigned long	 n;
+
+	if (s == NULL || *s == '\0')
+		return (LIMIT);
+	errno = 0;
+	n = strtoul(s, &end, 10);
+	if (errno != 0 || *end != '\0' || n == 0 || n > 86400)
+		return (LIMIT);
+	return ((unsigned)n);
+}
+
 /* The box's end: what is left in it killed, its cgroups removed. */
 static void
 box_end(void)
 {
-	char	p[PATH_MAX];
 	int	i;
 
-	(void)snprintf(p, sizeof(p), "%s/cgroup.kill", box);
-	(void)put(p, "1");
+	box_kill();
 	/* A kill is asynchronous: the tree goes as its processes do. */
 	for (i = 0; i < 100 && access(box, F_OK) == 0; i++) {
 		cg_remove(box, 0);
@@ -239,9 +277,10 @@ box_child(int user, char **argv)
 int
 main(int argc, char *argv[])
 {
-	pid_t	pid;
-	size_t	i;
-	int	user = 0, st;
+	struct sigaction	sa;
+	pid_t			pid;
+	size_t			i;
+	int			user = 0, st;
 
 	if (argc > 1 && strcmp(argv[1], "-u") == 0) {
 		user = 1;
@@ -270,8 +309,21 @@ main(int argc, char *argv[])
 	(void)signal(SIGINT, SIG_IGN);
 	(void)signal(SIGHUP, SIG_IGN);
 	(void)signal(SIGTERM, SIG_IGN);
-	while (waitpid(pid, &st, 0) < 0 && errno == EINTR)
-		;
+	/* No SA_RESTART, which signal() sets: the alarm ends the waitpid. */
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = on_alarm;
+	(void)sigemptyset(&sa.sa_mask);
+	(void)sigaction(SIGALRM, &sa, NULL);
+	(void)alarm(limit());
+	while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {
+		if (late == 1) {
+			late = 2;
+			warnx("%s: past %u s, killed", argv[1], limit());
+			box_kill();
+		}
+	}
 	box_end();
+	if (late)
+		return (124);
 	return (WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st));
 }
