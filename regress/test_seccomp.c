@@ -230,8 +230,14 @@ probe_deny(int out)
 static void
 probe_app(int out)
 {
+	/* By their type alone: the low word's, whatever is above it. */
+	static const unsigned long	refused[] = {
+		0600, S_IFREG | 0600, S_IFCHR | 0600, S_IFBLK | 0600,
+		S_IFSOCK | 0600, S_IFDIR | 0600, (S_IFIFO << 16) | 0600
+	};
 	char	r[4];
-	int	n = 0;
+	size_t	i;
+	int	n = 0, ok = 1;
 
 	if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
 	    seccomp_app_install() != 0)
@@ -243,6 +249,11 @@ probe_app(int out)
 	    errno == EPERM) ? '1' : '0';
 	/* Allowed: mkfifo, to the kernel, which finds a name there. */
 	r[n++] = (mkfifo("/", 0600) == -1 && errno == EEXIST) ? '1' : '0';
+	/* No other type: EPERM, where the kernel says EEXIST. */
+	for (i = 0; i < sizeof(refused) / sizeof(refused[0]); i++)
+		ok = ok && syscall(SYS_mknodat, AT_FDCWD, "/", refused[i],
+		    0UL) == -1 && errno == EPERM;
+	r[n++] = ok ? '1' : '0';
 	(void)write(out, r, (size_t)n);
 	_exit(0);
 }
@@ -423,7 +434,7 @@ main(void)
 	const char		*r;
 	int			i;
 
-	tally_plan(36);
+	tally_plan(38);
 	fprintf(stderr, "--- test_seccomp ---\n");
 
 	r = run(probe_rules, buf, sizeof(buf));
@@ -511,12 +522,15 @@ main(void)
 	}
 
 	r = run(probe_app, buf, sizeof(buf));
-	tally_check(strlen(r) == 3 && r[0] == '1',
+	tally_check(strlen(r) == 4 && r[0] == '1',
 	    "seccomp_app_install lets a listed syscall through");
-	tally_check(strlen(r) == 3 && r[1] == '1',
+	tally_check(strlen(r) == 4 && r[1] == '1',
 	    "seccomp_app_install denies an unlisted syscall with EPERM");
-	tally_check(strlen(r) == 3 && r[2] == '1',
+	tally_check(strlen(r) == 4 && r[2] == '1',
 	    "seccomp_app_install lets mkfifo through");
+	tally_check(strlen(r) == 4 && r[3] == '1',
+	    "seccomp_app_install refuses mknodat of a device, a socket, a "
+	    "file and a type 0");
 
 	/* Refused before anything is installed: this process stays free. */
 	for (i = 0; i < SECCOMP_MAX_RULES + 1; i++) {
@@ -525,6 +539,7 @@ main(void)
 		rules[i].value = 0;
 		rules[i].arg2 = 0;
 		rules[i].value2 = 0;
+		rules[i].mask = 0;
 	}
 	tally_check(seccomp_install_rules(rules, SECCOMP_MAX_RULES + 1,
 	    SECCOMP_RET_ERRNO | EPERM) == -1,
@@ -551,6 +566,12 @@ main(void)
 	tally_check(seccomp_install_rules(rules, 1,
 	    SECCOMP_RET_ERRNO | EPERM) == -1,
 	    "a second argument past the sixth is refused");
+	rules[0].arg2 = 0;
+	rules[0].mask = 1;
+	rules[0].value = 2;
+	tally_check(seccomp_install_rules(rules, 1,
+	    SECCOMP_RET_ERRNO | EPERM) == -1,
+	    "a value outside its mask is refused");
 	tally_check(syscall(SYS_getppid) > 0,
 	    "and none of those refusals installed a filter here");
 

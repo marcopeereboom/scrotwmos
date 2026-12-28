@@ -624,8 +624,8 @@ static void
 t_nl(void)
 {
 	static const struct seccomp_rule	r[] = {
-		{ SYS_socket, 0, AF_NETLINK, 2, NETLINK_NETFILTER },
-		{ SYS_socket, 0, AF_NETLINK, 2, NETLINK_XFRM },
+		{ SYS_socket, 0, AF_NETLINK, 2, NETLINK_NETFILTER, 0 },
+		{ SYS_socket, 0, AF_NETLINK, 2, NETLINK_XFRM, 0 },
 	};
 	pid_t	pid;
 	int	st, fd;

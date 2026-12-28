@@ -18,6 +18,7 @@
 #include "lib/libsession/seccomp_app.h"
 
 #include <linux/seccomp.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 
 #include <err.h>
@@ -120,13 +121,6 @@ static const int seccomp_app[] = {
 #ifdef SYS_fchmodat2
 	SYS_fchmodat2,		/* the VMM's FUSE share uses it on 6.6+ */
 #endif
-	/*
-	 * mknodat: mkfifo(3), which PipeWire's pipe-tunnel calls on a
-	 * container's sound FIFOs even when they are there.  A device node
-	 * takes CAP_MKNOD in the first user namespace, which no session
-	 * holds and a nested one does not give.
-	 */
-	SYS_mknodat,
 	/*
 	 * chroot: a browser's namespace sandbox drops its renderer into an
 	 * empty chroot (chromium's ChrootToSafeEmptyDir, firefox's content
@@ -377,7 +371,21 @@ static const int seccomp_app[] = {
 
 #define NSECCOMP_APP	(int)(sizeof(seccomp_app) / sizeof(seccomp_app[0]))
 
-_Static_assert(sizeof(seccomp_app) / sizeof(seccomp_app[0])
+/*
+ * mknodat makes a FIFO and nothing else: glibc's mkfifo(3), which
+ * PipeWire's pipe-tunnel calls on a container's sound FIFOs even when
+ * they are there.  Its mode is an unsigned short to the kernel, so its
+ * file type is matched in the low word.  musl's mkfifo(3) is mknod(2),
+ * which stays refused: PipeWire runs on the session's glibc.
+ */
+static const struct seccomp_rule	seccomp_app_args[] = {
+	SECCOMP_ALLOW_MASK(SYS_mknodat, 2, S_IFMT, S_IFIFO)
+};
+#define NSECCOMP_APP_ARGS \
+    (int)(sizeof(seccomp_app_args) / sizeof(seccomp_app_args[0]))
+
+_Static_assert(sizeof(seccomp_app) / sizeof(seccomp_app[0]) +
+    sizeof(seccomp_app_args) / sizeof(seccomp_app_args[0])
     <= SECCOMP_MAX_RULES, "seccomp_app exceeds SECCOMP_MAX_RULES");
 
 #ifndef SECCOMP_RET_LOG
@@ -415,6 +423,6 @@ seccomp_app_install(void)
 #ifdef SECCOMP_APP_DEBUG_LOG
 	warnx("%s", SECCOMP_CENSUS_SAY);
 #endif
-	return (seccomp_install(seccomp_app, NSECCOMP_APP,
-	    SECCOMP_APP_DEFAULT));
+	return (seccomp_install_more(seccomp_app, NSECCOMP_APP,
+	    seccomp_app_args, NSECCOMP_APP_ARGS, SECCOMP_APP_DEFAULT));
 }

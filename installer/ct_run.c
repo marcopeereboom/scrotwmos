@@ -179,8 +179,8 @@ static const int	ct_clone3[] = { SYS_clone3 };
  * too, each a large body of the kernel's, should a cap ever stay.
  */
 static const struct seccomp_rule	ct_nl_denied[] = {
-	{ SYS_socket, 0, AF_NETLINK, 2, NETLINK_NETFILTER },
-	{ SYS_socket, 0, AF_NETLINK, 2, NETLINK_XFRM },
+	{ SYS_socket, 0, AF_NETLINK, 2, NETLINK_NETFILTER, 0 },
+	{ SYS_socket, 0, AF_NETLINK, 2, NETLINK_XFRM, 0 },
 };
 
 /*
@@ -190,8 +190,8 @@ static const struct seccomp_rule	ct_nl_denied[] = {
  * with every VM.  Each socket refused.
  */
 static const struct seccomp_rule	ct_af_denied[] = {
-	{ SYS_socket, 0, AF_ALG, 0, 0 },
-	{ SYS_socket, 0, AF_VSOCK, 0, 0 },
+	{ SYS_socket, 0, AF_ALG, 0, 0, 0 },
+	{ SYS_socket, 0, AF_VSOCK, 0, 0, 0 },
 };
 
 /*
@@ -207,14 +207,14 @@ static const struct seccomp_rule	ct_af_denied[] = {
 #define CT_ARPT_REPLACE	96	/* ARPT_SO_SET_REPLACE */
 #define CT_EBT_ENTRIES	128	/* EBT_SO_SET_ENTRIES */
 static const struct seccomp_rule	ct_xt_denied[] = {
-	{ SYS_setsockopt, 1, IPPROTO_IP, 2, CT_XT_REPLACE },
-	{ SYS_setsockopt, 1, IPPROTO_IP, 2, CT_XT_REPLACE + 1 },
-	{ SYS_setsockopt, 1, IPPROTO_IPV6, 2, CT_XT_REPLACE },
-	{ SYS_setsockopt, 1, IPPROTO_IPV6, 2, CT_XT_REPLACE + 1 },
-	{ SYS_setsockopt, 1, IPPROTO_IP, 2, CT_ARPT_REPLACE },
-	{ SYS_setsockopt, 1, IPPROTO_IP, 2, CT_ARPT_REPLACE + 1 },
-	{ SYS_setsockopt, 1, IPPROTO_IP, 2, CT_EBT_ENTRIES },
-	{ SYS_setsockopt, 1, IPPROTO_IP, 2, CT_EBT_ENTRIES + 1 },
+	{ SYS_setsockopt, 1, IPPROTO_IP, 2, CT_XT_REPLACE, 0 },
+	{ SYS_setsockopt, 1, IPPROTO_IP, 2, CT_XT_REPLACE + 1, 0 },
+	{ SYS_setsockopt, 1, IPPROTO_IPV6, 2, CT_XT_REPLACE, 0 },
+	{ SYS_setsockopt, 1, IPPROTO_IPV6, 2, CT_XT_REPLACE + 1, 0 },
+	{ SYS_setsockopt, 1, IPPROTO_IP, 2, CT_ARPT_REPLACE, 0 },
+	{ SYS_setsockopt, 1, IPPROTO_IP, 2, CT_ARPT_REPLACE + 1, 0 },
+	{ SYS_setsockopt, 1, IPPROTO_IP, 2, CT_EBT_ENTRIES, 0 },
+	{ SYS_setsockopt, 1, IPPROTO_IP, 2, CT_EBT_ENTRIES + 1, 0 },
 };
 
 #define NELEM(a)	((int)(sizeof(a) / sizeof((a)[0])))

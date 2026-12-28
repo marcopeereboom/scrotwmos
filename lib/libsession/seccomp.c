@@ -99,6 +99,13 @@ arg_words(int nr, int arg, int deny)
 	return (deny || (nr == SYS_ioctl && arg == 1) ? 1 : 2);
 }
 
+/* The instructions of rule r's compare of its first argument. */
+static int
+arg_len(const struct seccomp_rule *r, int deny)
+{
+	return (r->mask != 0 ? 3 : 2 * arg_words(r->nr, r->arg, deny));
+}
+
 /*
  * An argument's compare in a clause, a word at a time: each mismatch
  * jumps past the clause's end, *left instructions after the clause's
@@ -173,6 +180,8 @@ install(const struct seccomp_rule *rules, int nrules, uint32_t match,
 		return (-1);
 	for (i = 0; i < nrules; i++)
 		if (rules[i].arg < SECCOMP_ARG_ANY || rules[i].arg > 5 ||
+		    (rules[i].mask != 0 && (rules[i].arg == SECCOMP_ARG_ANY ||
+		    (rules[i].value & ~(uint64_t)rules[i].mask) != 0)) ||
 		    (rules[i].arg2 != 0 && (rules[i].arg == SECCOMP_ARG_ANY ||
 		    rules[i].arg2 <= rules[i].arg || rules[i].arg2 > 5)))
 			return (-1);
@@ -205,11 +214,19 @@ install(const struct seccomp_rule *rules, int nrules, uint32_t match,
 		 * first; a mismatch at any step skips the rest of the clause.
 		 * An argument read leaves the accumulator without the number.
 		 */
-		left = 2 * arg_words(r->nr, r->arg, deny) + (r->arg2 != 0 ?
+		left = arg_len(r, deny) + (r->arg2 != 0 ?
 		    2 * arg_words(r->nr, r->arg2, deny) : 0) + 1;
 		filter[off++] = JEQ((uint32_t)r->nr, 0, (uint8_t)left);
-		off = arg_clause(filter, off, &left, r->nr, r->arg, r->value,
-		    deny);
+		if (r->mask != 0) {
+			filter[off++] = LD_W(ARG_LO(r->arg));
+			filter[off++] = STMT(BPF_ALU | BPF_AND | BPF_K,
+			    r->mask);
+			left -= 3;
+			filter[off++] = JEQ((uint32_t)r->value, 0,
+			    (uint8_t)left);
+		} else
+			off = arg_clause(filter, off, &left, r->nr, r->arg,
+			    r->value, deny);
 		if (r->arg2 != 0)
 			off = arg_clause(filter, off, &left, r->nr, r->arg2,
 			    r->value2, deny);
@@ -309,35 +326,49 @@ seccomp_install_rules(const struct seccomp_rule *rules, int nrules,
 	return (install(rules, nrules, SECCOMP_RET_ALLOW, deny));
 }
 
-/* A plain list of syscall numbers: every rule matches any argument. */
+/*
+ * A plain list of syscall numbers, every rule matching any argument, and
+ * the nmore rules of more after it.
+ */
 static int
-install_list(const int *list, int nrules, uint32_t match, uint32_t other)
+install_list(const int *list, int nrules, const struct seccomp_rule *more,
+    int nmore, uint32_t match, uint32_t other)
 {
 	struct seccomp_rule	rules[SECCOMP_MAX_RULES];
 	int			i;
 
-	if (nrules <= 0 || nrules > SECCOMP_MAX_RULES)
+	if (nrules <= 0 || nmore < 0 || nmore > SECCOMP_MAX_RULES ||
+	    nrules > SECCOMP_MAX_RULES - nmore)
 		return (-1);
-	for (i = 0; i < nrules; i++) {
-		rules[i].nr = list[i];
-		rules[i].arg = SECCOMP_ARG_ANY;
-		rules[i].value = 0;
-		rules[i].arg2 = 0;
-		rules[i].value2 = 0;
-	}
-	return (install(rules, nrules, match, other));
+	for (i = 0; i < nrules; i++)
+		rules[i] = (struct seccomp_rule)SECCOMP_ALLOW(list[i]);
+	for (i = 0; i < nmore; i++)
+		rules[nrules + i] = more[i];
+	return (install(rules, nrules + nmore, match, other));
 }
 
 int
 seccomp_install(const int *allowlist, int nrules, uint32_t deny)
 {
-	return (install_list(allowlist, nrules, SECCOMP_RET_ALLOW, deny));
+	return (install_list(allowlist, nrules, NULL, 0, SECCOMP_RET_ALLOW,
+	    deny));
+}
+
+int
+seccomp_install_more(const int *allowlist, int nrules,
+    const struct seccomp_rule *more, int nmore, uint32_t deny)
+{
+	if (nmore <= 0)
+		return (-1);
+	return (install_list(allowlist, nrules, more, nmore,
+	    SECCOMP_RET_ALLOW, deny));
 }
 
 int
 seccomp_install_deny(const int *denylist, int nrules, uint32_t deny)
 {
-	return (install_list(denylist, nrules, deny, SECCOMP_RET_ALLOW));
+	return (install_list(denylist, nrules, NULL, 0, deny,
+	    SECCOMP_RET_ALLOW));
 }
 
 int

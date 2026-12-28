@@ -72,7 +72,8 @@
  * there is none: a rule written with two fields or three has none.  An
  * argument is matched whole, but ioctl's request on its low word alone,
  * as the kernel takes it (musl sign-extends it): one rule holds a request
- * from either libc.
+ * from either libc.  With a mask, only the first argument's bits it
+ * names, of its low word, must equal the value's: mknodat's file type.
  */
 #define SECCOMP_ARG_ANY		(-1)
 struct seccomp_rule {
@@ -81,13 +82,18 @@ struct seccomp_rule {
 	uint64_t	value;
 	int		arg2;		/* arg + 1..5, or 0: none */
 	uint64_t	value2;
+	uint32_t	mask;		/* arg's bits compared, or 0: all */
 };
-#define SECCOMP_ALLOW(n)		{ (n), SECCOMP_ARG_ANY, 0, 0, 0 }
-#define SECCOMP_ALLOW_ARG(n, a, v)	{ (n), (a), (v), 0, 0 }
-#define SECCOMP_ALLOW_ARG2(n, a, v, b, w) { (n), (a), (v), (b), (w) }
+#define SECCOMP_ALLOW(n)		{ (n), SECCOMP_ARG_ANY, 0, 0, 0, 0 }
+#define SECCOMP_ALLOW_ARG(n, a, v)	{ (n), (a), (v), 0, 0, 0 }
+#define SECCOMP_ALLOW_ARG2(n, a, v, b, w) { (n), (a), (v), (b), (w), 0 }
+#define SECCOMP_ALLOW_MASK(n, a, m, v)	{ (n), (a), (v), 0, 0, (m) }
 
 /* A plain allowlist of syscall numbers. */
 int	seccomp_install(const int *allowlist, int nrules, uint32_t deny);
+/* The same, and rules after it, nrules and nmore both at least 1. */
+int	seccomp_install_more(const int *allowlist, int nrules,
+	    const struct seccomp_rule *more, int nmore, uint32_t deny);
 /* A plain denylist: these get deny, everything else is allowed. */
 int	seccomp_install_deny(const int *denylist, int nrules, uint32_t deny);
 /* Rules, argument matches included, each a deny; everything else allowed. */
