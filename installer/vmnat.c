@@ -74,6 +74,7 @@
  * frame crosses one without its rules.
  */
 
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
@@ -1155,7 +1156,8 @@ nat_live(const struct ct_keep *k)
  * resolver file laid (nat_resolv); then ct_keep as the ct user, its end
  * its run's cgroup's emptying (nat_live).  Its lease is not told here:
  * vmnat learns it on the host's side (nat_snoop).  The connection,
- * fd, not its.  0, or -1 said.
+ * fd, not its.  CT_NAT_KEEP_CG is locked until the keeper is in its
+ * cgroup: nat_prune takes an empty one away.  0, or -1 said.
  */
 static int
 nat_keep_start(const char *user, uid_t uid, const char *name,
@@ -1164,7 +1166,7 @@ nat_keep_start(const char *user, uid_t uid, const char *name,
 	struct ct_keep	k;
 	char		cg[PATH_MAX], p[PATH_MAX + 16], me[16];
 	pid_t		pid;
-	int		rfd;
+	int		rfd, lk = -1;
 
 	if (nat_ct_uid == (uid_t)-1) {
 		warnx("%s: lan0: dhcp: no ct user for its keeper", name);
@@ -1173,15 +1175,22 @@ nat_keep_start(const char *user, uid_t uid, const char *name,
 	(void)snprintf(cg, sizeof(cg), CT_NAT_KEEP_CG "/%s.%s", user, name);
 	if (vm_id_free(NET_DHCP_UID, "the DHCP engine") != 0 ||
 	    (mkdir(CT_NAT_KEEP_CG, 0755) != 0 && errno != EEXIST) ||
+	    (lk = open(CT_NAT_KEEP_CG, O_RDONLY | O_DIRECTORY |
+	    O_CLOEXEC)) < 0 || flock(lk, LOCK_EX) != 0 ||
 	    (mkdir(cg, 0755) != 0 && errno != EEXIST)) {
 		warn("%s", cg);
+		if (lk >= 0)
+			(void)close(lk);
 		return (-1);
 	}
-	if ((rfd = nat_resolv(user, uid, name)) < 0)
+	if ((rfd = nat_resolv(user, uid, name)) < 0) {
+		(void)close(lk);
 		return (-1);
+	}
 	if ((pid = fork()) < 0) {
 		warn("fork");
 		(void)close(rfd);
+		(void)close(lk);
 		return (-1);
 	}
 	if (pid == 0) {
@@ -1192,8 +1201,11 @@ nat_keep_start(const char *user, uid_t uid, const char *name,
 		(void)snprintf(me, sizeof(me), "%d", (int)getpid());
 		(void)snprintf(keep_cg, sizeof(keep_cg), CT_USERS_CG
 		    "/%lu/%s/ct", (unsigned long)uid, name);
-		if (sys_put(p, me) != 0)
+		if (sys_put(p, me) != 0) {
+			warn("%s", p);
 			_exit(1);
+		}
+		(void)close(lk);	/* the lock's last: the parent's too */
 		memset(&k, 0, sizeof(k));
 		k.name = name;
 		k.user = user;
@@ -1206,6 +1218,7 @@ nat_keep_start(const char *user, uid_t uid, const char *name,
 		k.live = nat_live;
 		ct_keep(&k);
 	}
+	(void)close(lk);
 	(void)close(rfd);
 	return (0);
 }
@@ -1551,7 +1564,8 @@ nat_regrant(const char *user, const char *name, const struct ct_record *rec)
  * their leases and their keepers' cgroups, removed; the rest held to
  * their user's grants (nat_regrant): before a read, so their pool's
  * addresses, ports and pins are free, and no record outlasts a grant.
- * A keeper's cgroup emptied (its run's end) removed.
+ * A keeper's cgroup emptied (its run's end) removed, under the lock a
+ * start holds until its keeper is in (nat_keep_start).
  */
 static void
 nat_prune(void)
@@ -1606,6 +1620,11 @@ nat_prune(void)
 	}
 	if ((dp = opendir(CT_NAT_KEEP_CG)) == NULL)
 		return;
+	if (flock(dirfd(dp), LOCK_EX) != 0) {
+		warn(CT_NAT_KEEP_CG);
+		(void)closedir(dp);
+		return;
+	}
 	while ((d = readdir(dp)) != NULL)
 		if (d->d_name[0] != '.' && d->d_type == DT_DIR) {
 			(void)snprintf(p, sizeof(p), CT_NAT_KEEP_CG "/%s",
