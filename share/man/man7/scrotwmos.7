@@ -300,6 +300,12 @@ set Thunderbolt security to user and turn on DMA protection
 .It Li #07040004
 boot keyboard copy on other port: held
 not yours: pull it out; yours: accept it in F7
+.It Li #07050001
+dev.vm USB devices gone until power off: VM ended
+save work; power off and on to get them back
+.It Li #07050002
+dev.vm USB devices and NIC gone until power off: VM ended
+save work; power off and on to get them back
 .It Li #08010001
 held card no longer held: no VM gets it
 no VM gets it whole; VMs get shared GPU path or none

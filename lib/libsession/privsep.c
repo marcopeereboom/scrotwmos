@@ -8871,12 +8871,15 @@ monitor_devvm_tick(void)
  * dev.vm reaped, its VMM's raw wait status, or -1 stopped by the
  * monitor's end: said; its controllers to the hold, held till power off;
  * its bus, if not handed on, and its cgroup gone.  Never again this
- * boot: its devices are gone until power off.
- * XXX an alert of it: "device VM ended: its devices gone until power off".
+ * boot: its devices are gone until power off, which an alert says but for
+ * the monitor's stop.  The link by the owner's consent, not by the gate:
+ * the compositor sees the bus close and may shut the gate before this.
  */
 static void
 monitor_devvm_gone(int status)
 {
+	uint32_t	code;
+
 	if (status == -1)
 		warnx("dev.vm: stopped");
 	else if (WIFSIGNALED(status))
@@ -8885,6 +8888,9 @@ monitor_devvm_gone(int status)
 	else
 		warnx("dev.vm: exited %d; its devices gone until power off",
 		    WEXITSTATUS(status));
+	if ((code = alert_for_devvm_end(status, monitor_devvm_link())) != 0)
+		mon_async_raise(&monitor_alerts, code, ALERT_OBJ_NONE, NULL,
+		    (uint64_t)monitor_now_ms());
 	monitor_out_close(&monitor_devvm_out);
 	monitor_units_end(&monitor_devvm_units, "dev.vm", status);
 	if (monitor_devvm_bus >= 0)

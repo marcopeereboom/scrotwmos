@@ -212,6 +212,12 @@ static const struct alert_words	table[] = {
 	{ ALERT_USB_MOVED,
 	    "boot keyboard copy on other port: held",
 	    "not yours: pull it out; yours: accept it in F7", NULL },
+	{ ALERT_DEVVM_ENDED,
+	    "dev.vm USB devices gone until power off: VM ended",
+	    "save work; power off and on to get them back", NULL },
+	{ ALERT_DEVVM_ENDED_NET,
+	    "dev.vm USB devices and NIC gone until power off: VM ended",
+	    "save work; power off and on to get them back", NULL },
 	{ ALERT_GPU_HELD,
 	    "held card no longer held: no VM gets it",
 	    GPU_FIX, NULL },
@@ -507,4 +513,12 @@ alert_for_trunk_end(int killed, int status, int oom)
 	case ALERT_END_OOM:	return (ALERT_NET_OOM);
 	default:		return (ALERT_NET_STOPPED);
 	}
+}
+
+uint32_t
+alert_for_devvm_end(int status, int link)
+{
+	if (status == -1)
+		return (0);
+	return (link ? ALERT_DEVVM_ENDED_NET : ALERT_DEVVM_ENDED);
 }

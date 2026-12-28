@@ -256,7 +256,7 @@ defined_legs(void)
 		ALERT_BATTERY_UNREAD, ALERT_BATTERY_CAGE,
 		ALERT_DOM0_CRASH, ALERT_CURSOR_PLANE, ALERT_DOM0_MONITOR,
 		ALERT_USB_HOLD, ALERT_PCI_HOLD, ALERT_TB_UNSAFE,
-		ALERT_USB_MOVED,
+		ALERT_USB_MOVED, ALERT_DEVVM_ENDED, ALERT_DEVVM_ENDED_NET,
 		ALERT_GPU_HELD, ALERT_GPU_TRANSLATE, ALERT_GPU_IRQ,
 		ALERT_GPU_DIRECT, ALERT_GPU_RESET, ALERT_GPU_FIXED,
 		ALERT_GPU_GROUP, ALERT_GPU_ATS,
@@ -445,6 +445,26 @@ trunk_end_legs(void)
 	    "net: its filter's SIGSYS named, another signal a kill");
 }
 
+/* dev.vm's ends: any of its own alerts, the monitor's stop none. */
+static void
+devvm_end_legs(void)
+{
+	tally_check(alert_for_devvm_end(SIGNALED(SIGKILL), 0) ==
+	    ALERT_DEVVM_ENDED &&
+	    alert_for_devvm_end(EXITED(VMM_EXIT_CRASH), 0) ==
+	    ALERT_DEVVM_ENDED &&
+	    alert_for_devvm_end(EXITED(0), 0) == ALERT_DEVVM_ENDED,
+	    "dev.vm: a kill, a crash and an exit 0 each say its devices are "
+	    "gone");
+	tally_check(alert_for_devvm_end(SIGNALED(SIGKILL), 1) ==
+	    ALERT_DEVVM_ENDED_NET &&
+	    alert_for_devvm_end(EXITED(0), 1) == ALERT_DEVVM_ENDED_NET,
+	    "dev.vm: with its link the net VM's, its NIC is gone too");
+	tally_check(alert_for_devvm_end(-1, 0) == 0 &&
+	    alert_for_devvm_end(-1, 1) == 0,
+	    "dev.vm: the monitor's own stop raises none");
+}
+
 /* The page's next line into buf, its newline gone; 0 at the end. */
 static int
 next_line(FILE *f, char *buf, size_t len)
@@ -509,7 +529,7 @@ doc_legs(const char *path)
 int
 main(int argc, char *argv[])
 {
-	tally_plan(51);
+	tally_plan(54);
 	printf("dom0 alerts: the code table, the id, a session's end, "
 	    "the docs:\n");
 	table_legs();
@@ -517,6 +537,7 @@ main(int argc, char *argv[])
 	id_legs();
 	end_legs();
 	trunk_end_legs();
+	devvm_end_legs();
 	doc_legs(argc > 1 ? argv[1] : "../share/man/man7/scrotwmos.7");
 	return (tally_done());
 }

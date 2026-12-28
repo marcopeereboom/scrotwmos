@@ -216,6 +216,14 @@
  * would be.  Name its port, object ALERT_OBJ_NONE.
  */
 #define ALERT_USB_MOVED		ALERT_CODE(0, ALERT_S_DOM0, 4, 4)
+/*
+ * The monitor: dev.vm ended, not by the monitor's own end, and does not
+ * start again this boot, so its USB devices are gone until power off; the
+ * second when the net VM takes its link, its network adapter gone with
+ * them.  Name ".", object ALERT_OBJ_NONE.
+ */
+#define ALERT_DEVVM_ENDED	ALERT_CODE(0, ALERT_S_DOM0, 5, 1)
+#define ALERT_DEVVM_ENDED_NET	ALERT_CODE(0, ALERT_S_DOM0, 5, 2)
 
 /*
  * A held GPU that an allowed row would give a VM failed the gate's check
@@ -395,5 +403,11 @@ uint32_t			 alert_for_end(int vm, int status, int oom);
  */
 uint32_t			 alert_for_trunk_end(int killed, int status,
 				    int oom);
+/*
+ * The alert for dev.vm's end: ALERT_DEVVM_ENDED_NET with link, the net VM
+ * taking its link, else ALERT_DEVVM_ENDED; an exit 0 too, for nothing
+ * starts it again.  0 for status -1, the monitor's own stop of it.
+ */
+uint32_t			 alert_for_devvm_end(int status, int link);
 
 #endif
