@@ -24,18 +24,15 @@
  * user before the root's first code runs, the D-Bus daemon the
  * compositor starts as that user.  0600 keeps it from every uid but
  * the user's and root; guest root reaches any node, and the VM is the
- * boundary for that.  It holds the node by an O_PATH
- * descriptor and changes the node through it: a name the root's tree
- * could swap between a look and a change is never the one changed.
+ * boundary for that (guest_node.h).
  */
 
 #include "bin/scrotwmd/guest_gpu.h"
 #include "bin/scrotwmd/guest.h"
 #include "bin/scrotwmd/guest_kms.h"
+#include "bin/scrotwmd/guest_node.h"
 
 #include <sys/stat.h>
-#include <sys/syscall.h>
-#include <sys/sysmacros.h>
 
 #include <dirent.h>
 #include <errno.h>
@@ -140,12 +137,13 @@ static int
 give_nodes(int dri, int sys, const char *prefix, unsigned int lo,
     unsigned int hi, const char *kind, uint32_t uid, uint32_t gid)
 {
-	struct dirent	*e;
-	struct stat	 st;
-	DIR		*d;
-	char		 to[GGPU_LINE], no[GGPU_LINE];
-	unsigned int	 mn;
-	int		 dfd, fd, n = 0, err;
+	const struct guest_node	 w = { GGPU_DRM_MAJOR, lo, hi, uid, gid };
+	const char		*what;
+	struct dirent		*e;
+	struct stat		 st;
+	DIR			*d;
+	char			 to[GGPU_LINE], no[GGPU_LINE];
+	int			 dfd, rv, n = 0, err;
 
 	if ((dfd = openat(dri, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)) ==
 	    -1 || (d = fdopendir(dfd)) == NULL) {
@@ -158,36 +156,16 @@ give_nodes(int dri, int sys, const char *prefix, unsigned int lo,
 	while ((e = readdir(d)) != NULL) {
 		if (strncmp(e->d_name, prefix, strlen(prefix)) != 0)
 			continue;
-		/* A link is opened as itself, and refused below. */
-		fd = openat(dri, e->d_name, O_PATH | O_NOFOLLOW | O_CLOEXEC);
-		if (fd == -1) {
-			node_say(e->d_name, "left alone", errno);
+		if ((rv = guest_node_give(dri, e->d_name, &w, &what)) < 0) {
+			node_say(e->d_name, what, errno);
 			continue;
 		}
-		if (fstat(fd, &st) != 0) {
-			node_say(e->d_name, "left alone", errno);
-			(void)close(fd);
-			continue;
-		}
-		mn = minor(st.st_rdev);
-		if (!S_ISCHR(st.st_mode) ||
-		    major(st.st_rdev) != GGPU_DRM_MAJOR ||
-		    mn < lo || mn >= hi) {
+		if (rv == GUEST_NODE_NOT) {
 			(void)snprintf(no, sizeof(no), "left alone: not a %s",
 			    kind);
 			node_say(e->d_name, no, 0);
-			(void)close(fd);
 			continue;
 		}
-		/* The mode first: it is never the user's and wider. */
-		if (syscall(SYS_fchmodat2, fd, "", 0600, AT_EMPTY_PATH) != 0 ||
-		    fchownat(fd, "", (uid_t)uid, (gid_t)gid,
-		    AT_EMPTY_PATH) != 0) {
-			node_say(e->d_name, "not given", errno);
-			(void)close(fd);
-			continue;
-		}
-		(void)close(fd);
 		(void)snprintf(to, sizeof(to), "given to uid %u, 0600", uid);
 		node_say(e->d_name, to, 0);
 		n++;

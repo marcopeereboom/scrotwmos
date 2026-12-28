@@ -258,14 +258,16 @@ $(B)/test_guest_frame: private CFLAGS += -D_GNU_SOURCE $(shell pkg-config \
 $(B)/test_vm_d0: vm_d0_strip.c vm_d0.h
 $(B)/test_vm_d0: private CFLAGS += $(UBSAN)
 
-$(B)/test_guest_gpu: ../bin/scrotwmd/guest_gpu.c ../bin/scrotwmd/guest_gpu.h
+$(B)/test_guest_gpu: ../bin/scrotwmd/guest_gpu.c ../bin/scrotwmd/guest_gpu.h \
+    ../bin/scrotwmd/guest_node.c ../bin/scrotwmd/guest_node.h
 $(B)/test_guest_gpu: private CFLAGS += -D_GNU_SOURCE $(shell pkg-config \
     --cflags libdrm) $(UBSAN)
 $(B)/test_guest_gpu: private LDLIBS += \
     -Wl,--wrap=fstat,--wrap=syscall,--wrap=fchownat
 
 # Which card0 takes PID 1's frames (ggpu_fb_card), on a fake DRM.
-$(B)/test_guest_fb: ../bin/scrotwmd/guest_gpu.c ../bin/scrotwmd/guest_gpu.h
+$(B)/test_guest_fb: ../bin/scrotwmd/guest_gpu.c ../bin/scrotwmd/guest_gpu.h \
+    ../bin/scrotwmd/guest_node.c ../bin/scrotwmd/guest_node.h
 $(B)/test_guest_fb: private CFLAGS += -D_GNU_SOURCE $(shell pkg-config \
     --cflags libdrm) $(UBSAN)
 
@@ -274,6 +276,7 @@ $(B)/test_guest_fb: private CFLAGS += -D_GNU_SOURCE $(shell pkg-config \
 # test's own: libdrm's calls and guest_say are the test's own.
 $(B)/test_guest_mesa: ../bin/scrotwmd/guest_mesa.c \
     ../bin/scrotwmd/guest_gpu.c ../bin/scrotwmd/guest_mesa.h \
+    ../bin/scrotwmd/guest_node.c ../bin/scrotwmd/guest_node.h \
     ../bin/scrotwmd/guest_gpu.h
 $(B)/test_guest_mesa: private CFLAGS += -D_GNU_SOURCE $(shell pkg-config \
     --cflags libdrm) $(UBSAN)
