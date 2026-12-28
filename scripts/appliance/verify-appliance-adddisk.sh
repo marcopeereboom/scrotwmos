@@ -76,9 +76,9 @@ export ADD_CMD="swmtool unlock --esp ${ID}_swmtarget-part1 --add ${ID}_swmextra 
 export OPEN_CMD="swmtool unlock --esp ${ID}_swmtarget-part1 marco $TO"
 
 # boot <n> <command variable> <line the command ends with>: the stick,
-# its keyboard by Enter, the task the shell, the command typed, the
-# password typed at its prompt (each with its Enter; one typed before
-# the prompt is flushed), then powered down.  Its log
+# its keyboard by Enter, the task the shell, no network, the command
+# typed, the password typed at its prompt (each with its Enter; one typed
+# before the prompt is flushed), then powered down.  Its log
 # $OUTDIR/boot-<n>.log.
 boot() {
 	cp "$OVMF_VARS" "$W/vars.fd"
@@ -89,6 +89,8 @@ boot() {
 	    --timeout 300 --wait 2 --key ret \
 	    --until-next "swm-install: install: update/dom0/byol" \
 	    --wait 2 --key s --key ret --until "swm-install: install: shell" \
+	    --until "swm-install: network: wired/none" \
+	    --wait 2 --key n --key ret --until "swm-install: network: none" \
 	    --wait 3 --type-env CD_CMD --wait 1 --type-env "$2" \
 	    --within 60 --until "Password? " \
 	    --wait 1 --type-env SWM_WPASS1 --within 120 --until "$3" \
