@@ -8804,26 +8804,35 @@ static bool
 monitors_light(bool all)
 {
 	struct wl_output	*wlo;
-	bool			 any = false;
+	bool			 dark, any = false;
 
 	wl_list_for_each(wlo, &outputs, link) {
-		if (!wlo->away || (wlo->away_off && !all))
+		if (!wlo->away)
 			continue;
-		if (!wlo->wlr_output->enabled && !output_again(wlo))
+		dark = wlo->away_off && !all && !wlo->wlr_output->enabled;
+		if (!dark && !wlo->wlr_output->enabled && !output_again(wlo))
 			continue;
 		/* It says why; the others may do. */
 		if (wlr_output_layout_get(output_layout, wlo->wlr_output) ==
 		    NULL && !output_layout_add(wlo))
 			continue;
+		if (dark) {
+			warnx("output %s: it was off, and stays off",
+			    wlo->wlr_output->name);
+			continue;
+		}
 		lock_new_output(wlo->wlr_output);
 		any = true;
 	}
+	if (any)
+		update_output_config();
 	return (any);
 }
 
 /*
  * The monitors on, in the layout, with no region; false when none is.
- * One that was off before stays off, unless no other comes on.
+ * One that was off before stays off, unless no other comes on, and has
+ * its place too: the others would change theirs.
  */
 static bool
 monitors_on(void)
@@ -9109,10 +9118,9 @@ desktop_back(void)
 		warnx("no monitor comes on: the desktop stays remote");
 		return (false);
 	}
-	/* One that stays off has its place again too, for when it is on. */
 	wl_list_for_each(wlo, &outputs, link)
-		if (wlo->away && (wlo->wlr_output->enabled ||
-		    (wlo->away_off && output_layout_add(wlo))))
+		if (wlr_output_layout_get(output_layout, wlo->wlr_output) !=
+		    NULL)
 			wlo->away = false;
 	remote = desk_on = false;
 	layer_close_for_output(spare);
