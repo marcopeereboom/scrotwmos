@@ -7563,7 +7563,8 @@ session_add_legs(char *espdev, const char *efi, const char *store,
 		uv[7] = NULL;
 		(void)setenv("SWM_XBPS", ADD_STANDIN, 1);
 		ok = ok && run_log("lu4", NULL, NULL, uv) == 0 &&
-		    logged("lu4", "Updating the packages of 4 roots... ") &&
+		    logged("lu4", "Updating the packages of 3 roots... ") &&
+		    logged("lu4", "DISPOSABLE viewer: image kept; ") &&
 		    !logged_quiet("lu4", "xbps: done") &&
 		    root_holds(smnt, m, own, "added", got, sizeof(got)) &&
 		    strcmp(got, UPDATED) == 0 &&
@@ -7571,8 +7572,9 @@ session_add_legs(char *espdev, const char *efi, const char *store,
 		    strcmp(got, UPDATED) == 0 &&
 		    root_holds(smnt, m, r[0][1], "added", got, sizeof(got)) &&
 		    strcmp(got, UPDATED) == 0 &&
-		    root_holds(smnt, m, shp[0], "added", got, sizeof(got)) &&
-		    strcmp(got, UPDATED) == 0 && no_mappers();
+		    root_has(smnt, m, shp[0], "added") == 0 && root_has(smnt,
+		    m, shp[0], "usr") == 1 &&
+		    no_mappers();
 		(void)unsetenv("SWM_XBPS");
 		explicit_bzero(m, sizeof(m));
 	}
@@ -8660,7 +8662,10 @@ unlock_leg(char *espdev, const char *efi, const char *dev)
 	at("fw", fw_over, sizeof(fw_over));
 	ok = ok && run_log("lunu", NULL, "fill", upv) == 0 &&
 	    logged("lunu", "Updating VM kernels... done.\n"
-	    "Updating the packages") &&
+	    "Installing image 1 of 1... ") &&
+	    logged("lunu", "DISPOSABLE viewer: image made anew\n") &&
+	    logged("lunu", "Installing image 1 of 1... done.\n"
+	    "Updating the packages of 4 roots... ") &&
 	    logged("lunu", "firmware: world takes") &&
 	    !logged_quiet("lunu", "swmdata: closed") &&
 	    logged("lunu", "The rescue and decoy worlds are not updated.\n"

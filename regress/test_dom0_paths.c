@@ -622,13 +622,13 @@ static void
 boot_legs(void)
 {
 	struct timespec	t0;
-	char		lab[32], g[2][40], sw[2][80], out[300], said[2048];
+	char		lab[32], g[3][40], sw[2][80], out[300], said[2048];
 	char		line[300], *p;
 	long		ms;
 	int		rc, waited, ok, i;
 
 	run_label(lab, sizeof(lab));
-	for (i = 0; i < 2; i++)
+	for (i = 0; i < 3; i++)
 		run_guid(g[i], sizeof(g[i]), i);
 	if (gpt_up(0, g[0], HDR_LUKS2, lab) != 0 ||
 	    gpt_up(1, g[1], HDR_LUKS2, lab) != 0)
@@ -704,17 +704,20 @@ boot_legs(void)
 	    sizeof(said)) == 0 && strcmp(out, sw[1]) == 0,
 	    "and a /srv line takes that other disk's: any disk");
 
-	/* A byte copy of the boot disk: two partitions with its GUID. */
+	/*
+	 * A byte copy of the boot disk, there at the first look: two
+	 * partitions with a GUID not taken yet (a disk taken is kept).
+	 */
 	loop_down(0);
-	if (gpt_up(0, g[0], HDR_LUKS2, lab) != 0 ||
-	    gpt_up(2, g[0], HDR_LUKS2, lab) != 0)
+	if (gpt_up(0, g[2], HDR_LUKS2, lab) != 0 ||
+	    gpt_up(2, g[2], HDR_LUKS2, lab) != 0)
 		errx(1, "gpt_up");
 	(void)snprintf(out, sizeof(out), "%s", UNWRITTEN);
 	(void)clock_gettime(CLOCK_MONOTONIC, &t0);
-	rc = resolve_said(lab, 1, g[0], "/swmdata", out, sizeof(out), said,
+	rc = resolve_said(lab, 1, g[2], "/swmdata", out, sizeof(out), said,
 	    sizeof(said));
 	(void)snprintf(line, sizeof(line), "dom0 init: the boot partition "
-	    "%s: %s\n", g[0], loop_dev[2]);
+	    "%s: %s\n", g[2], loop_dev[2]);
 	ms = ms_since(&t0);
 	ok = rc == -2 && strcmp(out, UNWRITTEN) == 0 && ms < 5000 &&
 	    strstr(said, line) != NULL &&

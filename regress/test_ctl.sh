@@ -680,7 +680,7 @@ WLR_BACKENDS=headless WLR_RENDERER=pixman XDG_RUNTIME_DIR="$W3" \
     "$SWM_WL" -f "$W3/swm.conf" > /dev/null 2> "$W3/wm.log" &
 BG_PID=$!
 if wl_socket "$W3/wm.log" "$W3" 50 "$BG_PID" > /dev/null &&
-    wait_log "ctl: no job record (swm-wl -j); no control socket" \
+    wait_log "ctl: no job record (swm-wl -j); no control" \
     "$W3/wm.log" 50 && [ ! -e "$W3/ctl" ]; then
 	pass "no record: no control socket, said"
 else

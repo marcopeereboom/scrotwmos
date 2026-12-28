@@ -93,8 +93,9 @@ command -v qemu-system-x86_64 > /dev/null 2>&1 || skip "no qemu-system-x86_64"
 command -v cpio > /dev/null 2>&1 || skip "no cpio"
 command -v signify > /dev/null 2>&1 || skip "no signify"
 [ -e /dev/kvm ] || skip "no /dev/kvm"
-[ "$(cat /sys/module/kvm_intel/parameters/nested 2>/dev/null)" = Y ] ||
-    skip "no nested KVM (kvm_intel nested=Y)"
+cat /sys/module/kvm_intel/parameters/nested \
+    /sys/module/kvm_amd/parameters/nested 2> /dev/null | grep -q '^[Y1]' ||
+    skip "no nested KVM (kvm_intel or kvm_amd nested=N)"
 [ -x "$VMM" ] || skip "no $VMM (make vmm)"
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)

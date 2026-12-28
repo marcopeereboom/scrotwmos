@@ -231,8 +231,10 @@ ESPV="$W/esp/EFI/scrotwmos/6.1.2_1/vmlinuz"
 
 start() {	# ttd up: its log says so once its socket listens (a ttd
 		# killed leaves its socket: the file alone says nothing); the
-		# log of the ttd before it kept in ttd.all
+		# log of the ttd before it kept in ttd.all, and emptied here:
+		# the background shell can empty it after the look below
 	cat "$W/ttd.log" >> "$W/ttd.all" 2>/dev/null
+	: > "$W/ttd.log"
 	"$TTD" > "$W/ttd.log" 2>&1 &
 	TP=$!
 	until_line "ttd: up, the root" "$W/ttd.log" 5
@@ -521,7 +523,7 @@ touch "$W/root/c" && start && tt_take && until_points 1 &&
     tt_take && held && pass "orphan: the point child held in its suspend" ||
     { sed 's/^/    /' "$W/out"; fail "orphan: no point in its suspend"; }
 kill -KILL "$TP"; wait "$TP"; TP=
-"$TTD" > "$W/out" 2>&1; rc=$?
+timeout 30 "$TTD" > "$W/out" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "a tt runs" "$W/out" && ! gone "${PC:-0}" &&
     pass "orphan: a new ttd refused beside its point child, 1" ||
     { sed 's/^/    /' "$W/out"; fail "orphan: a new ttd (rc $rc)"; }
@@ -725,7 +727,7 @@ flock /run/tt.lock "$TT" status > "$W/out" 2>&1; rc=$?
 [ $rc = 3 ] && grep -q "ttd or another tt runs" "$W/out" &&
     pass "bare tt beside another: refused, 3" ||
     { sed 's/^/    /' "$W/out"; fail "bare tt beside another (rc $rc)"; }
-flock /run/tt.lock "$TTD" > "$W/out" 2>&1; rc=$?
+flock /run/tt.lock timeout 30 "$TTD" > "$W/out" 2>&1; rc=$?
 [ $rc = 1 ] && grep -q "a tt runs" "$W/out" && [ ! -S /run/ttd.sock ] &&
     pass "ttd beside a bare tt: refused" ||
     { sed 's/^/    /' "$W/out"; fail "ttd beside a bare tt (rc $rc)"; }

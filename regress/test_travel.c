@@ -263,6 +263,7 @@
 #define HOT_PLAN	4		/* TRAVEL_ONLY=hotdisk: its checks */
 #define DEVVM_PLAN	2		/* TRAVEL_ONLY=devvm: its checks */
 #define DISP_PLAN	7		/* TRAVEL_ONLY=disposable: its checks */
+#define DISP_N		(DISP_PLAN - byol)	/* a byol: no scrotwmctl */
 #define SND_PLAN	5		/* TRAVEL_ONLY=sound: its checks */
 #define PLAN		(LOCAL_PLAN + NFS_PLAN + HOT_PLAN + DISP_PLAN + SND_PLAN)
 #define BOOTS		40
@@ -3414,14 +3415,14 @@ disp_legs(void)
 	if ((f = fopen(keys, "w")) == NULL || fputs("ggVG", f) == EOF ||
 	    fclose(f) != 0) {
 		tally_fail("disposable: %s not written", keys);
-		tally_skip_note(DISP_PLAN - 1, "no boot");
+		tally_skip_note(DISP_N - 1, "no boot");
 		return;
 	}
 	/* The boot's place: a blank disk, out (no place is this leg's). */
 	(void)snprintf(blank, sizeof(blank), "%s/disp-place.img", w);
 	if (!byol && blank_disk(blank, HOT_SIZE) != 0) {
 		tally_fail("disposable: no blank disk for the boot's place");
-		tally_skip_note(DISP_PLAN - 1, "no boot");
+		tally_skip_note(DISP_N - 1, "no boot");
 		return;
 	}
 	bplace = blank;
@@ -3470,7 +3471,7 @@ disp_legs(void)
 		if (n >= (int)(sizeof(steps) / sizeof(steps[0])) - DISP_TAIL) {
 			tally_fail("disposable: its steps do not fit: %s left "
 			    "out", *p);
-			tally_skip_note(DISP_PLAN - 1, "no boot");
+			tally_skip_note(DISP_N - 1, "no boot");
 			return;
 		}
 		steps[n++] = *p;
@@ -3551,10 +3552,7 @@ disp_legs(void)
 	    "disposable: at power-down, every disk unmounted%s",
 	    log == NULL ? ": not started" : log_has(log, "monitor: umount") ?
 	    ": a disk busy" : "");
-	if (byol)
-		tally_skip_note(1, "disposable: a session's own scrotwmctl: "
-		    "dom0's (a byol's is the host's)");
-	else
+	if (!byol)	/* a byol's scrotwmctl is the host's */
 		tally_check(log != NULL && log_has(log, DISP_CTL_CLIENT) &&
 		    log_has(log, "(scrotwmctl in session vm1), approved by the "
 		    "keyboard") && log_has(log, ": echo, 2 words, ") &&
@@ -3691,7 +3689,7 @@ main(int argc, char *argv[])
 	only_snd = getenv("TRAVEL_ONLY") != NULL &&
 	    strcmp(getenv("TRAVEL_ONLY"), "sound") == 0;
 	plan = only_nfs ? NFS_PLAN : only_local ? LOCAL_PLAN : only_hot ?
-	    HOT_PLAN : only_devvm ? DEVVM_PLAN : only_disp ? DISP_PLAN :
+	    HOT_PLAN : only_devvm ? DEVVM_PLAN : only_disp ? DISP_N :
 	    only_snd ? SND_PLAN : PLAN;
 	tally_plan(plan);
 	e2e_signals();

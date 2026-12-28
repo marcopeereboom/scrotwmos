@@ -49,7 +49,8 @@
 #
 # Needs QEMU, nested KVM, cpio, signify, swm-vmm and a test root with
 # ALSA's programs and Firefox:
-#     make rootfs ROOTFS=<root> ROOTFS_EXTRA='alsa-utils firefox'
+#     make rootfs ROOTFS=<root> ROOTFS_AGENT=build/agent/scrotwmd \
+#         ROOTFS_EXTRA='alsa-utils firefox'
 # make check-sound builds first what it boots: L1's kernel, the sound
 # guest's and the shipped guest's, minutes, and the agent.  Not in
 # check-all.
@@ -80,13 +81,15 @@ command -v qemu-system-x86_64 > /dev/null 2>&1 || skip "no qemu-system-x86_64"
 command -v cpio > /dev/null 2>&1 || skip "no cpio"
 command -v signify > /dev/null 2>&1 || skip "no signify"
 [ -e /dev/kvm ] || skip "no /dev/kvm"
-[ "$(cat /sys/module/kvm_intel/parameters/nested 2>/dev/null)" = Y ] ||
-    skip "no nested KVM (kvm_intel nested=Y)"
+cat /sys/module/kvm_intel/parameters/nested \
+    /sys/module/kvm_amd/parameters/nested 2> /dev/null | grep -q '^[Y1]' ||
+    skip "no nested KVM (kvm_intel or kvm_amd nested=N)"
 [ -x "$VMM" ] || skip "no $VMM (make vmm)"
 [ -x "$AGENT" ] || skip "no $AGENT (make agent)"
-for _p in aplay firefox; do
-	[ -x "$SESROOT/usr/bin/$_p" ] || skip "no $_p in $SESROOT (make rootfs \
-ROOTFS=$SESROOT ROOTFS_EXTRA='alsa-utils firefox')"
+# Firefox by its own path: its name in /usr/bin is a link from the root's /.
+for _p in bin/aplay lib/firefox/firefox; do
+	[ -x "$SESROOT/usr/$_p" ] || skip "no $_p in $SESROOT (make rootfs \
+ROOTFS=$SESROOT ROOTFS_AGENT=$AGENT ROOTFS_EXTRA='alsa-utils firefox')"
 done
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
