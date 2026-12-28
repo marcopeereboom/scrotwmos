@@ -53,8 +53,20 @@ say "heard: $(/usr/local/bin/wavpeak "$W/mic.wav")"
 mkdir "$W/ff"
 echo 'user_pref("media.autoplay.default", 0);' > "$W/ff/user.js"
 echo '<audio autoplay src="mic.wav"></audio>' > "$W/mic.html"
-HOME=$W timeout 25 firefox --headless --no-remote --profile "$W/ff" \
-    "file://$W/mic.html" > "$W/ff.log" 2>&1
+HOME=$W timeout 90 firefox --headless --no-remote --profile "$W/ff" \
+    "file://$W/mic.html" > "$W/ff.log" 2>&1 &
+_p=$!
+# Its stream there, 60 s at most (a slow host); then the three seconds.
+_n=0
+until pactl list short sink-inputs 2> /dev/null | grep -q . ||
+    [ $_n -ge 300 ]; do
+	_n=$((_n + 1))
+	sleep 0.2
+done
+say "firefox plays: after $_n looks"
+sleep 8
+kill "$_p"
+wait "$_p"
 say "firefox: rc $?"
 tail -3 "$W/ff.log"
 
