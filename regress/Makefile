@@ -97,7 +97,7 @@ E2E_TESTS = $(B)/test_e2e
 # pixel-window hand-off, and the guest's cmdline, count and
 # module-list parsers, and the brk heap under the VMM's own
 # filter.  They run on every arch, including the ones with no VMM.
-VMM_TESTS = $(B)/test_virtqueue $(B)/test_vgpu $(B)/test_vgfx $(B)/test_vgfx_i915 $(B)/test_vgfx_vkr $(B)/test_vgfx_vkr_gfxvm $(B)/test_vcon $(B)/test_vmm_serial $(B)/test_vblk $(B)/test_vballoon $(B)/test_vnet $(B)/test_vgfx_trunk $(B)/test_gfxvm_agent $(B)/test_gfxvm_map $(B)/test_vfs_fuse $(B)/test_virtio_fs $(B)/test_acpi $(B)/test_pci $(B)/test_vrng $(B)/test_vsnd $(B)/test_mon_mix $(B)/test_mon_sound $(B)/test_sha256 $(B)/test_seccomp $(B)/test_vmm_fb $(B)/test_fb_cmdline $(B)/test_resolv $(B)/test_count $(B)/test_modules $(B)/test_osrelease $(B)/test_vmm_brk
+VMM_TESTS = $(B)/test_virtqueue $(B)/test_vgpu $(B)/test_vgfx $(B)/test_vgfx_i915 $(B)/test_vgfx_vkr $(B)/test_vgfx_vkr_gfxvm $(B)/test_vcon $(B)/test_vmm_serial $(B)/test_vblk $(B)/test_vballoon $(B)/test_vnet $(B)/test_vgfx_trunk $(B)/test_gfxvm_agent $(B)/test_gfxvm_map $(B)/test_vfs_fuse $(B)/test_virtio_fs $(B)/test_acpi $(B)/test_pci $(B)/test_vrng $(B)/test_vsnd $(B)/test_mon_mix $(B)/test_mon_card $(B)/test_mon_sound $(B)/test_sha256 $(B)/test_seccomp $(B)/test_vmm_fb $(B)/test_fb_cmdline $(B)/test_resolv $(B)/test_count $(B)/test_modules $(B)/test_osrelease $(B)/test_vmm_brk
 
 # The halt reaching a guest that never exits: /dev/kvm and the x86_64
 # backend, so only check-kernel builds it, and only there.
@@ -1374,6 +1374,14 @@ $(B)/test_mon_mix: test_mon_mix.c ../lib/libsession/mon_mix.c ../lib/libsession/
     ../lib/libsession/mon_mix.h ../vmm/snd_wire.h $(MKDEPS) | $(B)
 	$(cmd_cc)
 
+# The mixer and the controls on a fake card, its ioctls the test's.
+$(B)/test_mon_card: private cmd_cc = $(CC) $(CFLAGS) $(LDFLAGS) -pthread -Wl,--wrap=ioctl -o $@ test_mon_card.c ../lib/libsession/mon_mix.c ../lib/libsession/mix_ring.c ../lib/libsession/mon_sound.c tally.c $(COMPAT)
+$(B)/test_mon_card: test_mon_card.c ../lib/libsession/mon_mix.c ../lib/libsession/mon_sound.c \
+    ../lib/libsession/mix_ring.c ../lib/libsession/mix_ring.h \
+    ../lib/libsession/mon_mix.h ../lib/libsession/mon_sound.h \
+    ../vmm/snd_wire.h $(LIBCOMPAT) $(MKDEPS) | $(B)
+	$(cmd_cc)
+
 # The sound device on virtio-pci, on the bus, a fake KVM, the test
 # playing the guest's driver and the monitor's mixer (test_vsnd.c).
 VSND_SRCS = test_vsnd.c ../vmm/virtio_snd.c ../vmm/virtio_pci.c ../vmm/pci.c tally.c
@@ -2536,6 +2544,7 @@ SUITES = test_tally \
 	test_vrng \
 	test_vsnd \
 	test_mon_mix \
+	test_mon_card \
 	test_mon_sound \
 	test_vmm_serial \
 	test_sha256 \
@@ -3650,6 +3659,12 @@ $(OK)/test_vrng: $(B)/test_vrng | $(OK)
 $(OK)/test_mon_mix: $(B)/test_mon_mix | $(OK)
 	@echo "=== Running test_mon_mix ==="
 	@$(B)/test_mon_mix
+	@echo ""
+	@touch $@
+
+$(OK)/test_mon_card: $(B)/test_mon_card | $(OK)
+	@echo "=== Running test_mon_card ==="
+	@$(B)/test_mon_card
 	@echo ""
 	@touch $@
 

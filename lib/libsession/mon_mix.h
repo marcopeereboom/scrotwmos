@@ -23,8 +23,9 @@
  * container's, its FIFO (mix_add_stream); up to
  * MIX_SRC_MAX, by the session's slot.  The mixer adds the periods of
  * every source that is on, clips the sum, and writes it to the onboard
- * card's PCM with the kernel's own ioctls.  It gives each source one
- * credit for each period it takes.
+ * card's PCM with the kernel's own ioctls, the speaker's amps on first
+ * (sound_amps).  It gives each source one credit for each period it
+ * takes.
  *
  * A source that is off (yanked) has its periods taken and dropped on the
  * host's clock: no sample of it plays.  With no card, or the output off,
@@ -43,7 +44,8 @@
  * A source that sends a bad record, or more than its credits, is ended.
  * The mixer is a thread of the monitor's own: the monitor's loop can
  * wait seconds (an unlock's bcrypt, a disk's answer), and the card's
- * buffer is 40 ms.  The thread never blocks and never allocates.
+ * buffer is 40 ms, up to 160 ms for a card with no 10 ms period.  The
+ * thread never blocks and never allocates.
  */
 
 #include <sys/types.h>

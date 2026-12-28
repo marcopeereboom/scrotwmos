@@ -58,6 +58,27 @@
 #define SOUND_MICROPHONE	"Microphone"
 #define SOUND_CAPTURE_SWITCH	"Capture Switch"
 #define SOUND_CAPTURE_VOLUME	"Capture Volume"
+#define SOUND_AMP_CHANNELS	"RX Channel Select"
+
+/*
+ * The SoundWire speaker amps their driver starts muted (its mute, FU21
+ * or FU06, 1 in its register defaults): part, the machine driver's
+ * prefix, numbered an amp ("rt1316-1", "rt1316-2") or, one in its codec,
+ * bare; and sw, the switches after it.  An amp not here, or here and not
+ * on the card, is left as it is.  XXX: a cs42l43's speaker needs its
+ * inputs routed too, and is not here.
+ */
+#define SOUND_AMP_MAX		2	/* a side each */
+static const struct sound_amp {
+	const char	*part;
+	int		 numbered;
+	const char	*sw[2];
+} sound_amp[] = {
+	{ "rt1316", 1, { "DAC Switch", NULL } },
+	{ "rt1318", 1, { "DAC Switch", NULL } },
+	{ "rt1320", 1, { "OT23 L Switch", "OT23 R Switch" } },
+	{ "rt712", 0, { "OT23 L Switch", "OT23 R Switch" } },
+};
 
 static int	sound_switch(int, const struct snd_ctl_elem_id *, int);
 
@@ -155,6 +176,97 @@ sound_switch(int fd, const struct snd_ctl_elem_id *id, int on)
 	for (i = 0; i < info.count; i++)
 		v.value.integer.value[i] = on != 0;
 	return (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &v));
+}
+
+/* The enumerated control id to its item named item, every channel: 0, or -1. */
+static int
+sound_item(int fd, const struct snd_ctl_elem_id *id, const char *item)
+{
+	struct snd_ctl_elem_info	info;
+	struct snd_ctl_elem_value	v;
+	unsigned int			i, k = 0;
+
+	do {
+		memset(&info, 0, sizeof(info));
+		info.id = *id;
+		info.value.enumerated.item = k;
+		if (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_INFO, &info) != 0)
+			return (-1);
+		if (info.type != SNDRV_CTL_ELEM_TYPE_ENUMERATED ||
+		    info.count == 0 || info.count >
+		    sizeof(v.value.enumerated.item) /
+		    sizeof(v.value.enumerated.item[0]) ||
+		    k >= info.value.enumerated.items) {
+			errno = EINVAL;
+			return (-1);
+		}
+		k++;
+	} while (strncmp(info.value.enumerated.name, item,
+	    sizeof(info.value.enumerated.name)) != 0);
+	memset(&v, 0, sizeof(v));
+	v.id = *id;
+	for (i = 0; i < info.count; i++)
+		v.value.enumerated.item[i] = k - 1;
+	return (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &v));
+}
+
+/* The control ctl of a's amp n (from 1) on fd into *id: 0, or -1 (ENOENT). */
+static int
+sound_amp_ctl(int fd, const struct sound_amp *a, int n, const char *ctl,
+    struct snd_ctl_elem_id *id)
+{
+	char	name[sizeof(id->name)];
+
+	if (a->numbered)
+		(void)snprintf(name, sizeof(name), "%s-%d %s", a->part, n, ctl);
+	else
+		(void)snprintf(name, sizeof(name), "%s %s", a->part, ctl);
+	return (sound_ctl(fd, name, id));
+}
+
+int
+sound_amps(const char *devdir, int card)
+{
+	const struct sound_amp	*a;
+	struct snd_ctl_elem_id	 id;
+	char			 p[PATH_MAX];
+	size_t			 i, k;
+	int			 fd, n, on, pair, rv = 0;
+
+	if (snprintf(p, sizeof(p), "%s/snd/controlC%d", devdir, card) >=
+	    (int)sizeof(p) || (fd = open(p, O_RDWR | O_CLOEXEC |
+	    O_NOFOLLOW)) < 0)
+		return (-1);
+	for (i = 0; i < sizeof(sound_amp) / sizeof(sound_amp[0]); i++) {
+		a = &sound_amp[i];
+		pair = a->numbered && sound_amp_ctl(fd, a, SOUND_AMP_MAX,
+		    a->sw[0], &id) == 0;
+		for (n = 1; n <= (a->numbered ? SOUND_AMP_MAX : 1); n++) {
+			on = 0;
+			for (k = 0; k < 2 && a->sw[k] != NULL; k++) {
+				if (sound_amp_ctl(fd, a, n, a->sw[k], &id) != 0)
+					continue;
+				if (sound_switch(fd, &id, 1) != 0) {
+					warn("monitor: sound: card %d's %s",
+					    card, (const char *)id.name);
+					rv = -1;
+				} else
+					on = 1;
+			}
+			if (!on)
+				continue;
+			warnx("monitor: sound: card %d's amp %s %d on", card,
+			    a->part, n);
+			/* A pair: the first the left, the second the right. */
+			if (sound_amp_ctl(fd, a, n, SOUND_AMP_CHANNELS,
+			    &id) == 0 && sound_item(fd, &id, !pair ? "L,R" :
+			    n == 1 ? "L,L" : "R,R") != 0)
+				warn("monitor: sound: card %d's %s", card,
+				    (const char *)id.name);
+		}
+	}
+	(void)close(fd);
+	return (rv);
 }
 
 /*

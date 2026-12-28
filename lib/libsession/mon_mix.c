@@ -43,8 +43,14 @@
 
 #include <sound/asound.h>
 
-/* The PCM's buffer, in periods: 40 ms. */
+/*
+ * The PCM's buffer, in the card's periods.  A card's period is the
+ * mixer's, 10 ms, so its buffer 40 ms; a card that takes none so short
+ * (a DSP's burst is its floor) gets its shortest, up to the periods a VM
+ * holds, all a card can take of one at a time.
+ */
 #define MIX_PERIODS	4
+#define MIX_PERIOD_MAX	(SND_WINDOW * SND_PERIOD_FRAMES)
 
 struct mix_src {
 	int		fd;		/* -1: no source */
@@ -202,9 +208,71 @@ interval_one(struct snd_interval *i, unsigned int v)
 #define HWM(p, k)	(&(p)->masks[(k) - SNDRV_PCM_HW_PARAM_FIRST_MASK])
 #define HWI(p, k)	(&(p)->intervals[(k) - SNDRV_PCM_HW_PARAM_FIRST_INTERVAL])
 
+/* What the mixer asks of a card, in the order hw_ask sets it. */
+static const char *const	hw_asks[] = {
+	"interleaved access", "S16_LE", "2 channels", "48000 Hz",
+	"a period of 10 to 40 ms", "4 periods"
+};
+#define HW_ASKS	((int)(sizeof(hw_asks) / sizeof(hw_asks[0])))
+
+/* hw any the card has, but for the first n of hw_asks. */
+static void
+hw_ask(struct snd_pcm_hw_params *hw, int n)
+{
+	int	k;
+
+	memset(hw, 0, sizeof(*hw));
+	for (k = SNDRV_PCM_HW_PARAM_FIRST_MASK;
+	    k <= SNDRV_PCM_HW_PARAM_LAST_MASK; k++)
+		memset(HWM(hw, k), 0xff, sizeof(struct snd_mask));
+	for (k = SNDRV_PCM_HW_PARAM_FIRST_INTERVAL;
+	    k <= SNDRV_PCM_HW_PARAM_LAST_INTERVAL; k++)
+		HWI(hw, k)->max = UINT_MAX;
+	hw->rmask = ~0U;
+	if (n > 0)
+		mask_one(HWM(hw, SNDRV_PCM_HW_PARAM_ACCESS),
+		    SNDRV_PCM_ACCESS_RW_INTERLEAVED);
+	if (n > 1) {
+		mask_one(HWM(hw, SNDRV_PCM_HW_PARAM_FORMAT),
+		    SNDRV_PCM_FORMAT_S16_LE);
+		mask_one(HWM(hw, SNDRV_PCM_HW_PARAM_SUBFORMAT),
+		    SNDRV_PCM_SUBFORMAT_STD);
+	}
+	if (n > 2)
+		interval_one(HWI(hw, SNDRV_PCM_HW_PARAM_CHANNELS),
+		    SND_CHANNELS);
+	if (n > 3)
+		interval_one(HWI(hw, SNDRV_PCM_HW_PARAM_RATE), SND_RATE);
+	if (n > 4) {
+		interval_one(HWI(hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE),
+		    SND_PERIOD_FRAMES);
+		HWI(hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE)->max = MIX_PERIOD_MAX;
+	}
+	if (n > 5)
+		interval_one(HWI(hw, SNDRV_PCM_HW_PARAM_PERIODS), MIX_PERIODS);
+}
+
+/* The card on fd refused hw_asks whole: the first it has not, said. */
+static void
+hw_refused(int fd)
+{
+	struct snd_pcm_hw_params	hw;
+	int				n;
+
+	for (n = 1; n <= HW_ASKS; n++) {
+		hw_ask(&hw, n);
+		if (ioctl(fd, SNDRV_PCM_IOCTL_HW_REFINE, &hw) != 0) {
+			warnx("monitor: sound: card %d has no %s", mx.card,
+			    hw_asks[n - 1]);
+			return;
+		}
+	}
+}
+
 /*
  * The card's PCM, playback (dir 'p') or capture ('c'), open, set to the
- * one format, period and buffer, and prepared: its fd, or -1.
+ * one format, its period and buffer (MIX_PERIODS; the kernel picks the
+ * shortest period asked for), and prepared: its fd, or -1.
  */
 static int
 pcm_setup(char dir)
@@ -212,39 +280,33 @@ pcm_setup(char dir)
 	struct snd_pcm_hw_params	hw;
 	struct snd_pcm_sw_params	sw;
 	char				p[PATH_MAX];
+	unsigned int			period;
 	int				v = SNDRV_PCM_VERSION, k, fd = -1;
 
 	if (snprintf(p, sizeof(p), "%s/snd/pcmC%dD%d%c", mx.devdir, mx.card,
 	    sound_pcm(mx.devdir, mx.card, dir), dir) >= (int)sizeof(p) ||
-	    (fd = open(p, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)) < 0)
+	    (fd = open(p, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)) < 0 ||
+	    ioctl(fd, SNDRV_PCM_IOCTL_USER_PVERSION, &v) != 0)
 		goto bad;
-	memset(&hw, 0, sizeof(hw));
-	for (k = SNDRV_PCM_HW_PARAM_FIRST_MASK;
-	    k <= SNDRV_PCM_HW_PARAM_LAST_MASK; k++)
-		memset(HWM(&hw, k), 0xff, sizeof(struct snd_mask));
-	for (k = SNDRV_PCM_HW_PARAM_FIRST_INTERVAL;
-	    k <= SNDRV_PCM_HW_PARAM_LAST_INTERVAL; k++)
-		HWI(&hw, k)->max = UINT_MAX;
-	mask_one(HWM(&hw, SNDRV_PCM_HW_PARAM_ACCESS),
-	    SNDRV_PCM_ACCESS_RW_INTERLEAVED);
-	mask_one(HWM(&hw, SNDRV_PCM_HW_PARAM_FORMAT), SNDRV_PCM_FORMAT_S16_LE);
-	mask_one(HWM(&hw, SNDRV_PCM_HW_PARAM_SUBFORMAT),
-	    SNDRV_PCM_SUBFORMAT_STD);
-	interval_one(HWI(&hw, SNDRV_PCM_HW_PARAM_CHANNELS), SND_CHANNELS);
-	interval_one(HWI(&hw, SNDRV_PCM_HW_PARAM_RATE), SND_RATE);
-	interval_one(HWI(&hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE),
-	    SND_PERIOD_FRAMES);
-	interval_one(HWI(&hw, SNDRV_PCM_HW_PARAM_PERIODS), MIX_PERIODS);
-	hw.rmask = ~0U;
+	hw_ask(&hw, HW_ASKS);
+	if (ioctl(fd, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) != 0) {
+		k = errno;
+		if (dir == 'c' ? !mx.cap_refused : !mx.refused)
+			hw_refused(fd);
+		errno = k;
+		goto bad;
+	}
+	period = HWI(&hw, SNDRV_PCM_HW_PARAM_PERIOD_SIZE)->min;
+	if (period != SND_PERIOD_FRAMES)
+		warnx("monitor: sound: card %d's period is %u frames", mx.card,
+		    period);
 	memset(&sw, 0, sizeof(sw));
 	sw.avail_min = SND_PERIOD_FRAMES;
-	sw.start_threshold = dir == 'c' ? 1 : 2 * SND_PERIOD_FRAMES;
-	sw.stop_threshold = MIX_PERIODS * SND_PERIOD_FRAMES;
+	sw.start_threshold = dir == 'c' ? 1 : 2 * period;
+	sw.stop_threshold = MIX_PERIODS * period;
 	sw.period_step = 1;
 	sw.proto = SNDRV_PCM_VERSION;
-	if (ioctl(fd, SNDRV_PCM_IOCTL_USER_PVERSION, &v) != 0 ||
-	    ioctl(fd, SNDRV_PCM_IOCTL_HW_PARAMS, &hw) != 0 ||
-	    ioctl(fd, SNDRV_PCM_IOCTL_SW_PARAMS, &sw) != 0 ||
+	if (ioctl(fd, SNDRV_PCM_IOCTL_SW_PARAMS, &sw) != 0 ||
 	    ioctl(fd, SNDRV_PCM_IOCTL_PREPARE) != 0 ||
 	    (dir == 'c' && ioctl(fd, SNDRV_PCM_IOCTL_START) != 0))
 		goto bad;
@@ -257,10 +319,15 @@ bad:
 	return (-1);
 }
 
-/* The playback PCM open and prepared: 0, or -1 (said once a card). */
+/*
+ * The speaker's amps on, the playback PCM open and prepared: 0, or -1
+ * (said once a card).  An amp that stays off is said, and the PCM opens:
+ * a pair can have one that plays.
+ */
 static int
 pcm_open(void)
 {
+	(void)sound_amps(mx.devdir, mx.card);
 	if ((mx.pcm = pcm_setup('p')) >= 0) {
 		warnx("monitor: sound: card %d playing", mx.card);
 		return (0);

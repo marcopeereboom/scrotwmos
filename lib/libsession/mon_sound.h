@@ -59,4 +59,12 @@ int	sound_pcm(const char *devdir, int card, char dir);
  */
 int	sound_capture(const char *devdir, int card, int on);
 
+/*
+ * The speaker amps of card under devdir on: each SoundWire amp whose
+ * driver starts it muted (mon_sound.c's table), and of a pair one the
+ * left, one the right.  0, a card with none too, or -1 with one still
+ * off, said.  The volume and the mute stay the card's (sound_master).
+ */
+int	sound_amps(const char *devdir, int card);
+
 #endif
