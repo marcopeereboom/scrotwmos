@@ -21,7 +21,9 @@
  * keys_firmware_rec takes, or a pattern a driver declares; the sound
  * functions' subsystem ids; the families of Intel Wi-Fi, SOF and the
  * amps; the package each comes from; this
- * CPU's early microcode from /proc/cpuinfo's text.
+ * CPU's early microcode from /proc/cpuinfo's text; the list a pick was
+ * made of; and whole picks from a repository made here, the next one
+ * fetched only when that list is not the same.
  */
 
 #include "installer/firmware.h"
@@ -525,15 +527,158 @@ test_ucode(void)
 	    "ucode: another vendor, a torn number, nothing: none");
 }
 
+/* A plaintext of one record more than list's when list is not NULL. */
+static size_t
+mkpick(uint8_t *pt, size_t cap, const char *list)
+{
+	size_t	len = 0, last = 0;
+
+	if (keys_firmware_rec(pt, cap, &len, &last, KEYS_FIRMWARE_DIR
+	    "regulatory.db", (const uint8_t *)"db", 2) != 0 ||
+	    (list != NULL && keys_firmware_rec(pt, cap, &len, &last,
+	    KEYS_FIRMWARE_DIR FIRMWARE_LIST, (const uint8_t *)list,
+	    (uint32_t)strlen(list)) != 0))
+		errx(1, "mkpick");
+	return (len);
+}
+
+static void
+test_list(void)
+{
+	static const char *const	v1[] = { "a-1_1", "b-2_1" };
+	static const char *const	v2[] = { "a-1_1", "b-2_2" };
+	static const char		ss[2][FIRMWARE_SSID_LEN] = {
+					    "17aa38b4", "17aa38b5" };
+	char				n0[] = "x.bin", n1[] = "y.bin";
+	char				*names[] = { n0, n1 };
+	char				*l, *o[5];
+	uint8_t				pt[1024];
+	size_t				len, i;
+	int				diff = 1;
+
+	l = firmware_list(v1, 2, names, 2, ss, 1, "intel-ucode/06-a7-01");
+	o[0] = firmware_list(v2, 2, names, 2, ss, 1, "intel-ucode/06-a7-01");
+	o[1] = firmware_list(v1, 2, names, 1, ss, 1, "intel-ucode/06-a7-01");
+	o[2] = firmware_list(v1, 2, names, 2, ss, 2, "intel-ucode/06-a7-01");
+	o[3] = firmware_list(v1, 2, names, 2, ss, 1, "intel-ucode/06-a7-02");
+	o[4] = firmware_list(v1, 2, names, 2, ss, 1, NULL);
+	if (l == NULL)
+		errx(1, "firmware_list");
+	len = mkpick(pt, sizeof(pt), l);
+	tally_check(firmware_same(pt, len, l) == 1,
+	    "list: the same packages, files, sound ids, microcode: the same");
+	for (i = 0; i < 5; i++) {
+		if (o[i] == NULL || firmware_same(pt, len, o[i]))
+			diff = 0;
+		free(o[i]);
+	}
+	tally_check(diff, "list: a new version, another file, sound id or "
+	    "microcode, or none: not the same");
+	tally_check(firmware_same(pt, len - 1, l) == 0 &&
+	    firmware_same(pt, 0, l) == 0 &&
+	    firmware_same(pt, mkpick(pt, sizeof(pt), NULL), l) == 0,
+	    "list: a pick cut short, none, or one from before lists: not "
+	    "the same");
+	free(l);
+}
+
+/* sh -c cmd with $D the test's directory; exits when it fails. */
+static void
+sh(const char *cmd)
+{
+	if (system(cmd) != 0)
+		errx(1, "%s", cmd);
+}
+
+/*
+ * Whole picks, with the host's own xbps and no network: every package the
+ * test's table can ask for, on any host, in a repository made here.
+ */
+static void
+test_collect(void)
+{
+	char		 d[] = "/tmp/test_fw.XXXXXX", repo[64];
+	uint8_t		*a = NULL, *b = NULL, *c = NULL, *e = NULL, *g = NULL;
+	const uint8_t	*f;
+	size_t		 al = 0, bl = 0, cl = 0, el = 0, gl = 0, n = 0;
+
+	if (system("for c in xbps-create xbps-rindex xbps-install xbps-query; "
+	    "do command -v $c || exit 1; done > /dev/null 2>&1; "
+	    "[ -d /var/db/xbps/keys ]") != 0) {
+		tally_skip_note(5, "collect: no xbps here");
+		return;
+	}
+	if (mkdtemp(d) == NULL || setenv("D", d, 1) != 0)
+		err(1, "%s", d);
+	(void)snprintf(repo, sizeof(repo), "%s/r", d);
+	sh("set -e; mkdir -p $D/r/nonfree; cat > $D/mk <<'E'\n"
+	    "set -e\n"
+	    "# mk <package> <version> <its regulatory.db>: into its repository\n"
+	    "p=$D/p.$1; rm -rf $p; mkdir -p $p/usr/lib/firmware\n"
+	    "if [ $1 = wireless-regdb ]; then\n"
+	    "	echo $3 > $p/usr/lib/firmware/regulatory.db\n"
+	    "else echo x > $p/usr/lib/firmware/$1.x; fi\n"
+	    "r=$D/r; [ $1 != intel-ucode ] || r=$D/r/nonfree\n"
+	    "cd $r; xbps-create -q -A noarch -n $1-$2 -s t $p > /dev/null\n"
+	    "xbps-rindex -a $r/$1-$2.noarch.xbps > /dev/null\n"
+	    "E\n"
+	    "for p in wireless-regdb linux-firmware linux-firmware-intel "
+	    "linux-firmware-amd linux-firmware-network sof-firmware "
+	    "intel-ucode; do sh $D/mk $p 1_1 one; done");
+
+	tally_check(firmware_collect(repo, NULL, 0, &a, &al) == 0 &&
+	    a != NULL && keys_firmware_cpio(a, al, NULL, 0) != 0 &&
+	    (f = keys_firmware_find(a, al, KEYS_FIRMWARE_DIR "regulatory.db",
+	    &n)) != NULL && n == 4 && memcmp(f, "one\n", 4) == 0 &&
+	    keys_firmware_find(a, al, KEYS_FIRMWARE_DIR FIRMWARE_LIST, &n) !=
+	    NULL, "collect: the first pick, its file and its list in it");
+	/* The index stays and the packages go: a fetch would fail. */
+	sh("mkdir $D/away $D/away/nonfree; mv $D/r/*.xbps $D/away; "
+	    "mv $D/r/nonfree/*.xbps $D/away/nonfree");
+	tally_check(a != NULL && firmware_collect(repo, a, al, &b, &bl) == 0 &&
+	    b != NULL && bl == al && memcmp(a, b, al) == 0,
+	    "collect: nothing new: the pick the world has, no package read");
+	sh("mv $D/away/*.xbps $D/r; mv $D/away/nonfree/*.xbps $D/r/nonfree; "
+	    "sh $D/mk wireless-regdb 2_1 two");
+	tally_check(a != NULL && firmware_collect(repo, a, al, &c, &cl) == 0 &&
+	    c != NULL && (f = keys_firmware_find(c, cl, KEYS_FIRMWARE_DIR
+	    "regulatory.db", &n)) != NULL && n == 4 &&
+	    memcmp(f, "two\n", 4) == 0 &&
+	    firmware_collect(repo, c, cl, &e, &el) == 0 && el == cl,
+	    "collect: a new version of one package: fetched, then kept");
+	free(e);
+	e = NULL;
+	/* The microcode's package, any host's: its fetch fails. */
+	sh("rm $D/r/nonfree/*.xbps $D/r/linux-firmware-amd-*.xbps");
+	tally_check(firmware_collect(repo, NULL, 0, &e, &el) == 0 &&
+	    e != NULL && keys_firmware_find(e, el, KEYS_FIRMWARE_DIR
+	    "regulatory.db", &n) != NULL && keys_firmware_find(e, el,
+	    KEYS_FIRMWARE_DIR FIRMWARE_LIST, &n) == NULL,
+	    "collect: a package not fetched: no list, so the next one "
+	    "fetches again");
+	sh("rm -rf $D/r");
+	tally_check(c != NULL && firmware_collect(repo, c, cl, &g, &gl) == 0 &&
+	    g == NULL && gl == 0,
+	    "collect: no repository: none, as before, never the old as new");
+	free(a);
+	free(b);
+	free(c);
+	free(e);
+	free(g);
+	sh("rm -rf $D");
+}
+
 int
 main(void)
 {
-	tally_plan(29);
+	tally_plan(37);
 	test_names();
 	test_pkg();
 	test_ignored();
 	test_family();
 	test_sound();
 	test_ucode();
+	test_list();
+	test_collect();
 	return (tally_done());
 }

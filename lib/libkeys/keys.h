@@ -924,6 +924,12 @@ int	keys_firmware_rec(uint8_t *out, size_t cap, size_t *len,
  */
 size_t	keys_keymap_cpio(const uint8_t *km, size_t len, const char *layout,
 	    uint8_t *out, size_t outcap);
+/*
+ * The data of pt's record name, *dlen its length: into pt, or NULL when pt
+ * holds none, or a record runs past its end.
+ */
+const uint8_t	*keys_firmware_find(const uint8_t *pt, size_t len,
+	    const char *name, size_t *dlen);
 size_t	keys_firmware_cpio(const uint8_t *pt, size_t len, uint8_t *out,
 	    size_t outcap);
 void	keys_firmware_digest(const uint8_t *pt, size_t len,

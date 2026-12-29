@@ -1228,6 +1228,26 @@ keys_firmware_rec(uint8_t *out, size_t cap, size_t *len, size_t *last,
 	return (0);
 }
 
+const uint8_t *
+keys_firmware_find(const uint8_t *pt, size_t len, const char *name,
+    size_t *dlen)
+{
+	size_t	at, nl, dl, want = strlen(name);
+
+	if (len < KEYS_FIRMWARE_MAGIC_LEN ||
+	    memcmp(pt, KEYS_FIRMWARE_MAGIC, KEYS_FIRMWARE_MAGIC_LEN) != 0)
+		return (NULL);
+	for (at = KEYS_FIRMWARE_MAGIC_LEN; at < len; at += 2 + nl + 4 + dl) {
+		if (fw_rec_at(pt, len, at, &nl, &dl) != 0)
+			return (NULL);
+		if (nl == want && memcmp(pt + at + 2, name, nl) == 0) {
+			*dlen = dl;
+			return (pt + at + 2 + nl + 4);
+		}
+	}
+	return (NULL);
+}
+
 size_t
 keys_keymap_cpio(const uint8_t *km, size_t len, const char *layout,
     uint8_t *out, size_t outcap)

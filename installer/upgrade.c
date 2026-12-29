@@ -3205,29 +3205,40 @@ struct fw_in {
 	struct timespec	 stamp;
 };
 
-static int	firmware_pick(const char *, const char *, uint8_t **, size_t *);
+static int	firmware_pick(const char *, const char *, const uint8_t *, size_t,
+		    uint8_t **, size_t *);
 static int	firmware_said(const uint8_t *, size_t, int);
 
-/* The firmware's own blob under disk: 1 there with its digest dg, 0 not. */
+/*
+ * The firmware's own blob under disk, opened into b (the caller's to
+ * free): 1 there with its digest dg, 0 not.
+ */
+static int
+fw_blob_open(int espfd, const uint8_t *disk, const uint8_t *dg,
+    uint8_t fwm[KEYS_MASTER_LEN], struct upgrade_blob *b)
+{
+	uint8_t	got[KEYS_CONFIG_FW_LEN];
+
+	memset(b, 0, sizeof(*b));
+	keys_firmware_master(disk, dg, fwm);
+	if (keys_blob_name(fwm, KEYS_BLOB_FIRMWARE, NULL, b->name) != 0 ||
+	    faccessat(espfd, b->name, F_OK, AT_SYMLINK_NOFOLLOW) != 0 ||
+	    blob_open(espfd, fwm, KEYS_BLOB_FIRMWARE, NULL, UPGRADE_SLOTS,
+	    KEYS_FIRMWARE_MAX + KEYS_BLOB_OVERHEAD, b) != 0)
+		return (0);
+	keys_firmware_digest(b->pt, b->ptlen, got);
+	return (memcmp(got, dg, sizeof(got)) == 0);
+}
+
+/* The same, only asked. */
 static int
 fw_blob_there(int espfd, const uint8_t *disk, const uint8_t *dg,
     uint8_t fwm[KEYS_MASTER_LEN])
 {
 	struct upgrade_blob	b;
-	uint8_t			got[KEYS_CONFIG_FW_LEN];
 	int			there;
 
-	memset(&b, 0, sizeof(b));
-	keys_firmware_master(disk, dg, fwm);
-	if (keys_blob_name(fwm, KEYS_BLOB_FIRMWARE, NULL, b.name) != 0 ||
-	    faccessat(espfd, b.name, F_OK, AT_SYMLINK_NOFOLLOW) != 0)
-		return (0);
-	there = blob_open(espfd, fwm, KEYS_BLOB_FIRMWARE, NULL, UPGRADE_SLOTS,
-	    KEYS_FIRMWARE_MAX + KEYS_BLOB_OVERHEAD, &b) == 0;
-	if (there) {
-		keys_firmware_digest(b.pt, b.ptlen, got);
-		there = memcmp(got, dg, sizeof(got)) == 0;
-	}
+	there = fw_blob_open(espfd, disk, dg, fwm, &b);
 	blob_free(&b);
 	return (there);
 }
@@ -3296,7 +3307,8 @@ fw_reseal(int espfd, const struct fw_in *in, struct upgrade_keys *k,
 /*
  * The world in opens first: its credentials, its configs and its disk
  * key, so a wrong password is said before the fetch, not after it.  Then
- * the pick is fetched (a Ctrl-C there leaves nothing: the ESP is mounted
+ * the pick is made, the boot slot's own firmware again when nothing in it
+ * is new (firmware_collect), else fetched (a Ctrl-C there leaves nothing: the ESP is mounted
  * in a namespace of our own and nothing is written yet), and only then
  * are the signals held for the writes: the firmware's blob (unless there
  * already, a run cut short), then its configs (fw_reseal).  Every ESP
@@ -3307,7 +3319,7 @@ fw_reseal(int espfd, const struct fw_in *in, struct upgrade_keys *k,
 static int
 firmware_refresh(int espfd, struct fw_in *in, struct upgrade_keys *k)
 {
-	struct upgrade_blob	 cfg[UPGRADE_SLOTS], disk;
+	struct upgrade_blob	 cfg[UPGRADE_SLOTS], disk, has;
 	struct keys_config	 c[UPGRADE_SLOTS];
 	struct prov_sig		 sig;
 	struct timespec		 ts[2];
@@ -3316,6 +3328,7 @@ firmware_refresh(int espfd, struct fw_in *in, struct upgrade_keys *k)
 
 	memset(cfg, 0, sizeof(cfg));
 	memset(&disk, 0, sizeof(disk));
+	memset(&has, 0, sizeof(has));
 	memset(fwm, 0, sizeof(fwm));
 	if (world_open(espfd, in->user, in->pass, in->nslot, k) != 0 ||
 	    configs_open(espfd, k->master[UPGRADE_A], in->user, in->nslot,
@@ -3323,8 +3336,14 @@ firmware_refresh(int espfd, struct fw_in *in, struct upgrade_keys *k)
 		goto early;
 	if (disk_open(espfd, k->master[UPGRADE_A], "firmware", &disk) != 0)
 		goto early;
-	phase("swmtool: fetching the firmware for this machine");
-	if (firmware_pick(in->esp, in->repo, &in->fw, &in->fwlen) != 0 ||
+	phase("swmtool: checking the firmware for this machine");
+	there = c[UPGRADE_A].len[KEYS_CONFIG_FW] == KEYS_CONFIG_FW_LEN &&
+	    fw_blob_open(espfd, disk.pt, c[UPGRADE_A].f[KEYS_CONFIG_FW], fwm,
+	    &has);
+	s = firmware_pick(in->esp, in->repo, there ? has.pt : NULL,
+	    has.ptlen, &in->fw, &in->fwlen);
+	blob_free(&has);
+	if (s != 0 ||
 	    (s = firmware_said(in->fw, in->fwlen, 1)) < 0)
 		goto early;
 	if (s == 0) {
@@ -3432,18 +3451,20 @@ firmware_usage(const char *sub)
 /*
  * The pick: this machine's, fetched from repo, or on a loop ESP a test's
  * plaintext (SWM_FIRMWARE, as install takes it: a qemu guest's devices
- * want none).  NULL with *len 0: none.  -1 on no memory or a test file
+ * want none).  have (NULL none), the world's, is the pick when nothing in
+ * it is new.  NULL with *len 0: none.  -1 on no memory or a test file
  * that does not read.
  */
 static int
-firmware_pick(const char *esp, const char *repo, uint8_t **fw, size_t *len)
+firmware_pick(const char *esp, const char *repo, const uint8_t *have,
+    size_t havelen, uint8_t **fw, size_t *len)
 {
 	const char	*plain = NULL;
 
 	if (esp != NULL)
 		plain = hook(esp, "SWM_FIRMWARE", NULL, "firmware is");
 	if (plain == NULL)
-		return (firmware_collect(repo, fw, len));
+		return (firmware_collect(repo, have, havelen, fw, len));
 	if ((*fw = provision_read(AT_FDCWD, plain, "test's firmware",
 	    KEYS_FIRMWARE_MAGIC_LEN, KEYS_FIRMWARE_MAX, len)) == NULL)
 		return (-1);
@@ -3528,7 +3549,7 @@ cmd_firmware(int argc, char **argv)
 	    "and mounts ESP" : "it fetches into own root") != 0)
 		return (1);
 	if (!refresh) {
-		if (firmware_pick(NULL, a.repo, &fw, &fwlen) != 0)
+		if (firmware_pick(NULL, a.repo, NULL, 0, &fw, &fwlen) != 0)
 			goto out;
 		rc = -firmware_said(fw, fwlen, 0);
 		goto out;

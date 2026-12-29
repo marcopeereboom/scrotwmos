@@ -833,7 +833,8 @@ An image from before pins gets its first pin the same way.
 swmdata is opened with slot A's and closed after, done or not.
 Then the world takes this machine's firmware again, as
 .Cm firmware refresh
-gives it: written only when the firmware the machine needs changed.
+gives it: downloaded and written only when a firmware package has a new
+version or the machine needs other files.
 With no network, the update is still done, and it says to run
 .Cm firmware refresh
 later.
@@ -1158,6 +1159,8 @@ Nothing is written.
 .Xc
 Fetch the firmware again and give it to one world, whose usernames and
 passwords it asks for.
+When the repository has no new version and the machine needs the same
+files, nothing is downloaded or written.
 The new firmware goes on the boot partition beside the old, and only
 that world's slots take it, from their next boot.
 Refresh each world that needs it.

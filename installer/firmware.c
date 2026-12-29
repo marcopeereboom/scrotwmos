@@ -42,6 +42,13 @@
 #define FW_SRC		"usr/lib/firmware/"
 #define FW_KEYS		"/var/db/xbps/keys"
 #define FW_CPUINFO_MAX	(1024 * 1024)
+#define FW_PKGVER_MAX	256
+/*
+ * The way firmware_collect picks files from the packages: a change there
+ * that takes other files from the same ones is another number here, or a
+ * world keeps the files of the old way.
+ */
+#define FW_PICK_WAY	"pick 1"
 #define FW_MODALIAS_MAX	4096		/* sysfs's page */
 #define FW_FAMILY_MAX	512		/* a box's families' files, all told */
 
@@ -985,8 +992,110 @@ fw_wanted(char **names, int *net)
 	    FIRMWARE_NAMES_MAX));
 }
 
+char *
+firmware_list(const char *const *vers, int nv, char *const *names, int n,
+    const char (*ssid)[FIRMWARE_SSID_LEN], int nssid, const char *ucode)
+{
+	char	*buf = NULL;
+	size_t	 len = 0;
+	FILE	*f;
+	int	 i, bad;
+
+	if ((f = open_memstream(&buf, &len)) == NULL)
+		return (NULL);
+	(void)fprintf(f, "%s\n", FW_PICK_WAY);
+	for (i = 0; i < nv; i++)
+		(void)fprintf(f, "package %s\n", vers[i]);
+	for (i = 0; i < n; i++)
+		(void)fprintf(f, "file %s\n", names[i]);
+	for (i = 0; i < nssid; i++)
+		(void)fprintf(f, "sound %s\n", ssid[i]);
+	if (ucode != NULL)
+		(void)fprintf(f, "microcode %s\n", ucode);
+	bad = ferror(f);
+	if (fclose(f) != 0 || bad) {
+		free(buf);
+		return (NULL);
+	}
+	return (buf);
+}
+
 int
-firmware_collect(const char *repo, uint8_t **out, size_t *len)
+firmware_same(const uint8_t *pt, size_t len, const char *list)
+{
+	const uint8_t	*d;
+	size_t		 dl;
+
+	d = keys_firmware_find(pt, len, KEYS_FIRMWARE_DIR FIRMWARE_LIST, &dl);
+	return (d != NULL && dl == strlen(list) && memcmp(d, list, dl) == 0);
+}
+
+/* pkg's repository: Void ships the Intel microcode from its nonfree one. */
+static const char *
+fw_repo(const char *pkg, const char *repo, const char *nonfree)
+{
+	return (strcmp(pkg, "intel-ucode") == 0 ? nonfree : repo);
+}
+
+/*
+ * Each of the np packages as its repository has it now, by the index
+ * alone, fetched into root: ver[i], malloc'd.  0, or -1 when one is not
+ * known (no network, or no such package).
+ */
+static int
+fw_versions(const char *root, const char *repo, const char *nonfree,
+    const char *const *pkgs, int np, char **ver)
+{
+	const char	*sync[] = { "xbps-install", "-S", "-r", root, "-R",
+			    repo, "-R", nonfree, NULL };
+	char		 path[PATH_MAX], from[PATH_MAX];
+	size_t		 l;
+	int		 i;
+
+	if (snprintf(path, sizeof(path), "%s/pkgver", root) >=
+	    (int)sizeof(path) ||
+	    run_tool("fetch package index", sync, NULL) != 0)
+		return (-1);
+	for (i = 0; i < np; i++) {
+		const char	*argv[] = { "xbps-query", "-r", root, "-i",
+				    from, "-p", "pkgver", pkgs[i], NULL };
+
+		if (snprintf(from, sizeof(from), "--repository=%s",
+		    fw_repo(pkgs[i], repo, nonfree)) >= (int)sizeof(from) ||
+		    run_tool_out("find firmware package", argv, NULL,
+		    path) != 0 ||
+		    (ver[i] = slurp(path, FW_PKGVER_MAX)) == NULL)
+			return (-1);
+		/* <package>-<version>_<revision>, a line, whole. */
+		l = strcspn(ver[i], "\n");
+		if (ver[i][l] != '\n' || ver[i][l + 1] != '\0' ||
+		    strncmp(ver[i], pkgs[i], strlen(pkgs[i])) != 0 ||
+		    ver[i][strlen(pkgs[i])] != '-')
+			return (-1);
+		ver[i][l] = '\0';
+	}
+	return (0);
+}
+
+/* list as a file among root's firmware, for fw_find.  0, or -1. */
+static int
+fw_list_lay(int rootfd, const char *list)
+{
+	size_t	l = strlen(list);
+	int	fd, rc;
+
+	if ((fd = openat_beneath(rootfd, FW_SRC FIRMWARE_LIST, O_WRONLY |
+	    O_CREAT | O_EXCL, 0600, 0)) < 0)
+		return (-1);
+	rc = write(fd, list, l) == (ssize_t)l ? 0 : -1;
+	if (close(fd) != 0)
+		rc = -1;
+	return (rc);
+}
+
+int
+firmware_collect(const char *repo, const uint8_t *have, size_t havelen,
+    uint8_t **out, size_t *len)
 {
 	int		 net[FIRMWARE_NAMES_MAX];
 	char		*names[FIRMWARE_NAMES_MAX], *cpu, root[] =
@@ -1002,6 +1111,7 @@ firmware_collect(const char *repo, uint8_t **out, size_t *len)
 	int		 n, np = 0, j, rc = 0, made = 0, rootfd = -1, nk;
 	char		 ssid[FIRMWARE_SSIDS_MAX][FIRMWARE_SSID_LEN];
 	int		 nssid, pass, fam;
+	char		*ver[FIRMWARE_NAMES_MAX + 1] = { NULL }, *list = NULL;
 
 	*out = NULL;
 	*len = 0;
@@ -1029,7 +1139,6 @@ firmware_collect(const char *repo, uint8_t **out, size_t *len)
 		if (p != NULL)
 			pkgs[np++] = p;
 	}
-	/* Void ships the Intel microcode from its nonfree repository. */
 	if (snprintf(nonfree, sizeof(nonfree), "%.*s/nonfree",
 	    (int)(strlen(repo) - (repo[strlen(repo) - 1] == '/')), repo) >=
 	    (int)sizeof(nonfree)) {
@@ -1055,16 +1164,38 @@ firmware_collect(const char *repo, uint8_t **out, size_t *len)
 	/* No package a wanted one pulls that this box does not want. */
 	if (fw_xbpsd(root, pkgs, np) != 0)
 		goto done;
-	/* One package at a time: one not there costs its own files alone. */
 	nk = fw_nkeys(root);
+	/* What the pick would be made of: have's own, and have is it. */
+	if (fw_versions(root, repo, nonfree, pkgs, np, ver) == 0 &&
+	    (list = firmware_list((const char *const *)ver, np, names, n,
+	    (const char (*)[FIRMWARE_SSID_LEN])ssid, nssid,
+	    upkg != NULL ? ufile : NULL)) == NULL) {
+		rc = -1;
+		goto done;
+	}
+	if (list != NULL && have != NULL && firmware_same(have, havelen,
+	    list)) {
+		if ((*out = malloc(havelen)) == NULL) {
+			rc = -1;
+			goto done;
+		}
+		memcpy(*out, have, havelen);
+		*len = havelen;
+		printf("firmware: no new version: not downloaded\n");
+		goto done;
+	}
+	/* One package at a time: one not there costs its own files alone. */
 	for (i = 0; i < (size_t)np; i++) {
 		const char	*argv[] = { "xbps-install", "-S", "-y", "-r",
-				    root, "-R", strcmp(pkgs[i], "intel-ucode") ==
-				    0 ? nonfree : repo, "-c", cache, pkgs[i],
-				    NULL };
+				    root, "-R", fw_repo(pkgs[i], repo, nonfree),
+				    "-c", cache, pkgs[i], NULL };
 
-		if (run_tool("fetch firmware package", argv, NULL) != 0)
+		if (run_tool("fetch firmware package", argv, NULL) != 0) {
 			warnx("firmware: %s: not fetched", pkgs[i]);
+			/* Not whole: no list, so the next one fetches again. */
+			free(list);
+			list = NULL;
+		}
 	}
 	if ((rootfd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC)) < 0 ||
 	    faccessat(rootfd, "bin/sh", F_OK, AT_SYMLINK_NOFOLLOW) == 0 ||
@@ -1075,8 +1206,11 @@ firmware_collect(const char *repo, uint8_t **out, size_t *len)
 		goto done;
 	}
 
-	/* Twice: a network card's files are laid again for the net VM. */
-	if ((files = calloc(2 * ((size_t)n + FW_FAMILY_MAX + 1),
+	/*
+	 * The names' files, the microcode and the list; twice, as a network
+	 * card's files are laid again for the net VM.
+	 */
+	if ((files = calloc(2 * ((size_t)n + FW_FAMILY_MAX + 2),
 	    sizeof(*files))) == NULL) {
 		rc = -1;
 		goto done;
@@ -1128,6 +1262,15 @@ firmware_collect(const char *repo, uint8_t **out, size_t *len)
 			nf++;
 		else
 			warnx("firmware: no microcode %s in %s", ufile, upkg);
+	}
+	if (nf > 0 && list != NULL) {
+		if (fw_list_lay(rootfd, list) == 0 && fw_find(rootfd,
+		    FIRMWARE_LIST, KEYS_FIRMWARE_DIR FIRMWARE_LIST,
+		    &files[nf]) == 0)
+			nf++;
+		else
+			warnx("firmware: its list is not laid down: the next "
+			    "update downloads it again");
 	}
 	qsort(files, nf, sizeof(files[0]), fw_cmp);
 	/* A family's file may be a declared name too, or both x and x.zst. */
@@ -1194,6 +1337,9 @@ done:
 		(void)run_tool("remove firmware's scratch root", rm, NULL);
 	for (j = 0; j < n; j++)
 		free(names[j]);
+	for (j = 0; j < np; j++)
+		free(ver[j]);
+	free(list);
 	if (rc == 0 && *out == NULL)
 		log_only("firmware: none laid down\n");
 	return (rc);

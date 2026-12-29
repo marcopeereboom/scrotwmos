@@ -116,12 +116,32 @@ int		 firmware_ucode(const char *cpuinfo, const char **pkg,
 		    char *file, size_t filelen, const char **rec);
 
 /*
+ * What a pick was made of, a line each: the way it was picked
+ * (FW_PICK_WAY), each package as the repo has it (name-version_revision),
+ * each name wanted, each sound subsystem id and the microcode's file.
+ * Two picks of one list are the same files, so the list goes into the pick
+ * as a record of its own, FIRMWARE_LIST, and tells the next one.
+ * malloc'd, or NULL on no memory.
+ */
+#define FIRMWARE_LIST	"swm-pick"
+char		*firmware_list(const char *const *vers, int nv,
+		    char *const *names, int n,
+		    const char (*ssid)[FIRMWARE_SSID_LEN], int nssid,
+		    const char *ucode);
+/* Whether pt, a pick's plaintext, was made of list, 1 or 0. */
+int		 firmware_same(const uint8_t *pt, size_t len,
+		    const char *list);
+
+/*
  * The whole pick, from this machine's devices and CPU, fetched from repo:
  * *out (malloc'd) and *len, keys_firmware_rec's plaintext; none at all is
- * 0 with *out NULL.  What it cannot fetch or find it says, and goes on
- * without: a box with no firmware still installs.  -1 only on no memory.
+ * 0 with *out NULL.  have (NULL none) is the pick the world has: when the
+ * repo's index says it would be picked the same, *out is a copy of it and
+ * no package is fetched (the network cards' alone is 458 MB).  What it
+ * cannot fetch or find it says, and goes on without: a box with no
+ * firmware still installs.  -1 only on no memory.
  */
-int		 firmware_collect(const char *repo, uint8_t **out,
-		    size_t *len);
+int		 firmware_collect(const char *repo, const uint8_t *have,
+		    size_t havelen, uint8_t **out, size_t *len);
 
 #endif /* _FIRMWARE_H_ */

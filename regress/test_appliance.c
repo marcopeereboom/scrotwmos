@@ -8500,6 +8500,96 @@ fw_is(const char *espdev, const char *efi, const char *user,
 }
 
 /*
+ * swmtool firmware refresh with no ready-made firmware: this host's own
+ * microcode picked from a repository made here, every package any host
+ * asks for in it.  marco's slots take it; then the packages go and the
+ * index stays: nothing is new, so none is fetched, nothing is written and
+ * the world keeps what it has.  Then the microcode's package a new
+ * version: fetched, and taken.
+ */
+static void
+firmware_new(char *espdev, const char *efi)
+{
+	char	 pf[600], repo[600], cmd[2048], *fv[10], opt[] = "--repo";
+	uint8_t	 d1[KEYS_CONFIG_FW_LEN], d2[KEYS_CONFIG_FW_LEN];
+	int	 ok, n1;
+
+	TEST("swmtool firmware refresh: fetched only when it is new");
+	if (system("command -v xbps-create > /dev/null 2>&1 && "
+	    "command -v xbps-rindex > /dev/null 2>&1 && "
+	    "[ -d /var/db/xbps/keys ]") != 0) {
+		SKIPM("no xbps here");
+		return;
+	}
+	at("fwrepo", repo, sizeof(repo));
+	at("pwfw", pf, sizeof(pf));
+	puts_to(pf, "marco banana12\nmarcob cherry12\n", 0600);
+	/* mk <repository> <version>: every package, at that version. */
+	(void)snprintf(cmd, sizeof(cmd), "set -e; R='%s'; "
+	    "mkdir -p $R/nonfree; cat > $R.sh <<'E'\n"
+	    "set -e\n"
+	    "for p in wireless-regdb linux-firmware linux-firmware-intel "
+	    "linux-firmware-amd linux-firmware-network linux-firmware-nvidia "
+	    "linux-firmware-broadcom sof-firmware intel-ucode; do\n"
+	    "	r=$1; d=$1.p/$p; f=usr/lib/firmware\n"
+	    "	u=$(awk -F: -v p=$p '/^cpu family/ { f = $2 }\n"
+	    "	    /^model\t/ { m = $2 }\n"
+	    "	    /^stepping/ { if (p == \"intel-ucode\") printf \"%%s/"
+	    "%%02x-%%02x-%%02x\", p, f, m, $2; else printf "
+	    "\"amd-ucode/microcode_amd_fam%%02xh.bin\", f; exit }' "
+	    "/proc/cpuinfo)\n"
+	    "	mkdir -p $d/$f; echo $p > $d/$f/$p.x\n"
+	    "	case $p in intel-ucode) r=$1/nonfree ;;\n"
+	    "	linux-firmware-amd) ;; *) u= ;; esac\n"
+	    "	[ -z \"$u\" ] || { mkdir -p $d/$f/${u%%/*}; "
+	    "echo $2 > $d/$f/$u; }\n"
+	    "	(cd $r && xbps-create -q -A noarch -n $p-$2 -s t $d && "
+	    "xbps-rindex -a $r/$p-$2.noarch.xbps) > /dev/null\n"
+	    "done\n"
+	    "E\n"
+	    "sh $R.sh $R 1_1", repo);
+	if (system(cmd) != 0) {
+		FAILM("no repository made");
+		return;
+	}
+	fv[0] = swmtool;
+	fv[1] = w_firmware;
+	fv[2] = w_refresh;
+	fv[3] = opt;
+	fv[4] = repo;
+	fv[5] = w_passwords;
+	fv[6] = pf;
+	fv[7] = w_esp;
+	fv[8] = espdev;
+	fv[9] = NULL;
+	ok = run_log("lfn1", NULL, NULL, fv) == 0 &&
+	    logged("lfn1", "takes new firmware from next boot") &&
+	    fw_of(espdev, efi, "marco", "banana12", d1) == 1 &&
+	    fw_is(espdev, efi, "marcob", "cherry12", d1) &&
+	    fw_blob_opens(espdev, efi, "marco", "banana12", d1) == 1;
+	n1 = esp_files(espdev, efi);
+	(void)snprintf(cmd, sizeof(cmd), "R='%s'; mkdir -p $R.a/nonfree && "
+	    "mv $R/*.xbps $R.a && mv $R/nonfree/*.xbps $R.a/nonfree", repo);
+	ok = ok && system(cmd) == 0 && run_log("lfn2", NULL, NULL, fv) == 0 &&
+	    logged("lfn2", "no new version: not downloaded") &&
+	    logged("lfn2", "takes it already: nothing written") &&
+	    fw_is(espdev, efi, "marco", "banana12", d1) &&
+	    esp_files(espdev, efi) == n1;
+	(void)snprintf(cmd, sizeof(cmd), "R='%s'; mv $R.a/*.xbps $R && "
+	    "mv $R.a/nonfree/*.xbps $R/nonfree && sh $R.sh $R 2_1", repo);
+	ok = ok && system(cmd) == 0 && run_log("lfn3", NULL, NULL, fv) == 0 &&
+	    !logged_quiet("lfn3", "not downloaded") &&
+	    logged("lfn3", "takes new firmware from next boot") &&
+	    fw_of(espdev, efi, "marco", "banana12", d2) == 1 &&
+	    memcmp(d1, d2, sizeof(d1)) != 0 &&
+	    fw_is(espdev, efi, "marcob", "cherry12", d2);
+	if (ok && !mounted_under(efi))
+		PASS();
+	else
+		FAILM("fetched with nothing new, or a new version not taken");
+}
+
+/*
  * swmtool firmware refresh on the install's ESP, the firmware a test's
  * (SWM_FIRMWARE): A/B's configs take d2, its blob one file more beside
  * the install's; rescue and the decoy keep the install's, whose blob still
@@ -8570,6 +8660,7 @@ firmware_legs(char *espdev, const char *efi)
 		PASS();
 	else
 		FAILM("a world's firmware is wrong, or another world's moved");
+	firmware_new(espdev, efi);
 }
 
 /* The mapping whose node is node, and only it, removed; the node too. */
