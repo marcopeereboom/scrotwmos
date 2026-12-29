@@ -70,8 +70,10 @@ int	sound_pcm(const char *devdir, int card, char dir);
 
 /*
  * The capture switch of card under devdir on (the microphone heard) or
- * off: 0, or -1 with errno (ENOENT: the card has none).  Its volume is
- * the settings' (mon_sound_apply).
+ * off: 0, or -1 with errno (ENOENT: the card has none).  A SoundWire
+ * card's is its microphone codec's (mon_sound.c's table), set to record
+ * from its microphones first.  Its volume is the settings'
+ * (mon_sound_apply).
  */
 int	sound_capture(const char *devdir, int card, int on);
 

@@ -1481,7 +1481,7 @@ int	keys_world_open(const uint8_t *in, size_t len,
 /* The onboard sound's volume: n - 1 percent, 0 to 100; not set, 60. */
 #define KEYS_SET_VOLUME_MAX	101
 #define KEYS_SET_VOLUME_DEFAULT	61
-/* The microphone's: n - 1 percent of 0 dB, 0 to 100; not set, 100. */
+/* The microphone's: n - 1 percent of its full level; not set, 100. */
 #define KEYS_SET_MIC_DEFAULT	101
 #define KEYS_ZONE_LEN		32	/* ZONE_NAME_LEN, zone.h */
 struct keys_settings {

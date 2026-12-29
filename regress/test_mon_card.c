@@ -22,6 +22,8 @@
  *   amps   a pair of rt1316: both on, the first left, the second right;
  *          one alone, both channels; a rt712's own; an unmuted card's
  *          controls never written
+ *   mic    a rt713-dmic: its input, then its switch, on every channel;
+ *          off again; its volume at 18 dB; an HD Audio card's own at 0 dB
  *   open   the mixer turns the amps on before it opens the PCM; a
  *          period of 10 ms where the card has it, its shortest where it
  *          has not; a rate it has not, refused
@@ -30,7 +32,8 @@
  *   tone   the test tone: left, right, then silence to the close; one
  *          after a refusal opens the card again; no card, none
  *
- * It does not show that a real amp plays.
+ * It does not show that a real amp plays, or that a real microphone
+ * hears.
  */
 
 #include "lib/libcompat/strl.h"
@@ -57,6 +60,7 @@
 #include <unistd.h>
 
 #include <sound/asound.h>
+#include <sound/tlv.h>
 
 int	__real_ioctl(int, unsigned long, ...);
 int	__wrap_ioctl(int, unsigned long, ...);
@@ -67,13 +71,16 @@ struct ctl {
 	const char	*name;
 	int		 count;		/* channels */
 	const char	*item[4];	/* an enumeration's, else a switch */
-	long		 v[2];
+	long		 v[4];
 	int		 writes;
+	long		 max;		/* a volume's top, else 0 */
+	int		 at;		/* of all writes, its last one */
 };
 
 static pthread_mutex_t	mtx = PTHREAD_MUTEX_INITIALIZER;
 static struct ctl	*ctls;
 static size_t		 nctls;
+static int		 writes;
 static struct {
 	unsigned int	period_min, rate;	/* the card's limits */
 	unsigned int	period, buffer;		/* as set */
@@ -139,6 +146,12 @@ ctl_info(struct snd_ctl_elem_info *f)
 	if (c == NULL)
 		return (refuse(ENOENT));
 	f->count = (unsigned int)c->count;
+	if (c->max != 0) {
+		f->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
+		f->value.integer.min = 0;
+		f->value.integer.max = c->max;
+		return (0);
+	}
 	if (c->item[0] == NULL) {
 		f->type = SNDRV_CTL_ELEM_TYPE_BOOLEAN;
 		return (0);
@@ -168,6 +181,21 @@ ctl_write(const struct snd_ctl_elem_value *v)
 		    (long)v->value.enumerated.item[i] :
 		    v->value.integer.value[i];
 	c->writes++;
+	c->at = ++writes;
+	return (0);
+}
+
+/* A volume's scale: -17.25 dB at 0, 0.75 dB a step, as a rt713-dmic's. */
+static int
+ctl_tlv(struct snd_ctl_tlv *t)
+{
+	if (t->numid < 1 || t->numid > nctls || ctls[t->numid - 1].max == 0 ||
+	    t->length < 4 * sizeof(t->tlv[0]))
+		return (refuse(ENXIO));
+	t->tlv[0] = SNDRV_CTL_TLVT_DB_SCALE;
+	t->tlv[1] = 2 * sizeof(t->tlv[0]);
+	t->tlv[2] = (unsigned int)-1725;
+	t->tlv[3] = 75;
 	return (0);
 }
 
@@ -258,6 +286,9 @@ __wrap_ioctl(int fd, unsigned long req, ...)
 		break;
 	case SNDRV_CTL_IOCTL_ELEM_WRITE:
 		rv = ctl_write(arg);
+		break;
+	case SNDRV_CTL_IOCTL_TLV_READ:
+		rv = ctl_tlv(arg);
 		break;
 	case SNDRV_CTL_IOCTL_PCM_NEXT_DEVICE:
 		*(int *)arg = -1;	/* sound_pcm's device 0 */
@@ -404,6 +435,40 @@ node(const char *name, int make)
 	return (close(fd));
 }
 
+/* Every channel of c is v: 1, or 0. */
+static int
+all(const struct ctl *c, long v)
+{
+	int	i;
+
+	for (i = 0; i < c->count; i++)
+		if (c->v[i] != v)
+			return (0);
+	return (c->writes > 0);
+}
+
+/* The card's volumes as the settings say, by a sysfs of its own. */
+static int
+applied(void)
+{
+	struct keys_settings	s;
+	char			cmd[512], sys[64];
+	int			card;
+
+	(void)snprintf(sys, sizeof(sys), "%s/sys", dir);
+	(void)snprintf(cmd, sizeof(cmd), "cd %s && d=sys/bus/pci/devices/"
+	    "0000:00:1f.3/sof_sdw/sound/card0 && mkdir -p $d sys/class/sound "
+	    "&& ln -s ../../../$d sys/class/sound/card0", dir);
+	if (system(cmd) != 0)
+		errx(1, "%s", cmd);
+	memset(&s, 0, sizeof(s));
+	card = mon_sound_apply(sys, dir, "0000:00:1f.3", &s);
+	(void)snprintf(cmd, sizeof(cmd), "rm -r %s", sys);
+	if (system(cmd) != 0)
+		errx(1, "%s", cmd);
+	return (card);
+}
+
 #define MIX_LONG	(SND_WINDOW * SND_PERIOD_FRAMES)	/* a period */
 #define N(a)	(sizeof(a) / sizeof((a)[0]))
 #define SELECT	{ "L,R", "L,L", "R,R", NULL }
@@ -412,29 +477,44 @@ int
 main(void)
 {
 	struct ctl	two[] = {
-		{ "Speaker Switch", 1, { NULL }, { 0, 0 }, 0 },
-		{ "rt1316-1 RX Channel Select", 1, SELECT, { 0, 0 }, 0 },
-		{ "rt1316-1 DAC Switch", 2, { NULL }, { 0, 0 }, 0 },
-		{ "rt1316-2 RX Channel Select", 1, SELECT, { 0, 0 }, 0 },
-		{ "rt1316-2 DAC Switch", 2, { NULL }, { 0, 0 }, 0 },
+		{ .name = "Speaker Switch", .count = 1 },
+		{ .name = "rt1316-1 RX Channel Select", .count = 1,
+		    .item = SELECT },
+		{ .name = "rt1316-1 DAC Switch", .count = 2 },
+		{ .name = "rt1316-2 RX Channel Select", .count = 1,
+		    .item = SELECT },
+		{ .name = "rt1316-2 DAC Switch", .count = 2 },
 	};
 	struct ctl	one[] = {
-		{ "rt1316-1 RX Channel Select", 1, SELECT, { 2, 0 }, 0 },
-		{ "rt1316-1 DAC Switch", 2, { NULL }, { 0, 0 }, 0 },
+		{ .name = "rt1316-1 RX Channel Select", .count = 1,
+		    .item = SELECT, .v = { 2, 0 } },
+		{ .name = "rt1316-1 DAC Switch", .count = 2 },
 	};
 	struct ctl	codec[] = {
-		{ "rt712 OT23 L Switch", 1, { NULL }, { 0, 0 }, 0 },
-		{ "rt712 OT23 R Switch", 1, { NULL }, { 0, 0 }, 0 },
+		{ .name = "rt712 OT23 L Switch", .count = 1 },
+		{ .name = "rt712 OT23 R Switch", .count = 1 },
 	};
 	struct ctl	hda[] = {
-		{ "Master Playback Switch", 1, { NULL }, { 0, 0 }, 0 },
-		{ "Speaker Playback Switch", 2, { NULL }, { 0, 0 }, 0 },
+		{ .name = "Master Playback Switch", .count = 1 },
+		{ .name = "Speaker Playback Switch", .count = 2 },
+	};
+	struct ctl	mic[] = {
+		{ .name = "rt713 FU0F Capture Switch", .count = 2 },
+		{ .name = "rt713-dmic FU1E Capture Switch", .count = 4 },
+		{ .name = "rt713-dmic FU1E Capture Volume", .count = 4,
+		    .max = 63 },
+		{ .name = "rt713-dmic ADC 25 Mux", .count = 1,
+		    .item = { "DMIC2", "DMIC1", NULL } },
+	};
+	struct ctl	hdamic[] = {
+		{ .name = "Capture Switch", .count = 2 },
+		{ .name = "Capture Volume", .count = 2, .max = 63 },
 	};
 	static struct snd_play	loud;
 	char		p[64];
 	int		sv[2], ok;
 
-	tally_plan(15);
+	tally_plan(21);
 	printf("--- test_mon_card ---\n");
 	if (mkdtemp(dir) == NULL)
 		err(1, "mkdtemp");
@@ -460,6 +540,22 @@ main(void)
 	card(hda, N(hda), SND_PERIOD_FRAMES, SND_RATE);
 	tally_check(sound_amps(dir, 0) == 0 && hda[0].writes == 0 &&
 	    hda[1].writes == 0, "a card with no such amp: not written");
+
+	card(mic, N(mic), SND_PERIOD_FRAMES, SND_RATE);
+	tally_check(sound_capture(dir, 0, 1) == 0 && all(&mic[1], 1),
+	    "a SoundWire microphone: on, every channel");
+	tally_check(all(&mic[3], 1) && mic[3].at < mic[1].at &&
+	    mic[0].writes == 0, "its input its microphone, before it is on; "
+	    "the headset's not touched");
+	tally_check(sound_capture(dir, 0, 0) == 0 && all(&mic[1], 0),
+	    "a SoundWire microphone: off again");
+	tally_check(applied() == 0 && all(&mic[2], 47),
+	    "its volume: 18 dB when not set");
+	card(hdamic, N(hdamic), SND_PERIOD_FRAMES, SND_RATE);
+	tally_check(sound_capture(dir, 0, 1) == 0 && all(&hdamic[0], 1),
+	    "an HD Audio card's microphone: its own switch");
+	tally_check(applied() == 0 && all(&hdamic[1], 23),
+	    "an HD Audio card's microphone: 0 dB when not set");
 
 	if (mix_start(dir) != 0)
 		errx(1, "no mixer");

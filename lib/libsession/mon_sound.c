@@ -50,9 +50,8 @@
 /*
  * A SoundWire card's (SOF's topology): no master, a PCM a path, the
  * speaker's its own volume and switch.  XXX: the headphone jack's PCM
- * ("Jack Out") is never played; F12 picks no output yet.  XXX: its
- * microphone has no "Capture Switch" or "Capture Volume": its level is
- * the card's own.
+ * ("Jack Out") is never played; F12 picks no output yet.  Its
+ * microphone's switch and volume are its codec's (sound_mic).
  */
 #define SOUND_SPEAKER		"Speaker"
 #define SOUND_SPEAKER_VOLUME	"Post Mixer Speaker Playback Volume"
@@ -80,6 +79,41 @@ static const struct sound_amp {
 	{ "rt1318", 1, { "DAC Switch", NULL } },
 	{ "rt1320", 1, { "OT23 L Switch", "OT23 R Switch" } },
 	{ "rt712", 0, { "OT23 L Switch", "OT23 R Switch" } },
+};
+
+/*
+ * The SoundWire microphones, which their driver starts muted: name, the
+ * machine driver's prefix and the codec's unit, before "Capture Switch"
+ * and "Capture Volume"; part, the prefix alone, before each input the
+ * codec records from and the microphone it is set to.  As ALSA's UCM
+ * profiles set them.  XXX: a rt715's, a rt1320's and a cs42l43's
+ * microphones have controls of other shapes, and are not here.  At 0 dB
+ * they are close to silent, as they come with no gain before the volume:
+ * their full level is SOUND_MIC_GAIN above it, as UCM has most of them.
+ */
+#define SOUND_MIC_INPUTS	4
+#define SOUND_MIC_GAIN		1800	/* 0.01 dB */
+static const struct sound_mic {
+	const char	*name;
+	const char	*part;
+	struct {
+		const char	*mux;
+		const char	*item;
+	}		 in[SOUND_MIC_INPUTS];
+} sound_mic[] = {
+	{ "rt712-dmic FU1E", "rt712-dmic", { { "ADC 25 Mux", "DMIC1" } } },
+	{ "rt713-dmic FU1E", "rt713-dmic", { { "ADC 25 Mux", "DMIC1" } } },
+	{ "rt712 FU1E", "rt712", { { "ADC 0A Mux", "DMIC1" },
+	    { "ADC 0B Mux", "DMIC2" } } },
+	{ "rt713 FU1E", "rt713", { { "ADC 0A Mux", "DMIC1" },
+	    { "ADC 0B Mux", "DMIC2" } } },
+	{ "rt714 FU02", "rt714", { { "ADC 22 Mux", "DMIC3" },
+	    { "ADC 23 Mux", "DMIC4" } } },
+	{ "rt721 FU1E", "rt721", { { "ADC 07 R Mux", "DMIC1 FE" },
+	    { "ADC 07 L Mux", "DMIC1 RE" }, { "ADC 10 R Mux", "DMIC2 FE" },
+	    { "ADC 10 L Mux", "DMIC2 RE" } } },
+	{ "rt722 FU1E", "rt722", { { "ADC 24 Mux", "DMIC1" },
+	    { "ADC 25 Mux", "DMIC2" } } },
 };
 
 static int	sound_switch(int, const struct snd_ctl_elem_id *, int);
@@ -272,12 +306,13 @@ sound_amps(const char *devdir, int card)
 }
 
 /*
- * The value of the volume control id (lo to hi) at 0 dB, by its dB
- * table: a scale's or a min and max's.  hi when it has none, or 0 dB is
+ * The value of the volume control id (lo to hi) at db (0.01 dB), by its
+ * dB table: a scale's or a min and max's.  hi when it has none, or db is
  * past its top: a codec's amp with no table is 0 dB at its top.
  */
 static long
-sound_unity(int fd, const struct snd_ctl_elem_id *id, long lo, long hi)
+sound_at_db(int fd, const struct snd_ctl_elem_id *id, long lo, long hi,
+    long db)
 {
 	struct {
 		struct snd_ctl_tlv	h;
@@ -294,22 +329,25 @@ sound_unity(int fd, const struct snd_ctl_elem_id *id, long lo, long hi)
 	switch (t.w[0]) {
 	case SNDRV_CTL_TLVT_DB_SCALE:
 		step = t.w[3] & SNDRV_CTL_TLVD_DB_SCALE_MASK;
-		if (step > 0 && min < 0)
-			v = lo + (-min + step / 2) / step;
+		if (step > 0 && min < db)
+			v = lo + (db - min + step / 2) / step;
 		break;
 	case SNDRV_CTL_TLVT_DB_MINMAX:
 	case SNDRV_CTL_TLVT_DB_MINMAX_MUTE:
 		max = (int)t.w[3];
-		if (max > min && min < 0 && max > 0)
-			v = lo + (hi - lo) * -min / (max - min);
+		if (max > min && min < db && max > db)
+			v = lo + (hi - lo) * (db - min) / (max - min);
 		break;
 	}
 	return (v < lo ? lo : v > hi ? hi : v);
 }
 
-/* The volume control id at pct percent of 0 dB on every channel: 0, or -1. */
+/*
+ * The volume control id at pct percent of db (0.01 dB) on every channel:
+ * 0, or -1.
+ */
 static int
-sound_volume_of_unity(int fd, const struct snd_ctl_elem_id *id, int pct)
+sound_volume_of_db(int fd, const struct snd_ctl_elem_id *id, long db, int pct)
 {
 	struct snd_ctl_elem_info	info;
 	struct snd_ctl_elem_value	v;
@@ -326,8 +364,8 @@ sound_volume_of_unity(int fd, const struct snd_ctl_elem_id *id, int pct)
 		errno = EINVAL;
 		return (-1);
 	}
-	u = sound_unity(fd, &info.id, info.value.integer.min,
-	    info.value.integer.max);
+	u = sound_at_db(fd, &info.id, info.value.integer.min,
+	    info.value.integer.max, db);
 	u = info.value.integer.min + (u - info.value.integer.min) * pct / 100;
 	memset(&v, 0, sizeof(v));
 	v.id = info.id;
@@ -336,19 +374,66 @@ sound_volume_of_unity(int fd, const struct snd_ctl_elem_id *id, int pct)
 	return (ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &v));
 }
 
+/*
+ * The microphone's control ctl (its switch or its volume) on fd into *id:
+ * the card's own, or a SoundWire codec's, then *m its microphone, else
+ * NULL.  0, or -1 (ENOENT).
+ */
+static int
+sound_mic_ctl(int fd, const char *ctl, struct snd_ctl_elem_id *id,
+    const struct sound_mic **m)
+{
+	char	name[sizeof(id->name)];
+	size_t	i;
+
+	*m = NULL;
+	if (sound_ctl(fd, ctl, id) == 0)
+		return (0);
+	for (i = 0; i < sizeof(sound_mic) / sizeof(sound_mic[0]); i++) {
+		(void)snprintf(name, sizeof(name), "%s %s", sound_mic[i].name,
+		    ctl);
+		if (sound_ctl(fd, name, id) == 0) {
+			*m = &sound_mic[i];
+			return (0);
+		}
+	}
+	return (-1);
+}
+
+/* m's codec on fd set to record from its microphones; a failure is said. */
+static void
+sound_mic_inputs(int fd, int card, const struct sound_mic *m)
+{
+	struct snd_ctl_elem_id	id;
+	char			name[sizeof(id.name)];
+	size_t			i;
+
+	for (i = 0; i < SOUND_MIC_INPUTS && m->in[i].mux != NULL; i++) {
+		(void)snprintf(name, sizeof(name), "%s %s", m->part,
+		    m->in[i].mux);
+		if (sound_ctl(fd, name, &id) != 0 ||
+		    sound_item(fd, &id, m->in[i].item) != 0)
+			warn("monitor: sound: card %d's %s", card, name);
+	}
+}
+
 int
 sound_capture(const char *devdir, int card, int on)
 {
-	struct snd_ctl_elem_id	id;
-	char			p[PATH_MAX];
-	int			fd, rv;
+	const struct sound_mic	*m;
+	struct snd_ctl_elem_id	 id;
+	char			 p[PATH_MAX];
+	int			 fd, rv;
 
 	if (snprintf(p, sizeof(p), "%s/snd/controlC%d", devdir, card) >=
 	    (int)sizeof(p) || (fd = open(p, O_RDWR | O_CLOEXEC |
 	    O_NOFOLLOW)) < 0)
 		return (-1);
-	rv = sound_ctl(fd, SOUND_CAPTURE_SWITCH, &id) == 0 ?
-	    sound_switch(fd, &id, on) : -1;
+	if ((rv = sound_mic_ctl(fd, SOUND_CAPTURE_SWITCH, &id, &m)) == 0) {
+		if (on && m != NULL)
+			sound_mic_inputs(fd, card, m);
+		rv = sound_switch(fd, &id, on);
+	}
 	(void)close(fd);
 	return (rv);
 }
@@ -466,6 +551,7 @@ static void
 sound_levels(const char *devdir, int card)
 {
 	const struct keys_settings	*s = &asked.s;
+	const struct sound_mic		*m;
 	struct snd_ctl_elem_id		 id;
 	char				 p[PATH_MAX];
 	int				 fd, pct;
@@ -482,12 +568,14 @@ sound_levels(const char *devdir, int card)
 	else
 		warnx("monitor: sound: card %d set", card);
 	/*
-	 * The microphone's level, of 0 dB: a driver starts it at its
-	 * floor.  A card with no capture has none to set.
+	 * The microphone's level, of 0 dB, or of a SoundWire one's gain: a
+	 * driver starts it at its floor.  A card with no capture has none
+	 * to set.
 	 */
 	pct = (s->mic != 0 ? s->mic : KEYS_SET_MIC_DEFAULT) - 1;
-	if (sound_ctl(fd, SOUND_CAPTURE_VOLUME, &id) == 0 &&
-	    sound_volume_of_unity(fd, &id, pct) != 0)
+	if (sound_mic_ctl(fd, SOUND_CAPTURE_VOLUME, &id, &m) == 0 &&
+	    sound_volume_of_db(fd, &id, m != NULL ? SOUND_MIC_GAIN : 0,
+	    pct) != 0)
 		warn("monitor: sound: card %d's capture volume", card);
 	(void)close(fd);
 }
