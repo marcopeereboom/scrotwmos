@@ -25,6 +25,7 @@
  */
 
 #include "bin/swm-wl/wl_f11.h"
+#include "lib/libcompat/zone.h"
 #include "lib/libsession/mon_place.h"	/* PLACE_* */
 #include "lib/libsession/mon_points.h"	/* POINTS_* */
 
@@ -152,12 +153,7 @@ f11_gib(char *buf, size_t len, uint64_t b)
 static const char *
 f11_clock(char *buf, size_t len, time_t t, bool brief)
 {
-	struct tm	tm;
-
-	buf[0] = '\0';
-	if (localtime_r(&t, &tm) != NULL)
-		(void)strftime(buf, len, brief ? "%H:%M" : "%a %d %b %H:%M",
-		    &tm);
+	(void)zone_strftime(buf, len, brief ? "%H:%M" : "%a %d %b %H:%M", t);
 	return (buf);
 }
 
@@ -1200,9 +1196,7 @@ f11_brow_line(const struct f11 *f, int k, char *raw, size_t len)
 	static const char *const	 kind[] = { "", "file", "directory",
 					     "link", "other" };
 	const struct helper_tm_row	*r = f11_brow(f, k);
-	struct tm			 tm;
 	char				 sz[32], m[32];
-	time_t				 t;
 
 	/* On the first row the screen shows, wherever the list is. */
 	if (k == f->top && f->rows_state == F11_ROWS_NEED) {
@@ -1222,9 +1216,8 @@ f11_brow_line(const struct f11 *f, int k, char *raw, size_t len)
 	sz[0] = m[0] = '\0';
 	if (r->kind == HELPER_TM_KIND_FILE)
 		(void)panel_bytes(sz, sizeof(sz), r->size);
-	t = (time_t)r->mtime;
-	if (localtime_r(&t, &tm) != NULL)
-		(void)strftime(m, sizeof(m), "%a %d %b %Y %H:%M", &tm);
+	(void)zone_strftime(m, sizeof(m), "%a %d %b %Y %H:%M",
+	    (time_t)r->mtime);
 	(void)snprintf(raw, len, "%c %-34.34s %-10s %10s  %s", r->kind ==
 	    HELPER_TM_KIND_DIR ? PANEL_DRILL : ' ', r->name, kind[r->kind],
 	    sz, m);

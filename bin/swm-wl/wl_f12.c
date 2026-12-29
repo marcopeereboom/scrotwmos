@@ -20,9 +20,11 @@
 
 #include "bin/swm-wl/wl_f12.h"
 #include "bin/swm-wl/wl_gate.h"	/* panel_may_act */
+#include "lib/libcompat/zone.h"
 #include "lib/libsession/helper.h"	/* HELPER_SOUND_OUT_* */
 
 #include <stdio.h>
+#include <string.h>
 
 #define F12_DELAY_STEP	50	/* ms */
 #define F12_RATE_STEP	5	/* keys per second */
@@ -31,9 +33,11 @@ static const uint16_t	f12_cursors[] = { 16, 24, 32, 48 };
 
 static const struct panel_key	f12_key[] = {
 	{ "+", "increase", "increase selected setting; on/off: on, "
-	    "acceleration: adaptive", PANEL_S_ROWS },
+	    "acceleration: adaptive", PANEL_S_ROWS | F12_S_STEP },
 	{ "-", "decrease", "decrease selected setting; on/off: off, "
-	    "acceleration: flat", PANEL_S_ROWS },
+	    "acceleration: flat", PANEL_S_ROWS | F12_S_STEP },
+	{ "Enter", "change", "on time zone: type a city, Enter saves it",
+	    PANEL_S_ROWS | F12_S_ZONE },
 	{ "t", "test tone", "play a short tone: left, then right",
 	    PANEL_S_ROWS },
 };
@@ -44,6 +48,9 @@ static const char *const	f12_note[] = {
 	"cursor size: 16, 24, 32 or 48 px",
 	"repeat delay: 100 to 2000 ms, in steps of 50",
 	"repeat rate: 5 to 100 per second, in steps of 5",
+	"time zone: this world's clocks, and each program started after a "
+	    "change",
+	"time zone: some video sites stop a video in UTC",
 	"output: + turns the onboard card on, - off, which frees it",
 	"output shows ready, playing, or what is wrong; - then + starts "
 	    "the card again",
@@ -58,13 +65,23 @@ static const char *const	f12_note[] = {
 const struct panel_keys	f12_keys = {
 	f12_key, sizeof(f12_key) / sizeof(f12_key[0]),
 	f12_note, sizeof(f12_note) / sizeof(f12_note[0]),
-	PANEL_S_ROWS
+	PANEL_S_ROWS | F12_S_STEP | F12_S_ZONE
 };
+
+/* Each header and the first row under it. */
+static const struct {
+	const char	*name;
+	int		 row;
+} f12_head[] = {
+	{ "POINTER", F12_SPEED }, { "KEYBOARD", F12_DELAY },
+	{ "TIME", F12_ZONE }, { "SOUND", F12_OUTPUT }
+};
+#define F12_HEADS	((int)(sizeof(f12_head) / sizeof(f12_head[0])))
 
 static const char *const	f12_name[F12_ROWS] = {
 	"speed", "acceleration", "natural scroll", "tap to click",
 	"left-handed", "cursor size", "repeat delay", "repeat rate",
-	"output", "volume", "mute", "mic volume"
+	"time zone", "output", "volume", "mute", "mic volume"
 };
 
 /* The first line of F12's own: past the failed save and its blank. */
@@ -75,10 +92,20 @@ f12_top(bool msg)
 }
 
 int
+f12_state(int sel)
+{
+	return (PANEL_S_ROWS | (sel == F12_ZONE ? F12_S_ZONE : F12_S_STEP));
+}
+
+int
 f12_sel_line(int sel, bool msg)
 {
-	return (f12_top(msg) + 1 + sel + (sel >= F12_POINTER ? 2 : 0) +
-	    (sel >= F12_SOUND ? 2 : 0));
+	int	i, n = 0;
+
+	/* Its header and those before it, a blank over each but the first. */
+	for (i = 0; i < F12_HEADS && f12_head[i].row <= sel; i++)
+		n += i > 0 ? 2 : 1;
+	return (f12_top(msg) + sel + n);
 }
 
 static const char *
@@ -138,7 +165,7 @@ void
 f12_line(char *raw, size_t len, int idx, const struct keys_settings *s,
     const char *msg, const struct f12_snd *snd)
 {
-	char	v[32], why[256];
+	char	v[KEYS_ZONE_LEN], why[256];
 	int	i, row;
 
 	raw[0] = '\0';
@@ -148,17 +175,17 @@ f12_line(char *raw, size_t len, int idx, const struct keys_settings *s,
 		    why);
 		return;
 	}
-	i = idx - f12_top(msg[0] != '\0');
-	if (i == 0 || i == F12_POINTER + 2 || i == F12_SOUND + 4) {
-		(void)snprintf(raw, len, "%s", i == 0 ? "POINTER" :
-		    i == F12_POINTER + 2 ? "KEYBOARD" : "SOUND");
-		return;
-	}
-	row = i - 1 - (i > F12_POINTER + 2 ? 2 : 0) -
-	    (i > F12_SOUND + 4 ? 2 : 0);
-	if (i < 0 || i == F12_POINTER + 1 || i == F12_SOUND + 3 ||
-	    row >= f12_rows(snd))
-		return;
+	for (i = 0; i < F12_HEADS; i++)
+		if (idx == f12_sel_line(f12_head[i].row, msg[0] != '\0') -
+		    1) {
+			(void)snprintf(raw, len, "%s", f12_head[i].name);
+			return;
+		}
+	for (row = 0; row < f12_rows(snd) &&
+	    f12_sel_line(row, msg[0] != '\0') != idx; row++)
+		;
+	if (row >= f12_rows(snd))
+		return;		/* a blank, or past the last */
 	if (row == f12_mic_row(snd)) {
 		if (snd->mic < 1 || snd->mic > snd->n)
 			(void)snprintf(why, sizeof(why), "off");
@@ -198,6 +225,10 @@ f12_line(char *raw, size_t len, int idx, const struct keys_settings *s,
 		break;
 	case F12_RATE:
 		(void)snprintf(v, sizeof(v), "%u per second", s->rate);
+		break;
+	case F12_ZONE:
+		(void)snprintf(v, sizeof(v), "%s", s->zone[0] != '\0' ?
+		    s->zone : "UTC");
 		break;
 	case F12_OUTPUT:
 		(void)snprintf(v, sizeof(v), "%s", f12_out(s, snd));
@@ -312,6 +343,46 @@ f12_mic_key(const struct f12_snd *snd, const char *focus, bool locked,
 }
 
 const char *
+f12_zone_pick(const char *typed)
+{
+	const char	*m;
+	size_t		 n = zone_match(typed, &m, 1);
+
+	/* The whole name comes first, and only it is as long as typed. */
+	return (n == 1 || (n > 1 && strlen(m) == strlen(typed)) ? m : NULL);
+}
+
+void
+f12_zone_box(struct f12_pop *e, const char *typed)
+{
+	const char	*m[F12_FOUND];
+	size_t		 i, n = zone_match(typed, m, F12_FOUND);
+	void		(*answer)(enum panel_answer, const char *, size_t,
+			    enum key_trust, void *) = e->p.answer;
+
+	memset(e, 0, sizeof(*e));
+	e->p.answer = answer;
+	e->p.ask = "Change time zone?";
+	if (typed[0] == '\0')
+		(void)snprintf(e->found, sizeof(e->found), "Example: Chicago");
+	else if (n == 0)
+		(void)snprintf(e->found, sizeof(e->found), "Found: none");
+	else if (n == 1)
+		(void)snprintf(e->found, sizeof(e->found), "Found: %s", m[0]);
+	else
+		(void)snprintf(e->found, sizeof(e->found), "Found: %zu", n);
+	e->p.body[0] = e->found;
+	for (i = 0; n > 1 && i < n && i < F12_FOUND; i++) {
+		(void)snprintf(e->name[i], sizeof(e->name[i]), "  %s", m[i]);
+		e->p.body[i + 1] = e->name[i];
+	}
+	(void)snprintf(e->field, sizeof(e->field), "Name        %s_", typed);
+	e->p.field = e->field;
+	e->p.key = "Enter";
+	e->p.label = "save";
+}
+
+const char *
 f12_tone_why(const struct keys_settings *s)
 {
 	if (s->sound == KEYS_SET_OFF)
@@ -333,13 +404,16 @@ f12_change(struct keys_settings *s, struct f12_snd *snd, int row,
 		dir = 1;
 	else if (sym == XKB_KEY_minus || sym == XKB_KEY_KP_Subtract)
 		dir = -1;
-	else if (sym != XKB_KEY_t)
+	else if (sym != XKB_KEY_t && (row != F12_ZONE ||
+	    (sym != XKB_KEY_Return && sym != XKB_KEY_KP_Enter)))
 		return (F12_NONE);
 	if (!panel_may_act(key, KEY_REAL, real, drawn))
 		return (F12_REFUSED);
-	snd->tone = dir == 0;
+	snd->tone = sym == XKB_KEY_t;
 	if (snd->tone)
 		return (F12_TONE);
+	if (row == F12_ZONE)
+		return (dir == 0 ? F12_ASK : F12_NONE);
 	if (row == f12_mic_row(snd)) {
 		/* Off, each session, off: 0 to n, round. */
 		snd->mic = (snd->mic + (dir > 0 ? 1 : snd->n)) % (snd->n + 1);

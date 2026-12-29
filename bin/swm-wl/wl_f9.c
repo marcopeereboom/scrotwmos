@@ -24,6 +24,7 @@
  */
 
 #include "bin/swm-wl/wl_f9.h"
+#include "lib/libcompat/zone.h"
 #include "lib/libsession/gpu_rom.h"	/* gpu_rom_src_words */
 #include "lib/libsession/mon_nicm.h"	/* mon_nicm_words */
 #include "lib/libsession/session.h"	/* NET_TRUNK_NAME */
@@ -319,11 +320,7 @@ f9_table_fill(struct f9_table *t, const struct gpu_fn *fn, size_t nfn,
 static void
 f9_day(uint64_t when, char *day, size_t len)
 {
-	struct tm	tm;
-	time_t		t = (time_t)when;
-
-	if (gmtime_r(&t, &tm) == NULL || strftime(day, len, "%Y-%m-%d",
-	    &tm) == 0)
+	if (zone_strftime(day, len, "%Y-%m-%d", (time_t)when) == 0)
 		(void)strlcpy(day, "?", len);
 }
 

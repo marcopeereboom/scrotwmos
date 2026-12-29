@@ -30,6 +30,7 @@
 #include "wl_menu.h"
 #include "wl_log.h"
 #include "lib/libbus/bus_msg.h"
+#include "lib/libcompat/zone.h"
 
 #include <wlr/backend/drm.h>
 #include <wlr/backend/headless.h>
@@ -7080,6 +7081,7 @@ settings_load(void)
 		memset(&settings, 0, sizeof(settings));
 		warnx("settings: %s; the defaults", err);
 	}
+	(void)zone_set(settings.zone);
 #endif
 }
 
@@ -7129,7 +7131,8 @@ settings_devices(void)
 
 /*
  * SETTINGS SET's reply: the world's settings as saved, put to the devices,
- * the cursor and the net VM; then the asker told (settings_set).
+ * the cursor, the net VM, the clocks and the sessions; then the asker
+ * told (settings_set).
  */
 static struct helper_settings	settings_req;
 static void			(*settings_told)(int, const char *);
@@ -7139,18 +7142,25 @@ settings_set_done(int rc, const char *err, void *arg)
 {
 	void		(*told)(int, const char *) = settings_told;
 	struct keys_settings	w = settings_req.s;
-	bool			mode;
+	bool			mode, zone;
 
 	(void)arg;
 	settings_told = NULL;
 	if (rc == 0) {
 		mode = w.uplink != settings.uplink || w.devvm != settings.devvm;
+		zone = strcmp(w.zone, settings.zone) != 0;
 		settings = w;
 		settings_devices();
 		cursor_size(settings_cursor());
 		/* The net VM told only of its own: F12's rows are not its. */
 		if (mode)
 			trunk_mode_again();
+		/* Our clocks, and the programs the sessions start now. */
+		if (zone) {
+			(void)zone_set(settings.zone);
+			session_bus_zone_changed();
+			bar_update();
+		}
 	}
 	if (told != NULL)
 		told(rc == 0 ? 0 : -1, err);

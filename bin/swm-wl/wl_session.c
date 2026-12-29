@@ -4473,6 +4473,37 @@ session_bus_clip_sync_changed(void)
 		bus_session_send_clip_sync(bs);
 }
 
+/*
+ * The world's time zone (F12's): sent at launch and after a change, to a
+ * session whose bus has ZONE.  The programs of an older one keep their
+ * root's.
+ */
+static void
+bus_session_send_zone(struct bus_session *bs)
+{
+	struct keys_settings	s;
+	struct bus_msg		msg;
+
+	if (bs->conn.peer_minor < BUS_MINOR_ZONE)
+		return;
+	settings_now(&s);
+	memset(&msg, 0, sizeof(msg));
+	msg.hdr.type = BUS_MSG_ZONE;
+	msg.hdr.len = sizeof(msg.u.zone);
+	memcpy(msg.u.zone.name, s.zone, sizeof(msg.u.zone.name));
+	if (bus_session_out(bs, &msg, -1) != 0)
+		warnx("session %s: send_zone failed", bs->name);
+}
+
+void
+session_bus_zone_changed(void)
+{
+	struct bus_session	*bs;
+
+	wl_list_for_each(bs, &bus_sessions, link)
+		bus_session_send_zone(bs);
+}
+
 /* --- session lifecycle --------------------------------------------------- */
 
 /*
@@ -4660,13 +4691,14 @@ bus_session_ready(struct bus_session *bs)
 	bs->prog_over = bs->conn.peer_minor < BUS_MINOR_SPAWN_DONE;
 
 	/*
-	 * Real screen size and current keymap, before any SPAWN can
-	 * put a client on the session's display.
+	 * Real screen size, current keymap and time zone, before any
+	 * SPAWN can put a client on the session's display.
 	 */
 	bus_session_send_output_size(bs);
 	bus_session_send_buf_formats(bs);
 	bus_session_send_keymap(bs, wlr_seat_get_keyboard(seat));
 	bus_session_send_clip_sync(bs);
+	bus_session_send_zone(bs);
 
 	warnx("session %s: launched (pid %d, bus fd %d)",
 	    bs->name, (int)bs->pid, bs->bus_fd);

@@ -40,6 +40,7 @@
 
 #include "bin/swm-wl/wl.h"
 #include "lib/libbus/bus_msg.h"
+#include "lib/libcompat/zone.h"
 #include "lib/libsession/session.h"	/* session_now_ms */
 
 #include <err.h>
@@ -186,7 +187,6 @@ out_save(const char *name, const struct out_file *f)
 	char			 as[BUS_OWN_NAME_MAX];
 	char			 stamp[16];
 	time_t			 now = time(NULL);
-	struct tm		 tm;
 	static uint64_t		 n;
 
 	if ((from = bus_session_for_name(name)) == NULL) {
@@ -199,9 +199,7 @@ out_save(const char *name, const struct out_file *f)
 	 * Its session's name, the time and a count of this run's: of
 	 * [A-Za-z0-9._-], one a save, never one taken before.
 	 */
-	if (localtime_r(&now, &tm) == NULL ||
-	    strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm) == 0)
-		stamp[0] = '\0';
+	(void)zone_strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", now);
 	(void)snprintf(as, sizeof(as), "%.32s-%.15s-%llu",
 	    bus_session_name(from), stamp, (unsigned long long)++n);
 	if (ctl_pipe(from, BUS_OWN_FILE_OUT, f, to, as, "save_out") != 0) {

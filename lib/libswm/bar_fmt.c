@@ -32,6 +32,7 @@
  * that turn the formatted string into pixels remain in the backend.
  */
 
+#include "lib/libcompat/zone.h"
 #include "lib/libswm/swm_internal.h"
 
 #include <strings.h>	/* strlcat, strlcpy */
@@ -367,13 +368,6 @@ void
 bar_fmt_expand(char *fmtexp, size_t sz)
 {
 	char			*fmt = NULL;
-	size_t			 len;
-	struct tm		 tm;
-	time_t			 tmt;
-
-	/* start by grabbing the current time and date */
-	time(&tmt);
-	localtime_r(&tmt, &tm);
 
 	/* figure out what to expand */
 	if (bar_format != NULL)
@@ -388,14 +382,10 @@ bar_fmt_expand(char *fmtexp, size_t sz)
 
 	/* copy as-is, just in case the format shouldn't be expanded below */
 	strlcpy(fmtexp, fmt, sz);
-	/* finally pass the string through strftime(3) */
+	/* finally pass the string through strftime(3), now in our zone */
 #ifndef SWM_DENY_CLOCK_FORMAT
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wformat-nonliteral"
-	if ((len = strftime(fmtexp, sz, fmt, &tm)) == 0)
+	if (zone_strftime(fmtexp, sz, fmt, time(NULL)) == 0)
 		warnx("format too long");
-#pragma GCC diagnostic pop
-	fmtexp[len] = '\0';
 #endif
 }
 

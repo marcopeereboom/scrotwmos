@@ -690,6 +690,7 @@ void	session_bus_init(struct wl_display *);
 void	bus_session_pid_reaped(pid_t, int);
 void	session_bus_output_size_changed(void);
 void	session_bus_clip_sync_changed(void);
+void	session_bus_zone_changed(void);
 void	session_bus_launch_configured(void);
 /*
  * Refuse, at config time, an isolated session (container or vm) with

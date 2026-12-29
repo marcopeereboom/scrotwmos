@@ -3594,7 +3594,8 @@ snd_legs(void)
 	    "--key", "meta_l f12", "--wait", "3",
 	    "--key", "down", "--key", "down", "--key", "down", "--key", "down",
 	    "--key", "down", "--key", "down", "--key", "down", "--key", "down",
-	    "--key", "down", "--key", "minus", "--wait", "5",
+	    "--key", "down", "--key", "down",
+	    "--key", "minus", "--wait", "5",
 	    "--key", "up", "--key", "minus",
 	    "--within", "60", "--until", "monitor: sound: " SND_FN
 	    " off, held",

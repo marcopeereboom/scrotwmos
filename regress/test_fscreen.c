@@ -1444,6 +1444,8 @@ static const struct keys_settings	f12_s = { 21, KEYS_SET_ADAPTIVE,
 					    KEYS_SET_VOLUME_DEFAULT,
 					    KEYS_SET_OFF,
 					    KEYS_SET_MIC_DEFAULT, "" };
+#define F12_STEP	(PANEL_S_ROWS | F12_S_STEP)
+#define F12_ON_ZONE	(PANEL_S_ROWS | F12_S_ZONE)
 
 static void
 f12_body(int at, const char *msg)
@@ -1462,22 +1464,37 @@ f12_body(int at, const char *msg)
 static void
 render_f12(void)
 {
-	int	first = 0;
+	static struct f12_pop	 e;
+	int			 first = 0;
 
 	screen = "F12";
 	title = " scrotwmos   MOD+F12 settings";
 	tabs = " F1   F2   F3   F4   F5   F6   F7   F8   F9   F10   F11   "
 	    "F12 settings ";
 	f12_body(0, "");
-	keysline(keys(&f12_keys, PANEL_S_ROWS, WIDTH, &first));
+	keysline(keys(&f12_keys, F12_STEP, WIDTH, &first));
 	show("settings");
 
+	f12_body(F12_ZONE, "");
+	keysline(keys(&f12_keys, F12_ON_ZONE, WIDTH, &first));
+	show("settings, time zone selected");
+
+	f12_body(F12_ZONE, "");
+	f12_zone_box(&e, "new york");
+	f7_popup(&e.p);
+	show("Enter on time zone, new york typed");
+
+	f12_body(F12_ZONE, "");
+	f12_zone_box(&e, "indiana");
+	f7_popup(&e.p);
+	show("Enter on time zone, indiana typed");
+
 	f12_body(F12_DELAY, "busy, press again");
-	keysline(keys(&f12_keys, PANEL_S_ROWS, WIDTH, &first));
+	keysline(keys(&f12_keys, F12_STEP, WIDTH, &first));
 	show("settings, a save failed, repeat delay selected");
 
 	frame("");
-	help_page(&f12_keys, PANEL_S_ROWS, WIDTH);
+	help_page(&f12_keys, F12_STEP, WIDTH);
 	show("help page, h on settings");
 }
 
@@ -1489,7 +1506,7 @@ test_f12(void)
 	char			 raw[RAW];
 	int			 first = 0, row, ok = 1;
 
-	tally_check(strcmp(keys(&f12_keys, PANEL_S_ROWS, WIDTH, &first),
+	tally_check(strcmp(keys(&f12_keys, F12_STEP, WIDTH, &first),
 	    "Esc close    Up/Down select    + increase    - decrease    "
 	    "t test tone    h help") == 0,
 	    "F12: common keys, +, - and t, h last");
@@ -1605,11 +1622,11 @@ test_f12(void)
 	    false) == F12_REFUSED && s.delay == f12_s.delay + 50,
 	    "F12: a program's =, keypad + or - on an F12 not real or not "
 	    "drawn, refused");
-	tally_check(help_has(&f12_keys, PANEL_S_ROWS, "also: = and keypad "
-	    "+ / -") && strcmp(keys(&f12_keys, PANEL_S_ROWS, WIDTH,
+	tally_check(help_has(&f12_keys, F12_STEP, "also: = and keypad "
+	    "+ / -") && strcmp(keys(&f12_keys, F12_STEP, WIDTH,
 	    &first), "Esc close    Up/Down select    + increase    - decrease"
 	    "    t test tone    h help") == 0 && help_has(&f12_keys,
-	    PANEL_S_ROWS, "play a short tone: left, then right"),
+	    F12_STEP, "play a short tone: left, then right"),
 	    "F12: keys line + - and t, help says the tone, = and "
 	    "the keypad");
 	tally_check(f12_change(&s, &ns, F12_TAP, XKB_KEY_plus, KEY_PROGRAM,
@@ -1698,6 +1715,75 @@ test_f12(void)
 	    !ss.on[0] && memcmp(&s, &f12_s, sizeof(s)) == 0,
 	    "F12: - yanks a session's sound, + gives it back; past the rows "
 	    "none, a program's refused, no setting changed");
+}
+
+/* F12's time zone: its row, its keys and the popup that asks for it. */
+static void
+test_f12_zone(void)
+{
+	static struct f12_pop	 e;
+	struct keys_settings	 s = f12_s;
+	struct f12_snd		 ss;
+	char			 raw[RAW];
+	const char		*p;
+	int			 first = 0, ok;
+
+	memset(&ss, 0, sizeof(ss));
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_ZONE, false), &s, "", &ss);
+	ok = strcmp(raw, "  time zone       UTC") == 0;
+	(void)strlcpy(s.zone, "America/Argentina/Buenos_Aires",
+	    sizeof(s.zone));
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_ZONE, false), &s, "", &ss);
+	ok = ok && strcmp(raw, "  time zone       "
+	    "America/Argentina/Buenos_Aires") == 0;
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_ZONE, false) - 1, &s, "",
+	    &ss);
+	ok = ok && strcmp(raw, "TIME") == 0;
+	f12_line(raw, sizeof(raw), f12_sel_line(F12_ZONE, false) + 1, &s, "",
+	    &ss);
+	tally_check(ok && raw[0] == '\0', "F12: TIME, then the time zone, UTC "
+	    "with none set, a blank after it");
+	tally_check(f12_state(F12_ZONE) == F12_ON_ZONE &&
+	    f12_state(F12_RATE) == F12_STEP && f12_state(F12_ROWS) ==
+	    F12_STEP && strcmp(keys(&f12_keys, F12_ON_ZONE, WIDTH, &first),
+	    "Esc close    Up/Down select    Enter change    t test tone    "
+	    "h help") == 0, "F12: Enter on the time zone's row, no + or -");
+
+	ok = f12_change(&s, &ss, F12_ZONE, XKB_KEY_Return, KEY_REAL, true,
+	    true) == F12_ASK && f12_change(&s, &ss, F12_ZONE, XKB_KEY_plus,
+	    KEY_REAL, true, true) == F12_NONE && f12_change(&s, &ss, F12_ZONE,
+	    XKB_KEY_minus, KEY_REAL, true, true) == F12_NONE &&
+	    f12_change(&s, &ss, F12_TAP, XKB_KEY_Return, KEY_REAL, true,
+	    true) == F12_NONE;
+	tally_check(ok && f12_change(&s, &ss, F12_ZONE, XKB_KEY_Return,
+	    KEY_PROGRAM, true, true) == F12_REFUSED && f12_change(&s, &ss,
+	    F12_ZONE, XKB_KEY_Return, KEY_REAL, false, true) == F12_REFUSED &&
+	    f12_change(&s, &ss, F12_ZONE, XKB_KEY_KP_Enter, KEY_REAL, true,
+	    false) == F12_REFUSED && strcmp(s.zone,
+	    "America/Argentina/Buenos_Aires") == 0,
+	    "F12: Enter there asks, a program's or one on an F12 not real or "
+	    "not drawn refused; on another row nothing");
+
+	ok = (p = f12_zone_pick("chicago")) != NULL &&
+	    strcmp(p, "America/Chicago") == 0 &&
+	    (p = f12_zone_pick("asia/tokyo")) != NULL &&
+	    strcmp(p, "Asia/Tokyo") == 0 && f12_zone_pick("") == NULL &&
+	    f12_zone_pick("Mars") == NULL && f12_zone_pick("America/") == NULL;
+	tally_check(ok, "F12: typed, the one zone it is in; none or more, "
+	    "none");
+	f12_zone_box(&e, "");
+	ok = strcmp(e.p.body[0], "Example: Chicago") == 0 &&
+	    e.p.body[1] == NULL && strcmp(e.p.field, "Name        _") == 0;
+	f12_zone_box(&e, "tokyo");
+	ok = ok && strcmp(e.p.body[0], "Found: Asia/Tokyo") == 0 &&
+	    e.p.body[1] == NULL && strcmp(e.p.field, "Name        tokyo_") == 0;
+	f12_zone_box(&e, "indiana");
+	ok = ok && strcmp(e.p.body[0], "Found: 8") == 0 &&
+	    strcmp(e.p.body[1], "  America/Indiana/Indianapolis") == 0 &&
+	    e.p.body[F12_FOUND] != NULL && e.p.body[F12_FOUND + 1] == NULL;
+	f12_zone_box(&e, "xyzzy");
+	tally_check(ok && strcmp(e.p.body[0], "Found: none") == 0,
+	    "F12: the popup says the zones found, the count past one");
 }
 
 /* An answer, as a screen's callback has it. */
@@ -3880,7 +3966,7 @@ main(int argc, char *argv[])
 	while ((ch = getopt(argc, argv, "r")) != -1)
 		if (ch == 'r')
 			print = true;
-	tally_plan(175);
+	tally_plan(180);
 	test_keys();
 	test_help();
 	test_popup();
@@ -3898,6 +3984,7 @@ main(int argc, char *argv[])
 	test_f8_view();
 	test_f10();
 	test_f12();
+	test_f12_zone();
 	render();
 	render_f1();
 	render_f3();

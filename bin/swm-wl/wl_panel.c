@@ -47,6 +47,7 @@
 #include "bin/swm-wl/wl_f12.h"
 #include "bin/swm-wl/wl_fscreen.h"
 #include "bin/swm-wl/wl_gate.h"
+#include "lib/libcompat/zone.h"
 #include "lib/libsession/alert.h"
 #include "lib/libsession/gpu.h"
 #include "lib/libsession/gpu_top.h"
@@ -5467,10 +5468,8 @@ so_at(void)
 static void
 so_line(char *raw, size_t len, int idx)
 {
-	char		 sz[16], when[20];
-	struct tm	 tm;
-	time_t		 t;
-	int		 i;
+	char	sz[16], when[20];
+	int	i;
 
 	if (idx == 0) {
 		(void)snprintf(raw, len, "Up/Down selects    Enter saves it "
@@ -5485,9 +5484,8 @@ so_line(char *raw, size_t len, int idx)
 	}
 	if ((i = panel_list_top(so_at()) + idx - 1) >= so_n)
 		return;
-	t = (time_t)so_f[i].mtime;
-	if (localtime_r(&t, &tm) == NULL ||
-	    strftime(when, sizeof(when), "%Y-%m-%d %H:%M", &tm) == 0)
+	if (zone_strftime(when, sizeof(when), "%Y-%m-%d %H:%M",
+	    (time_t)so_f[i].mtime) == 0)
 		(void)strlcpy(when, "?", sizeof(when));
 	(void)snprintf(raw, len, "%c %-16s %9s  %s", so_has &&
 	    so_f[i].ino == so_sel ? '>' : ' ', when,
@@ -5682,12 +5680,13 @@ panel_ctl_changed(void)
 }
 
 /*
- * F12 settings: the world's pointer and keyboard, a row each, as in
- * force now (settings_now); the rows' words and steps in wl_f12.c.  Up
- * and Down select; + and - change the row selected, written to the
- * world's record at once and set on every device.  A change takes a real
- * keyboard's key on an F12 a real keyboard opened and drew, so a program
- * cannot change a setting unseen; a program's keys do nothing.
+ * F12 settings: the world's pointer, keyboard, time zone and sound, a
+ * row each, as in force now (settings_now); the rows' words and steps in
+ * wl_f12.c.  Up and Down select; + and - change the row selected, and
+ * Enter asks for the time zone.  A change is written to the world's
+ * record at once and set on every device.  It takes a real keyboard's
+ * key on an F12 a real keyboard opened and drew, so a program cannot
+ * change a setting unseen; a program's keys do nothing.
  */
 static int		f12_sel;
 /* A failed save's reason, "" none: the body's first line says it. */
@@ -5706,6 +5705,10 @@ static char		f12_msg[PANEL_RAW - PANEL_STATUS_COL -
 static struct f12_snd		f12_snd;
 static struct helper_sound	f12_snd_req;
 static struct wl_event_source	*f12_mic_timer;
+
+/* The time zone's popup, and the name typed in it so far. */
+static struct f12_pop		f12_pop;
+static char			f12_typed[KEYS_ZONE_LEN];
 
 /* The next ask, as long as F12 is open or the microphone on. */
 static void
@@ -5837,6 +5840,54 @@ f12_told(int rc, const char *err)
 		panel_draw();
 }
 
+/* s saved: the row shows its new value; not, the body says why. */
+static void
+f12_save(const struct keys_settings *s)
+{
+	f12_msg[0] = '\0';
+	if (settings_set(s, f12_told) != 0)
+		(void)strlcpy(f12_msg, "busy, press again", sizeof(f12_msg));
+}
+
+/*
+ * The time zone's popup answered, a real keyboard's alone on a drawn F12
+ * a real keyboard opened: a printable ASCII key and Backspace edit the
+ * name, Enter saves the one zone it finds and waits while it finds none
+ * or more; Esc drops it.
+ */
+static void
+f12_answer(enum panel_answer a, const char *utf8, size_t len,
+    enum key_trust trust, void *arg)
+{
+	struct keys_settings	 s;
+	const char		*zone;
+	size_t			 n = strlen(f12_typed);
+
+	(void)arg;
+	if (!panel_may_act(trust, KEY_REAL, panel_real, panel_drawn)) {
+		warnx("panel 12: a client's keyboard cannot answer F12");
+		return;
+	}
+	if (a == PANEL_TYPED && len == 1 && utf8[0] >= 0x20 &&
+	    utf8[0] <= 0x7e && n + 1 < sizeof(f12_typed)) {
+		f12_typed[n] = utf8[0];
+		f12_typed[n + 1] = '\0';
+	} else if (a == PANEL_ERASE && n > 0)
+		f12_typed[n - 1] = '\0';
+	else if (a == PANEL_YES &&
+	    (zone = f12_zone_pick(f12_typed)) != NULL) {
+		settings_now(&s);
+		memset(s.zone, 0, sizeof(s.zone));
+		(void)strlcpy(s.zone, zone, sizeof(s.zone));
+		f12_save(&s);
+		panel_pop = NULL;
+	} else if (a == PANEL_CANCEL)
+		panel_pop = NULL;
+	if (panel_pop != NULL)
+		f12_zone_box(&f12_pop, f12_typed);
+	panel_draw();
+}
+
 static void
 f12_key(xkb_keysym_t sym, enum key_trust key)
 {
@@ -5853,7 +5904,6 @@ f12_key(xkb_keysym_t sym, enum key_trust key)
 		panel_draw();
 		return;
 	}
-	/* Saved, the row shows its new value; not, the body says why. */
 	settings_now(&s);
 	switch (f12_change(&s, &f12_snd, f12_sel, sym, key, panel_real,
 	    panel_drawn)) {
@@ -5870,6 +5920,13 @@ f12_key(xkb_keysym_t sym, enum key_trust key)
 			    sizeof(f12_msg));
 		panel_draw();
 		return;
+	case F12_ASK:
+		f12_typed[0] = '\0';
+		f12_zone_box(&f12_pop, f12_typed);
+		f12_pop.p.answer = f12_answer;
+		panel_pop = &f12_pop.p;
+		panel_draw();
+		return;
 	case F12_TONE:
 		if ((why = f12_tone_why(&s)) == NULL &&
 		    f12_snd_send(HELPER_SOUND_TONE, "", 0) != 0)
@@ -5881,9 +5938,7 @@ f12_key(xkb_keysym_t sym, enum key_trust key)
 	default:
 		break;
 	}
-	f12_msg[0] = '\0';
-	if (settings_set(&s, f12_told) != 0)
-		(void)strlcpy(f12_msg, "busy, press again", sizeof(f12_msg));
+	f12_save(&s);
 	panel_draw();
 }
 
@@ -5930,7 +5985,7 @@ panel_keys_now(int *state)
 		return (&f10_keys);
 	}
 	if (panel_open == 12) {
-		*state = PANEL_S_ROWS;
+		*state = f12_state(f12_sel);
 		return (&f12_keys);
 	}
 	if (panel_open == 11)
@@ -6485,8 +6540,6 @@ panel_draw(void)
 	struct wlr_output	*o;
 	struct wlr_box		 box;
 	struct panel_box	 pbox;
-	struct tm		 tm;
-	time_t			 now;
 	char			 raw[PANEL_RAW], left[PANEL_RAW], right[PANEL_RAW];
 	char			 tab[32], world[SWM_SESSION_NAME_MAX];
 	char			 clock[32];
@@ -6556,10 +6609,7 @@ panel_draw(void)
 		(void)snprintf(left, sizeof(left), " scrotwmos   MOD+F%d %s",
 		    panel_open, panel_open >= 1 && panel_open <= PANEL_LAST ?
 		    panel_name[panel_open] : "");
-	now = time(NULL);
-	clock[0] = '\0';
-	if (localtime_r(&now, &tm) != NULL)
-		(void)strftime(clock, sizeof(clock), "%H:%M:%S %Z", &tm);
+	(void)zone_strftime(clock, sizeof(clock), "%H:%M:%S %Z", time(NULL));
 	panel_session(world, sizeof(world));
 	panel_title_right(right, sizeof(right), guru_waiting(), world, clock);
 	(void)panel_put(&g, 0, 0, g.cols, "", PANEL_BLACK, PANEL_GREEN);
