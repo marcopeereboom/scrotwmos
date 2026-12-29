@@ -1443,7 +1443,7 @@ static const struct keys_settings	f12_s = { 21, KEYS_SET_ADAPTIVE,
 					    KEYS_SET_ON,
 					    KEYS_SET_VOLUME_DEFAULT,
 					    KEYS_SET_OFF,
-					    KEYS_SET_MIC_DEFAULT };
+					    KEYS_SET_MIC_DEFAULT, "" };
 
 static void
 f12_body(int at, const char *msg)

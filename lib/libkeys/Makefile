@@ -46,7 +46,7 @@ LIB = keys
 # TweetNaCl's crypto_hash_sha512_tweet.
 OWN_OBJS = $(B)/keys.o $(B)/keys_admin.o $(B)/keys_place.o $(B)/keys_phrase.o \
 	$(B)/keys_totp.o $(B)/aead.o $(B)/secretbox.o $(B)/sigfile.o $(B)/sha256.o \
-	$(B)/keys_layout.o $(B)/keys_disk.o
+	$(B)/keys_layout.o $(B)/keys_disk.o $(B)/zone.o
 VEND_OBJS = $(B)/bcrypt_pbkdf.o $(B)/blowfish.o $(B)/tweetnacl.o \
 	$(B)/sha512.o $(B)/sha1.o $(B)/pkcs5_pbkdf2.o
 OBJS = $(OWN_OBJS) $(VEND_OBJS)
@@ -65,7 +65,11 @@ $(B)/keys_admin.o: keys_admin.c keys.h keys_internal.h aead.h secretbox.h \
     VENDOR/tweetnacl.h ../libsignify/file.h | $(B)
 $(B)/keys_place.o: cmd_cc = $(CC) $(OWN_CFLAGS) -c -o $@ keys_place.c
 $(B)/keys_place.o: keys_place.c keys.h keys_internal.h VENDOR/tweetnacl.h \
-    VENDOR/util.h | $(B)
+    VENDOR/util.h ../libcompat/zone.h | $(B)
+# A world's zone, checked by the table: libcompat's, for swmtool links no
+# libcompat.
+$(B)/zone.o: cmd_cc = $(CC) $(OWN_CFLAGS) -c -o $@ ../libcompat/zone.c
+$(B)/zone.o: ../libcompat/zone.c ../libcompat/zone.h ../libcompat/zone_tab.h | $(B)
 # The recovery phrase's words: the vendored list, each one a C string.
 $(B)/keys_phrase.o: cmd_cc = $(CC) $(OWN_CFLAGS) -I$(B) -c -o $@ keys_phrase.c
 $(B)/keys_phrase.o: keys_phrase.c keys.h keys_internal.h \

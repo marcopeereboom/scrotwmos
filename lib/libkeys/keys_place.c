@@ -31,6 +31,7 @@
 #include "lib/libkeys/keys.h"
 #include "lib/libkeys/keys_internal.h"
 #include "lib/libcompat/le.h"
+#include "lib/libcompat/zone.h"
 #include "lib/libkeys/VENDOR/tweetnacl.h"
 #include "lib/libkeys/VENDOR/util.h"	/* pkcs5_pbkdf2, OpenBSD's */
 
@@ -506,7 +507,8 @@ anchor_parse(const uint8_t *in, struct keys_place_anchor *a)
  *     the settings, KEYS_SETTINGS_LEN: speed, profile, natural, tap,
  *     left, rate u8  delay u16  cursor u16  uplink u8  devvm u8
  *     sound, volume, mute, mic u8,
- *     the phrase's time s64 (SET_PHRASE), then zeros
+ *     the phrase's time s64 (SET_PHRASE), the time zone's name, NULs
+ *     after it (SET_ZONE), then zeros
  *     old_manifest, old_names [KEYS_PLACE_KEY_LEN each] (version 3)
  *     the Wi-Fi networks, KEYS_WIFI_LEN (WIFI_OFF, version 4)
  * All zeros: none.  None with F11's switch, a setting, the phrase's time
@@ -518,6 +520,9 @@ anchor_parse(const uint8_t *in, struct keys_place_anchor *a)
 #define SET_USED	16
 #define SET_PHRASE	16	/* the block's room: the phrase's time */
 #define SET_PHRASE_LEN	8
+#define SET_ZONE	(SET_PHRASE + SET_PHRASE_LEN)
+#define SET_END		(SET_ZONE + KEYS_ZONE_LEN)
+_Static_assert(KEYS_ZONE_LEN == ZONE_NAME_LEN, "a zone's field is one size");
 /*
  * Then the Wi-Fi networks, KEYS_WIFI_SLOTS slots: ssid_len u8,
  * ssid[KEYS_WIFI_SSID_MAX], flags u8, pass_len u8,
@@ -613,7 +618,8 @@ keys_settings_ok(const struct keys_settings *s)
 	    s->cursor <= KEYS_SET_CURSOR_MAX)) &&
 	    s->uplink <= KEYS_SET_UPLINK_MAX && s->devvm <= KEYS_SET_ON &&
 	    s->sound <= KEYS_SET_ON && s->volume <= KEYS_SET_VOLUME_MAX &&
-	    s->mute <= KEYS_SET_ON && s->mic <= KEYS_SET_VOLUME_MAX);
+	    s->mute <= KEYS_SET_ON && s->mic <= KEYS_SET_VOLUME_MAX &&
+	    zone_ok(s->zone));
 }
 
 /* The settings into their block, zeroed first; 1 when one is set. */
@@ -623,6 +629,7 @@ settings_build(const struct keys_settings *s, uint8_t *p)
 	static const uint8_t	zero[SET_USED];
 
 	memset(p, 0, KEYS_SETTINGS_LEN);
+	memcpy(p + SET_ZONE, s->zone, KEYS_ZONE_LEN);
 	p[0] = s->speed;
 	p[1] = s->profile;
 	p[2] = s->natural;
@@ -639,14 +646,13 @@ settings_build(const struct keys_settings *s, uint8_t *p)
 	p[13] = s->volume;
 	p[14] = s->mute;
 	p[15] = s->mic;
-	return (memcmp(p, zero, sizeof(zero)) != 0);
+	return (memcmp(p, zero, sizeof(zero)) != 0 || s->zone[0] != '\0');
 }
 
 static int
 settings_parse(const uint8_t *p, struct keys_settings *s)
 {
-	static const uint8_t	zero[KEYS_SETTINGS_LEN - SET_PHRASE -
-				    SET_PHRASE_LEN];
+	static const uint8_t	zero[KEYS_SETTINGS_LEN - SET_END];
 
 	s->speed = p[0];
 	s->profile = p[1];
@@ -662,8 +668,9 @@ settings_parse(const uint8_t *p, struct keys_settings *s)
 	s->volume = p[13];
 	s->mute = p[14];
 	s->mic = p[15];
+	memcpy(s->zone, p + SET_ZONE, KEYS_ZONE_LEN);
 	if (memcmp(p + SET_USED, zero, SET_PHRASE - SET_USED) != 0 ||
-	    memcmp(p + SET_PHRASE + SET_PHRASE_LEN, zero, sizeof(zero)) != 0 ||
+	    memcmp(p + SET_END, zero, sizeof(zero)) != 0 ||
 	    !keys_settings_ok(s))
 		return (-1);
 	return (0);

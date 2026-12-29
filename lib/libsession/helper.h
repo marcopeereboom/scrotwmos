@@ -53,7 +53,8 @@
 #define HELPER_MAGIC_REQ	0x53574D48U	/* "SWMH" */
 #define HELPER_MAGIC_RESP	0x53574D52U	/* "SWMR" */
 
-#define HELPER_VERSION		85	/* v85: SOUND's out and TONE;
+#define HELPER_VERSION		86	/* v86: SETTINGS' zone;
+					 * v85: SOUND's out and TONE;
 					 * v84: DEVICE's UNIT_ACCEPT and
 					 * UNIT_REMOVE, GPU_STATUS's tb,
 					 * tb_role and tb_own, and its
@@ -1129,7 +1130,7 @@ struct helper_settings {
 	uint32_t		zero;
 	struct keys_settings	s;
 };
-_Static_assert(sizeof(struct helper_settings) == 24,
+_Static_assert(sizeof(struct helper_settings) == 24 + KEYS_ZONE_LEN,
     "helper_settings is packed");
 
 /*

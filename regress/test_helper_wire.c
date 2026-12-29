@@ -2390,6 +2390,7 @@ test_settings(void)
 	sent.natural = KEYS_SET_ON;
 	sent.delay = 250;
 	sent.cursor = 32;
+	(void)strlcpy(sent.zone, "America/Chicago", sizeof(sent.zone));
 	for (i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
 		if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0)
 			ASSERT(0, "socketpair");
@@ -2435,7 +2436,9 @@ test_settings(void)
 		    "the SETTINGS request on the wire was malformed");
 		if (rows[i].why == NULL)
 			ASSERT(rv == 0 && s.speed == rows[i].speed &&
-			    s.cursor == 32, "SETTINGS: the record's back");
+			    s.cursor == 32 && strcmp(s.zone,
+			    "America/Chicago") == 0,
+			    "SETTINGS: the record's back");
 		else {
 			ASSERT(rv == -1 && memcmp(&s, &sent, sizeof(s)) == 0,
 			    "SETTINGS: a bad answer or a refusal, -1, "

@@ -1432,7 +1432,8 @@ int	keys_world_open(const uint8_t *in, size_t len,
  * the recovery phrase was last shown (swmtool place phrase), 0 never; so
  * the record keeps its one size.  A release before it reads a block
  * holding the time as the default settings: a write there keeps the
- * defaults and loses the time.  The anchor: the copy the home's anchor was
+ * defaults and loses the time.  The zone, the world's time zone, is the
+ * same to a release before it.  The anchor: the copy the home's anchor was
  * last copied as, its hour and sequence, the SHA-512 of its sealed
  * manifest as the place holds it, and the anchor's inode, birth time
  * and size in the store; copy "" before the first.  Scrubbed: the wall
@@ -1476,6 +1477,7 @@ int	keys_world_open(const uint8_t *in, size_t len,
 #define KEYS_SET_VOLUME_DEFAULT	61
 /* The microphone's: n - 1 percent of 0 dB, 0 to 100; not set, 100. */
 #define KEYS_SET_MIC_DEFAULT	101
+#define KEYS_ZONE_LEN		32	/* ZONE_NAME_LEN, zone.h */
 struct keys_settings {
 	uint8_t		speed;		/* 1 to KEYS_SET_SPEED_MAX */
 	uint8_t		profile;	/* KEYS_SET_FLAT, _ADAPTIVE */
@@ -1491,6 +1493,7 @@ struct keys_settings {
 	uint8_t		volume;		/* 1 to KEYS_SET_VOLUME_MAX */
 	uint8_t		mute;		/* KEYS_SET_ON: muted */
 	uint8_t		mic;		/* 1 to KEYS_SET_VOLUME_MAX */
+	char		zone[KEYS_ZONE_LEN]; /* zone_ok's: none set is UTC */
 };
 int	keys_settings_ok(const struct keys_settings *s);
 #define KEYS_PLACE_NONE		0

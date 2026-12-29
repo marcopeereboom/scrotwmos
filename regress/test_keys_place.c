@@ -827,6 +827,10 @@ test_settings(void)
 		    "volume 102" },
 		{ offsetof(struct keys_settings, mute), 1, 3, "mute 3" },
 		{ offsetof(struct keys_settings, mic), 1, 102, "mic 102" },
+		{ offsetof(struct keys_settings, zone), 1, 'X',
+		    "a zone not in the table" },
+		{ offsetof(struct keys_settings, zone) + KEYS_ZONE_LEN - 1, 1,
+		    'X', "a zone with a byte past its name" },
 	};
 	struct keys_place_rec	r, s;
 	struct keys_settings	set;
@@ -850,6 +854,23 @@ test_settings(void)
 	set.volume = KEYS_SET_VOLUME_MAX;
 	set.mute = KEYS_SET_ON;
 	set.mic = 1;
+	(void)strlcpy(set.zone, "America/Argentina/Buenos_Aires",
+	    sizeof(set.zone));
+	memset(&r, 0, sizeof(r));
+	(void)strlcpy(r.settings.zone, "UTC", sizeof(r.settings.zone));
+	r.phrase = 1234;
+	tally_check(keys_place_rec_build(&r, buf) == 0 &&
+	    keys_place_rec_parse(buf, sizeof(buf), &s) == 0 &&
+	    memcmp(&s.settings, &r.settings, sizeof(set)) == 0 &&
+	    s.phrase == r.phrase,
+	    "settings: none, a zone alone and the phrase's time, both back");
+	memset(&r, 0, sizeof(r));
+	(void)strlcpy(r.settings.zone, "UTC", sizeof(r.settings.zone));
+	tally_check(keys_place_rec_build(&r, buf) == 0 &&
+	    !is_zero(buf, sizeof(buf)) &&
+	    keys_place_rec_parse(buf, sizeof(buf), &s) == 0 &&
+	    strcmp(s.settings.zone, "UTC") == 0,
+	    "settings: none, a zone alone set makes a record");
 	memset(&r, 0, sizeof(r));
 	r.settings = set;
 	tally_check(keys_place_rec_build(&r, buf) == 0 &&
@@ -1225,6 +1246,8 @@ test_world_state(void)
 	    sizeof(s.rec.wifi[0].pass));
 	s.rec.settings.speed = 3;
 	s.rec.settings.tap = KEYS_SET_ON;
+	(void)strlcpy(s.rec.settings.zone, "Asia/Tokyo",
+	    sizeof(s.rec.settings.zone));
 	s.rec.phrase = 1792900000;
 	memcpy(s.conf, "points = on\n", 12);
 	s.conflen = 12;
@@ -1244,8 +1267,9 @@ test_world_state(void)
 	tally_check(t.rec.wifi[0].ssid_len == 4 &&
 	    strcmp(t.rec.wifi[0].pass, "wifipass") == 0 &&
 	    t.rec.settings.speed == 3 && t.rec.settings.tap == KEYS_SET_ON &&
+	    strcmp(t.rec.settings.zone, "Asia/Tokyo") == 0 &&
 	    t.rec.phrase == 1792900000, "state: the Wi-Fi network and its "
-	    "passphrase, the settings, the phrase's time, back");
+	    "passphrase, the settings, the zone, the phrase's time, back");
 	tally_check(t.rec.flags == KEYS_PLACE_TM && is_zero(t.rec.screen,
 	    sizeof(t.rec.screen)) && is_zero(t.rec.old, sizeof(t.rec.old)) &&
 	    is_zero(t.rec.old_manifest, sizeof(t.rec.old_manifest)) &&
@@ -1356,7 +1380,7 @@ test_phrase_shown(void)
 int
 main(void)
 {
-	tally_plan(182);
+	tally_plan(186);
 	(void)signal(SIGALRM, SIG_DFL);
 	(void)alarm(WATCHDOG_S);
 	printf("a backup place's keys:\n");
