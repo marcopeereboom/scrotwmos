@@ -554,7 +554,7 @@ slot_conf(const struct install_answer *ans, const struct install_world *w,
 	 * laid down only by a swmtool built with the TEST release key, which
 	 * says so at compile time and on every install -- a release build has
 	 * none.  The kernel log left on swmdata at poweroff; MOD+Shift+F9 what
-	 * the session sees mounted and whether its root takes a write;
+	 * the session sees mounted, whether its root takes a write, its zone;
 	 * MOD+Shift+F10 its resolver file, routes, a ping of the gateway and
 	 * the proof's qemu page; MOD+Shift+F11 a real name and page over TLS;
 	 * MOD+Shift+F12 that page in firefox; MOD+Shift+F6 the hour by the
@@ -585,7 +585,8 @@ slot_conf(const struct install_answer *ans, const struct install_world *w,
 	    "boot_log\t\t= 1\n"
 	    "program[probe]\t\t= sh -c 'cat /proc/self/mountinfo > "
 	    "\"$HOME/mnt.probe\"; if touch /.probe 2>/dev/null; then echo "
-	    "root-rw; else echo root-ro; fi >> \"$HOME/mnt.probe\"'\n"
+	    "root-rw; else echo root-ro; fi >> \"$HOME/mnt.probe\"; "
+	    "echo \"TZ=$TZ\" >> \"$HOME/mnt.probe\"'\n"
 	    "bind[probe]\t\t= MOD+Shift+F9\n"
 	    APPLIANCE_OPENPROBE
 	    APPLIANCE_CTLPROBE

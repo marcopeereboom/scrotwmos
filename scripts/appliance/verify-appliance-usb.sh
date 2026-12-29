@@ -68,6 +68,9 @@
 #     virtio-vga, which OVMF's framebuffer and so the dom0 take as the
 #     display GPU) is held, the monitor says its row, and MOD+F9 draws
 #     its GPU part (gpu_f9_why).
+#   the time zone (the first slot): the session was told the plan's at its
+#     launch, and F12 picks another by name, which a terminal opened next
+#     in vm1 and one in the container both have (zone_why).
 #   the share (ab only): its monitor mounts it once, and no other world's
 #     mounts one; vm3, an ab session not put in it, is given no route to
 #     it (no share on its VM's command line, no virtio-fs device); on the
@@ -584,6 +587,8 @@ cg_why() {
 probe_why() {
 	[ -s "$1" ] || { echo "no mount probe from the session"; return; }
 	grep -qx root-rw "$1" && { echo "the session's root took a write"; return; }
+	# The plan's zone, told at the session's launch.
+	grep -qx TZ=UTC "$1" || { echo "the session has not the plan's time zone"; return; }
 	grep -qx root-ro "$1" || { echo "the probe left no verdict on the root"; return; }
 	awk '$5 == "/" { split($6, o, ","); if (o[1] != "ro") bad = 1; seen = 1 }
 	    END { exit !(seen && !bad) }' "$1" ||
@@ -648,17 +653,28 @@ f12_same() {
 	cmp -s -i "$_o:$_o" "$1" "$2"
 }
 
-# F12: natural scrolling changed on the first slot's boot, drawn,
-# saved once, and no value in the log.
+# F12: the time zone picked by name, then natural scrolling changed, on
+# the first slot's boot: the second drawn, each saved once, and no value
+# in the log.
 f12_why() {
 	[ -s "$2" ] && [ -s "$3" ] || { echo "no shots of F12"; return; }
 	! f12_same "$2" "$3" || { echo "F12's change was not drawn"; return; }
 	tr -d '\r' < "$1" > "$W/f12.log"
-	[ "$(grep -ac 'monitor: settings saved$' "$W/f12.log")" = 1 ] ||
-	    { echo "F12's change not saved once"; return; }
+	[ "$(grep -ac 'monitor: settings saved$' "$W/f12.log")" = 2 ] ||
+	    { echo "F12's two changes not saved once each"; return; }
 	! grep -aE 'monitor: settings' "$W/f12.log" |
 	    grep -avq 'monitor: settings saved$' ||
 	    echo "the monitor said more of the settings than saved"
+}
+
+# <zone probe>: a terminal of vm1's, then one of the container's, opened
+# after F12 picked the zone, both sessions running since the boot, name it.
+zone_why() {
+	[ -s "$1" ] || { echo "no zone probe from the session"; return; }
+	[ "$(cat "$1")" = "America/Chicago
+America/Chicago" ] ||
+	    echo "vm1's and the session's time zone not America/Chicago: $(
+	    tr '\n' ' ' < "$1")"
 }
 
 # The panels' shots (MOD+F8, MOD+F7, F1's About): each taken, and the
@@ -712,8 +728,11 @@ world_boot() {
 	echo "verify-appliance-usb[$_u]: booting"
 	# This boot's start: a boot log or a probe older is another boot's.
 	_t0=$(date +%s)
+	# The zone vm1's terminal left in the share, then this one's.
+	_zc="cd;cat /share/vm1.tz >zone.probe;printenv TZ >>zone.probe"
 	SWM_TEST_PASS="$SWM_TEST_PASS" SWM_TEST_WRONG="wrong${SWM_TEST_PASS}x" \
-	    SWM_TEST_SEQ="seq 9999" \
+	    SWM_TEST_SEQ="$_zc;seq 9999" SWM_TEST_ZONE=Chicago \
+	    SWM_TEST_VMTZ="printenv TZ >/share/vm1.tz" \
 	    timeout 600 "$DRIVER" --img "$IMG" --$DISK_BUS-disk --net --nic e1000e \
 	    --ovmf "$OVMF" --vars "$W/vars.fd" $KVM --viommu \
 	    --mem "$PROOF_MACHINE_MIB" \
@@ -757,9 +776,22 @@ world_boot() {
 	    ${_pd:+--key} ${_pd:+"down"} ${_pd:+--keyshot} ${_pd:+"$_f1"} \
 	    ${_pd:+--key} ${_pd:+"esc"} \
 	    ${_pd:+--key} ${_pd:+"meta_l f12"} ${_pd:+--key} ${_pd:+"down"} \
-	    ${_pd:+--key} ${_pd:+"down"} ${_pd:+--keyshot} ${_pd:+"$_f12a"} \
+	    ${_pd:+--key} ${_pd:+"down"} ${_pd:+--key} ${_pd:+"down"} \
+	    ${_pd:+--key} ${_pd:+"down"} ${_pd:+--key} ${_pd:+"down"} \
+	    ${_pd:+--key} ${_pd:+"down"} ${_pd:+--key} ${_pd:+"down"} \
+	    ${_pd:+--key} ${_pd:+"down"} ${_pd:+--key} ${_pd:+"ret"} \
+	    ${_pd:+--type-env} ${_pd:+SWM_TEST_ZONE} \
+	    ${_pd:+--until} ${_pd:+"monitor: settings saved"} \
+	    ${_pd:+--key} ${_pd:+"up"} ${_pd:+--key} ${_pd:+"up"} \
+	    ${_pd:+--key} ${_pd:+"up"} ${_pd:+--key} ${_pd:+"up"} \
+	    ${_pd:+--key} ${_pd:+"up"} ${_pd:+--key} ${_pd:+"up"} \
+	    ${_pd:+--keyshot} ${_pd:+"$_f12a"} \
 	    ${_pd:+--key} ${_pd:+"kp_add"} ${_pd:+--keyshot} ${_pd:+"$_f12b"} \
 	    ${_pd:+--key} ${_pd:+"esc"} \
+	    ${_pd:+--key} ${_pd:+"meta_l 2"} ${_pd:+--key} ${_pd:+"meta_l shift ret"} \
+	    ${_pd:+--until} ${_pd:+"session vm1: surface 1 created"} \
+	    ${_pd:+--wait} ${_pd:+3} ${_pd:+--type-env} ${_pd:+SWM_TEST_VMTZ} \
+	    ${_pd:+--wait} ${_pd:+2} ${_pd:+--key} ${_pd:+"meta_l 1"} \
 	    ${_f12c:+--key} ${_f12c:+"meta_l f12"} ${_f12c:+--key} ${_f12c:+"down"} \
 	    ${_f12c:+--key} ${_f12c:+"down"} ${_f12c:+--keyshot} ${_f12c:+"$_f12c"} \
 	    ${_f12c:+--key} ${_f12c:+"esc"} \
@@ -1050,7 +1082,7 @@ boot_world() {
 			_why=$_pw
 		elif _pw=$(stale_why "$_t0" "$W/bootlog/mnt.probe" \
 		    "$W/bootlog/net.probe" "$W/bootlog/share.probe" \
-		    "$W/bootlog/cg.probe") &&
+		    "$W/bootlog/cg.probe" "$W/bootlog/zone.probe") &&
 		    [ -n "$_pw" ]; then
 			_why=$_pw
 		elif _pw=$(probe_why "$W/bootlog/mnt.probe" "$_ss") && [ -n "$_pw" ]; then
@@ -1063,6 +1095,8 @@ boot_world() {
 			_why=$_pw
 		elif _pw=$(cg_why "$W/bootlog/cg.probe") && [ -n "$_pw" ]; then
 			sed 's/^/    cg: /' "$W/bootlog/cg.probe" 2>/dev/null
+			_why=$_pw
+		elif _pw=$(zone_why "$W/bootlog/zone.probe") && [ -n "$_pw" ]; then
 			_why=$_pw
 		else
 			cp $_bl "$OUTDIR/"
