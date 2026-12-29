@@ -73,6 +73,7 @@
 #include <string.h>
 #include "lib/libcompat/rw.h"
 #include "lib/libcompat/strl.h"
+#include "lib/libcompat/zone.h"
 #include "lib/libcompat/closefrom.h"	/* closefrom() shim on musl / glibc < 2.34 */
 #include <time.h>
 #include <unistd.h>
@@ -218,6 +219,10 @@ static struct wlr_layer_shell_v1	*layer_shell;
 static struct wlr_seat			*seat;
 /* PRIMARY and CLIPBOARD one: the compositor's CLIP_SYNC, 1 until it says. */
 static int				 clip_sync = 1;
+
+/* The world's time zone, as the environment says it: "" until ZONE's. */
+static char		 zone_env[sizeof("TZ=") + ZONE_NAME_LEN];
+_Static_assert(BUS_ZONE_LEN == ZONE_NAME_LEN, "a zone's field is one size");
 static struct wlr_output		*headless_output;
 static struct wlr_scene_output		*scene_output;
 
@@ -3658,6 +3663,7 @@ static const char *env_allowlist[] = {
 	"LANGUAGE=",
 	"LC_",		/* LC_ALL, LC_CTYPE, etc. */
 	"TERM=",
+	"TZ=",		/* session_env's, over the world's (zone_env) */
 	/*
 	 * DISPLAY is not inherited here.  Like the host compositor, this
 	 * one hands each child the address of its OWN X server (see
@@ -3741,10 +3747,10 @@ spawn_build_envp(char **out, int max, const char *token)
 	char			 wlbuf[PATH_MAX];
 	struct passwd		*pw;
 	int			 ei, i;
-	int			 have_home, have_user;
+	int			 have_home, have_user, have_zone;
 
 	ei = 0;
-	have_home = have_user = 0;
+	have_home = have_user = have_zone = 0;
 
 	/*
 	 * WAYLAND_DISPLAY: always set from auto-detected socket.
@@ -3807,9 +3813,15 @@ spawn_build_envp(char **out, int max, const char *token)
 				have_home = 1;
 			if (strncmp(environ[i], "USER=", 5) == 0)
 				have_user = 1;
+			if (strncmp(environ[i], "TZ=", 3) == 0)
+				have_zone = 1;
 			out[ei++] = environ[i];
 		}
 	}
+
+	/* The world's time zone, F12's, where session_env names none. */
+	if (!have_zone && zone_env[0] != '\0' && ei < max - 4)
+		out[ei++] = zone_env;
 
 	for (i = 0; open_placed && i < 2 && ei < max - 4; i++)
 		out[ei++] = open_env[i];
@@ -4645,6 +4657,23 @@ bus_handle_keymap(void)
 	xkb_context_unref(ctx);
 }
 
+/* The world's time zone, for each program started from now on. */
+static void
+bus_handle_zone(const struct bus_msg *msg)
+{
+	const char	*name = msg->u.zone.name;
+
+	if (bus_msg_validate_zone(&msg->u.zone) != 0 || !zone_ok(name)) {
+		wlr_log(WLR_ERROR, "ZONE: not a zone of the table");
+		return;
+	}
+	zone_env[0] = '\0';
+	if (name[0] != '\0')
+		(void)snprintf(zone_env, sizeof(zone_env), "TZ=%s", name);
+	wlr_log(WLR_INFO, "time zone: %s", name[0] != '\0' ? name :
+	    "the root's");
+}
+
 static void
 bus_handle_msg(struct bus_msg *msg)
 {
@@ -4701,6 +4730,9 @@ bus_handle_msg(struct bus_msg *msg)
 		clip_sync = (int)msg->u.clip_sync.on;
 		wlr_log(WLR_INFO, "clipboard: primary and clipboard %s",
 		    clip_sync ? "one" : "apart");
+		break;
+	case BUS_MSG_ZONE:
+		bus_handle_zone(msg);
 		break;
 	case BUS_MSG_SURFACE_CLOSE:
 		bus_handle_close(msg);

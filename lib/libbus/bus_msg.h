@@ -40,7 +40,7 @@
 
 /* Protocol version.  Bump major on breaking changes. */
 #define BUS_VERSION_MAJOR	3
-#define BUS_VERSION_MINOR	26	/* 1: NET_PORT_ADD, _DEL; 2:
+#define BUS_VERSION_MINOR	27	/* 1: NET_PORT_ADD, _DEL; 2:
 					 * NET_PORT_DROPPED, every DEL
 					 * answered; 3: NET_TIME; 4:
 					 * CLIP_SYNC; 5: BUF_*; 6: frames
@@ -68,7 +68,7 @@
 					 * SPAWN_OWN's FILE_LIST, FILE_OUT
 					 * of a file named; 25: DEV_USB's
 					 * and DEV_AUTH's cls; 26:
-					 * CTL_CHAN_* */
+					 * CTL_CHAN_*; 27: ZONE */
 /* The minor the net VM's Wi-Fi types need, both ways (see below). */
 #define BUS_MINOR_NET_WIFI	10
 /* The minor NET_UPLINK needs from the compositor (see below). */
@@ -167,6 +167,8 @@
  * compositor takes none from a session below it.
  */
 #define BUS_MINOR_CTL_CHAN	26
+/* The minor ZONE needs from a session (see below). */
+#define BUS_MINOR_ZONE		27
 
 /* --- Message types ------------------------------------------------------- */
 
@@ -209,6 +211,14 @@
 
 /* Session tells compositor a menu of it opened or closed (minor 14). */
 #define BUS_MSG_MENU		0x010a
+
+/*
+ * Compositor tells the session its world's time zone (minor 27): at
+ * launch, before any SPAWN, and when F12 changes it.  The session gives
+ * it to each program it starts from then on, as TZ; one that runs keeps
+ * its own.
+ */
+#define BUS_MSG_ZONE		0x010b
 
 /* Input channel — compositor → session */
 #define BUS_MSG_KEY		0x0200
@@ -761,6 +771,12 @@ struct bus_scroll {
 #define BUS_KEYMAP_MAX	(1024 * 1024)
 struct bus_keymap {
 	uint64_t	size;
+};
+
+/* BUS_MSG_ZONE */
+#define BUS_ZONE_LEN	32		/* ZONE_NAME_LEN, zone.h */
+struct bus_zone {
+	char		name[BUS_ZONE_LEN];	/* NULs after it; "" none */
 };
 
 /* BUS_MSG_CLIP_SYNC */
@@ -1493,6 +1509,7 @@ struct bus_msg {
 		struct bus_scroll		scroll;
 		struct bus_keymap		keymap;
 		struct bus_clip_sync		clip_sync;
+		struct bus_zone			zone;
 		struct bus_shm_create		shm_create;
 		struct bus_shm_destroy		shm_destroy;
 		struct bus_buf_formats		buf_formats;
@@ -1715,6 +1732,13 @@ int		bus_msg_validate_keymap(const struct bus_keymap *km);
  * otherwise.
  */
 int		bus_msg_validate_clip_sync(const struct bus_clip_sync *cs);
+
+/*
+ * Validate a ZONE payload: a name and then NULs alone, one at least.
+ * Whether it is a zone is its receiver's to check (zone_ok).  Returns 0
+ * if valid, -1 otherwise.
+ */
+int		bus_msg_validate_zone(const struct bus_zone *z);
 
 /*
  * Validate a NET_PORT_ADD payload: tag in BUS_NET_TAG_MIN..maxtag (at

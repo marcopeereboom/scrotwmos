@@ -76,6 +76,8 @@ static const struct msg_info msg_table[] = {
 	    "SCROLL",		BUS_DIR_TO_SESSION },
 	{ BUS_MSG_CLIP_SYNC,		sizeof(struct bus_clip_sync),
 	    "CLIP_SYNC",	BUS_DIR_TO_SESSION },
+	{ BUS_MSG_ZONE,			sizeof(struct bus_zone),
+	    "ZONE",		BUS_DIR_TO_SESSION },
 	{ BUS_MSG_SHM_CREATE,		sizeof(struct bus_shm_create),
 	    "SHM_CREATE",	BUS_DIR_TO_COMPOSITOR },
 	{ BUS_MSG_SHM_DESTROY,		sizeof(struct bus_shm_destroy),
@@ -377,6 +379,19 @@ bus_msg_validate_clip_sync(const struct bus_clip_sync *cs)
 	if (cs == NULL || cs->on > 1)
 		return (-1);
 	return (0);
+}
+
+int
+bus_msg_validate_zone(const struct bus_zone *z)
+{
+	size_t	i;
+
+	if (z == NULL)
+		return (-1);
+	for (i = strnlen(z->name, sizeof(z->name)); i < sizeof(z->name); i++)
+		if (z->name[i] != '\0')
+			return (-1);
+	return (z->name[sizeof(z->name) - 1] == '\0' ? 0 : -1);
 }
 
 int

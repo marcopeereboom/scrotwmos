@@ -102,6 +102,11 @@ test_payload_len_clipboard(void)
 	tally_check(bus_msg_payload_len(BUS_MSG_CLIP_SYNC, NULL) ==
 	    sizeof(struct bus_clip_sync),
 	    "payload_len CLIP_SYNC");
+	tally_check(bus_msg_payload_len(BUS_MSG_ZONE, NULL) ==
+	    sizeof(struct bus_zone) && sizeof(struct bus_zone) % 8 == 0 &&
+	    strcmp(bus_msg_type_name(BUS_MSG_ZONE), "ZONE") == 0 &&
+	    bus_msg_direction(BUS_MSG_ZONE) == BUS_DIR_TO_SESSION,
+	    "ZONE: its length, its name, to the session");
 	tally_check(bus_msg_payload_len(BUS_MSG_SHM_CREATE, NULL) ==
 	    sizeof(struct bus_shm_create),
 	    "payload_len SHM_CREATE");
@@ -1746,6 +1751,24 @@ test_validate_clip_sync(void)
 }
 
 static void
+test_validate_zone(void)
+{
+	struct bus_zone	z;
+
+	memset(&z, 0, sizeof(z));
+	tally_check(bus_msg_validate_zone(&z) == 0, "validate_zone none");
+	memcpy(z.name, "Asia/Tokyo", 10);
+	tally_check(bus_msg_validate_zone(&z) == 0, "validate_zone a name");
+	z.name[12] = 'x';
+	tally_check(bus_msg_validate_zone(&z) == -1,
+	    "validate_zone a byte past the name refused");
+	memset(z.name, 'A', sizeof(z.name));
+	tally_check(bus_msg_validate_zone(&z) == -1,
+	    "validate_zone no NUL refused");
+	tally_check(bus_msg_validate_zone(NULL) == -1, "validate_zone NULL");
+}
+
+static void
 test_validate_keymap(void)
 {
 	struct bus_keymap	km;
@@ -3053,7 +3076,7 @@ test_ctl_records(void)
 int
 main(void)
 {
-	tally_plan(578);
+	tally_plan(584);
 	fprintf(stderr, "--- test_bus_msg ---\n");
 
 	test_payload_len_known();
@@ -3071,6 +3094,7 @@ main(void)
 	test_validate_menu();
 	test_validate_output_size();
 	test_validate_clip_sync();
+	test_validate_zone();
 	test_validate_keymap();
 	test_validate_shm_create();
 	test_validate_buf_range();

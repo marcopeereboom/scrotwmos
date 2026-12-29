@@ -214,6 +214,11 @@ fuzz_msg_fields(const uint8_t *data, size_t size, struct bus_hdr *hdr)
 		    msg.u.clip_sync.on > 1)
 			abort();
 		break;
+	case BUS_MSG_ZONE:
+		if (bus_msg_validate_zone(&msg.u.zone) == 0 &&
+		    strlen(msg.u.zone.name) >= sizeof(msg.u.zone.name))
+			abort();
+		break;
 	case BUS_MSG_NET_PORT_ADD:
 		if (bus_msg_validate_net_port_add(&msg.u.net_port_add,
 		    BUS_NET_TAG_MAX) == 0)

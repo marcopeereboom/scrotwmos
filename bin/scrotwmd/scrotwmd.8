@@ -192,6 +192,13 @@ when it made one, and
 from
 .Pa /etc/scrotwmos/chromium-flags
 when that file is valid.
+They get the world's time zone, which the compositor sends, in
+.Ev TZ ,
+unless
+.Nm
+has a
+.Ev TZ
+of its own.
 In a VM whose GPU path is Venus, they also get
 .Ev MESA_LOADER_DRIVER_OVERRIDE Ns = Ns Li zink .
 .Pp
@@ -201,6 +208,7 @@ Of the rest of its environment, only a fixed list passes:
 .Ev USER ,
 .Ev SHELL ,
 .Ev TERM ,
+.Ev TZ ,
 the locale, the D-Bus address,
 .Ev SWM_DM_TAG ,
 and a few GTK, Qt, and Mesa settings.

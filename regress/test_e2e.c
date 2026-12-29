@@ -2375,6 +2375,86 @@ test_spawn_job(void)
 	PASS("spawn_job");
 }
 
+/* The world's time zone sent: name and then NULs, or whatever it is. */
+static int
+zone_send(const char *name)
+{
+	struct bus_msg	msg;
+
+	memset(&msg, 0, sizeof(msg));
+	msg.hdr.type = BUS_MSG_ZONE;
+	msg.hdr.len = sizeof(msg.u.zone);
+	(void)strlcpy(msg.u.zone.name, name, sizeof(msg.u.zone.name));
+	return (bus_conn_send(&bus, &msg));
+}
+
+/* Whether a job started now has TZ want ("unset": none). */
+static int
+zone_is(uint64_t id, const char *want)
+{
+	struct bus_spawn_exit	ex;
+	char			out[64];
+
+	return (job_sh(id, "printf %s \"${TZ-unset}\"") == 0 &&
+	    job_wait(id, out, NULL, sizeof(out), &ex) == 0 &&
+	    strcmp(out, want) == 0);
+}
+
+/*
+ * The world's time zone (ZONE) in the environment of each program started
+ * after it: none before one comes, the last sent, never a name the table
+ * has not, none again for ""; and the root's config's own TZ over it
+ * (session_env's, in scrotwmd's environment).
+ */
+static void
+test_spawn_zone(void)
+{
+	struct bus_msg	msg;
+	int		own;
+
+	for (own = 0; own < 2; own++) {
+		if (own)
+			(void)setenv("TZ", "Asia/Tokyo", 1);
+		else
+			(void)unsetenv("TZ");
+		if (scene_up(0, 0, 0) != 0) {
+			(void)unsetenv("TZ");
+			return;
+		}
+		(void)unsetenv("TZ");
+		if (own) {
+			ASSERT(zone_send("Europe/Dublin") == 0 &&
+			    zone_is(1, "Asia/Tokyo"),
+			    "session_env's TZ over the world's");
+		} else {
+			ASSERT(zone_is(1, "unset"), "no zone sent: no TZ");
+			ASSERT(zone_send("America/Chicago") == 0 &&
+			    zone_is(2, "America/Chicago"), "the world's zone");
+			ASSERT(zone_send("Europe/Dublin") == 0 &&
+			    zone_is(3, "Europe/Dublin"), "a change of it");
+			ASSERT(zone_send("../../etc/passwd") == 0 &&
+			    zone_is(4, "Europe/Dublin"),
+			    "a name not in the table: the zone as it was");
+			ASSERT(zone_send("") == 0 && zone_is(5, "unset"),
+			    "none: no TZ again");
+		}
+		memset(&msg, 0, sizeof(msg));
+		msg.hdr.type = BUS_MSG_SHUTDOWN;
+		(void)bus_conn_send(&bus, &msg);
+		ASSERT(wait_scrotwmd_exit() == 0,
+		    "scrotwmd exited after SHUTDOWN");
+		if (shm_base != MAP_FAILED)
+			munmap(shm_base, shm_size);
+		shm_base = MAP_FAILED;
+		(void)close(shm_fd);
+		shm_fd = -1;
+		(void)close(bus_fd);
+		bus_fd = -1;
+		cleanup_tmpdir();
+	}
+	PASS("spawn_zone");
+}
+
 /*
  * Negative tests — verify scrotwmd handles invalid inputs gracefully.
  *
@@ -5431,6 +5511,7 @@ main(void)
 	test_spawn_wayland_surface();
 	test_spawn_no_token();
 	test_spawn_job();
+	test_spawn_zone();
 	test_rapid_create_destroy();
 	test_spawn_empty_command();
 	test_close_nonexistent_surface();
