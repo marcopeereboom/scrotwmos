@@ -3452,8 +3452,8 @@ firmware_usage(const char *sub)
  * The pick: this machine's, fetched from repo, or on a loop ESP a test's
  * plaintext (SWM_FIRMWARE, as install takes it: a qemu guest's devices
  * want none).  have (NULL none), the world's, is the pick when nothing in
- * it is new.  NULL with *len 0: none.  -1 on no memory or a test file
- * that does not read.
+ * it is new.  NULL with *len 0: none.  -1 on no memory, a package not
+ * fetched when there is have, or a test file that does not read.
  */
 static int
 firmware_pick(const char *esp, const char *repo, const uint8_t *have,

@@ -139,7 +139,9 @@ int		 firmware_same(const uint8_t *pt, size_t len,
  * repo's index says it would be picked the same, *out is a copy of it and
  * no package is fetched (the network cards' alone is 458 MB).  What it
  * cannot fetch or find it says, and goes on without: a box with no
- * firmware still installs.  -1 only on no memory.
+ * firmware still installs.  With have, a package it cannot fetch is -1,
+ * said: the world keeps have, never a pick with that package's files
+ * gone.  Else -1 only on no memory.
  */
 int		 firmware_collect(const char *repo, const uint8_t *have,
 		    size_t havelen, uint8_t **out, size_t *len);

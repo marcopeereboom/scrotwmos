@@ -605,7 +605,7 @@ test_collect(void)
 	if (system("for c in xbps-create xbps-rindex xbps-install xbps-query; "
 	    "do command -v $c || exit 1; done > /dev/null 2>&1; "
 	    "[ -d /var/db/xbps/keys ]") != 0) {
-		tally_skip_note(5, "collect: no xbps here");
+		tally_skip_note(7, "collect: no xbps here");
 		return;
 	}
 	if (mkdtemp(d) == NULL || setenv("D", d, 1) != 0)
@@ -656,10 +656,20 @@ test_collect(void)
 	    KEYS_FIRMWARE_DIR FIRMWARE_LIST, &n) == NULL,
 	    "collect: a package not fetched: no list, so the next one "
 	    "fetches again");
-	sh("rm -rf $D/r");
-	tally_check(c != NULL && firmware_collect(repo, c, cl, &g, &gl) == 0 &&
+	/* The same again, of a version the world has not. */
+	sh("for p in intel-ucode linux-firmware-amd; do sh $D/mk $p 2_1 x; "
+	    "done; rm $D/r/nonfree/*.xbps $D/r/linux-firmware-amd-*.xbps");
+	tally_check(c != NULL && firmware_collect(repo, c, cl, &g, &gl) == -1 &&
 	    g == NULL && gl == 0,
-	    "collect: no repository: none, as before, never the old as new");
+	    "collect: a package not fetched, a world with a pick: refused, "
+	    "never a smaller one");
+	sh("rm -rf $D/r");
+	tally_check(c != NULL && firmware_collect(repo, c, cl, &g, &gl) == -1 &&
+	    g == NULL && gl == 0,
+	    "collect: no repository, a world with a pick: refused");
+	tally_check(firmware_collect(repo, NULL, 0, &g, &gl) == 0 &&
+	    g == NULL && gl == 0,
+	    "collect: no repository, no pick yet: none, and no failure");
 	free(a);
 	free(b);
 	free(c);
@@ -671,7 +681,7 @@ test_collect(void)
 int
 main(void)
 {
-	tally_plan(37);
+	tally_plan(39);
 	test_names();
 	test_pkg();
 	test_ignored();

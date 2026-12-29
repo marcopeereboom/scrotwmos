@@ -1184,7 +1184,11 @@ firmware_collect(const char *repo, const uint8_t *have, size_t havelen,
 		printf("firmware: no new version: not downloaded\n");
 		goto done;
 	}
-	/* One package at a time: one not there costs its own files alone. */
+	/*
+	 * One package at a time.  For a world with none yet, one not there
+	 * costs its own files alone; a world that has a pick keeps it whole:
+	 * a smaller one could take its Wi-Fi away.
+	 */
 	for (i = 0; i < (size_t)np; i++) {
 		const char	*argv[] = { "xbps-install", "-S", "-y", "-r",
 				    root, "-R", fw_repo(pkgs[i], repo, nonfree),
@@ -1192,6 +1196,11 @@ firmware_collect(const char *repo, const uint8_t *have, size_t havelen,
 
 		if (run_tool("fetch firmware package", argv, NULL) != 0) {
 			warnx("firmware: %s: not fetched", pkgs[i]);
+			if (have != NULL) {
+				warnx("firmware: the world keeps what it has");
+				rc = -1;
+				goto done;
+			}
 			/* Not whole: no list, so the next one fetches again. */
 			free(list);
 			list = NULL;

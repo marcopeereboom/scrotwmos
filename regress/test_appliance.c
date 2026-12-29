@@ -8505,7 +8505,8 @@ fw_is(const char *espdev, const char *efi, const char *user,
  * asks for in it.  marco's slots take it; then the packages go and the
  * index stays: nothing is new, so none is fetched, nothing is written and
  * the world keeps what it has.  Then the microcode's package a new
- * version: fetched, and taken.
+ * version: fetched, and taken.  Then a newer one that does not download:
+ * refused, nothing written.
  */
 static void
 firmware_new(char *espdev, const char *efi)
@@ -8583,10 +8584,21 @@ firmware_new(char *espdev, const char *efi)
 	    fw_of(espdev, efi, "marco", "banana12", d2) == 1 &&
 	    memcmp(d1, d2, sizeof(d1)) != 0 &&
 	    fw_is(espdev, efi, "marcob", "cherry12", d2);
+	/* A newer version whose microcode package is not there. */
+	n1 = esp_files(espdev, efi);
+	(void)snprintf(cmd, sizeof(cmd), "R='%s'; sh $R.sh $R 3_1 && "
+	    "rm $R/nonfree/*.xbps $R/linux-firmware-amd-*.xbps", repo);
+	ok = ok && system(cmd) == 0 && run_log("lfn4", NULL, NULL, fv) != 0 &&
+	    logged("lfn4", "the world keeps what it has") &&
+	    fw_is(espdev, efi, "marco", "banana12", d2) &&
+	    fw_is(espdev, efi, "marcob", "cherry12", d2) &&
+	    fw_blob_opens(espdev, efi, "marco", "banana12", d2) == 1 &&
+	    esp_files(espdev, efi) == n1;
 	if (ok && !mounted_under(efi))
 		PASS();
 	else
-		FAILM("fetched with nothing new, or a new version not taken");
+		FAILM("fetched with nothing new, a new version not taken, or "
+		    "a part of one taken");
 }
 
 /*
