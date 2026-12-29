@@ -651,7 +651,7 @@ img_userland(const struct img *im, int fd, const char *const services[],
 		    buf) != 0)
 			return (-1);
 	}
-	if (fill_ssh_client(fd) != 0 ||
+	if (fill_ssh_client(fd) != 0 || fill_zone(fd) != 0 ||
 	    img_scan(fd, "etc/ssh", "ssh_host_", NULL, 0) != 0 ||
 	    img_scan(fd, "etc", "machine-id", NULL, 0) != 0)
 		return (-1);

@@ -600,8 +600,9 @@ int	cmd_kernel_verify(int argc, char **argv);
 /*
  * A world root's own files, once its packages are in, under the root open
  * as rootfd and never through a link or into a FIFO in it: C.UTF-8, the
- * fill's default and lang enabled in libc-locales, the default made it, the
- * desktop's fonts and foot, the resolver file, the root 0755, .old_root,
+ * fill's default and lang enabled in libc-locales, the default made it, a
+ * time zone (fill_zone), the desktop's fonts and foot, the resolver file,
+ * the root 0755, .old_root,
  * the home's mount point when home, swmdata and efi when rescue, and
  * when rescue own, the worlds' repo, and kernels, the release's VM
  * kernels, copied beside its swmtool (fill_repo_copy; the root mounted
@@ -625,6 +626,13 @@ int	fill_file_at(int dirfd, const char *name, const void *buf, size_t len,
  * has none).  0, or -1 said.
  */
 int	fill_ssh_client(int rootfd);
+/*
+ * UTC as the root rootfd's etc/localtime, tzdata's file; one that is
+ * there stays.  It is the zone of what a session does not start itself:
+ * its programs are given the world's zone as TZ (scrotwmd, ZONE).  0, or
+ * -1 said.
+ */
+int	fill_zone(int rootfd);
 /*
  * name in the directory dirfd, opened with flags (O_APPEND, O_CREAT and
  * mode too) never via a link and never blocking (a FIFO a package laid

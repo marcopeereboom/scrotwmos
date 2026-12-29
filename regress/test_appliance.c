@@ -5013,6 +5013,7 @@ add_on_install(const char *espdev, const char *efi, const char *dev,
 	    APPLIANCE_NVIDIA_NAME "/old.xbps") &&
 	    !root_has(smnt, wm[1], roots[2], ".swmrepo") &&
 	    !root_has(smnt, wm[1], roots[2], ".swmnvidia") &&
+	    root_has(smnt, wm[1], roots[2], "etc/localtime") &&
 	    root_holds(smnt, wm[1], roots[2], "added", got, sizeof(got)) &&
 	    strcmp(got, UPDATED_R) == 0;
 	puts_to(pf, "decoy decoy123\n", 0600);
@@ -11419,6 +11420,9 @@ root_files(struct built *b)
 		    "en_US.UTF-8 UTF-8\n#ja_JP.UTF-8 UTF-8\n"
 		    "de_DE.UTF-8 UTF-8\n#en_US.UTF-8 ISO-8859-1\n") == 0;
 		free(got);
+		/* A time zone of its own, UTC, as it had none. */
+		ok = ok && link_is("fr/etc/localtime",
+		    "../usr/share/zoneinfo/UTC");
 		at("fr/etc/fonts/conf.d/70-yes-bitmaps.conf", p, sizeof(p));
 		l = readlink(p, q, sizeof(q) - 1);
 		q[l > 0 ? l : 0] = '\0';
@@ -11480,11 +11484,14 @@ root_files(struct built *b)
 	(void)mkdir(p, 0755);
 	at("fr2/etc/resolv.conf", p, sizeof(p));
 	ok = symlink("/run/resolv.conf", p) == 0;
+	at("fr2/etc/localtime", p, sizeof(p));
+	ok = ok && symlink("../usr/share/zoneinfo/Asia/Tokyo", p) == 0;
 	fl.root = "fr2";
 	fl.home = 0;
 	fl.rescue = 1;
 	ok = ok && caught(files_in, &fl, buf, sizeof(buf)) == 0 &&
 	    absent("fr2/home") && is("fr2/etc/resolv.conf", S_IFLNK) &&
+	    link_is("fr2/etc/localtime", "../usr/share/zoneinfo/Asia/Tokyo") &&
 	    is("fr2/.old_root", S_IFDIR) && is("fr2/swmdata", S_IFDIR) &&
 	    is("fr2/efi", S_IFDIR);
 	if (ok) {

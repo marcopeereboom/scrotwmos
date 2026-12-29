@@ -756,6 +756,8 @@ const char *const	answer_essentials[] = {
 	"jq",
 	/* the software GL runtime apps need, and TLS roots */
 	"mesa-dri", "ca-certificates",
+	/* the zones, for the TZ a session gives its programs */
+	"tzdata",
 	/*
 	 * A session's sound, for scrotwmd to start (bin/scrotwmd/sound.c):
 	 * PipeWire, its PulseAudio server and tools with it; WirePlumber,

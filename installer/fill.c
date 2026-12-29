@@ -4410,6 +4410,24 @@ done:
 }
 
 int
+fill_zone(int rootfd)
+{
+	int	d, rc;
+
+	if ((d = dir_in(rootfd, "etc")) < 0) {
+		warn("etc in image");
+		return (-1);
+	}
+	if ((rc = symlinkat("../usr/share/zoneinfo/UTC", d,
+	    "localtime")) != 0 && errno == EEXIST)
+		rc = 0;
+	if (rc != 0)
+		warn("etc/localtime in image");
+	(void)close(d);
+	return (rc);
+}
+
+int
 fill_root_files(int rootfd, const char *mnt, const char *own,
     const char *kernels, const char *session, const char *lang, int home,
     int rescue, int dark)
@@ -4417,7 +4435,7 @@ fill_root_files(int rootfd, const char *mnt, const char *own,
 	/* The screen's density, read once for the whole root. */
 	int	px = fill_font_px("/sys");
 
-	if (root_locale(rootfd, lang) != 0 ||
+	if (root_locale(rootfd, lang) != 0 || fill_zone(rootfd) != 0 ||
 	    root_desktop(rootfd, px) != 0 ||
 	    root_dark(rootfd, dark, px) != 0 ||
 	    root_prompt(rootfd, session) != 0 || root_path(rootfd) != 0 ||

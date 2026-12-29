@@ -7190,6 +7190,22 @@ add_nvidia_conf(const char *mnt)
 	return (rc);
 }
 
+/* The root at mnt given a time zone when it has none (fill_zone). */
+static int
+add_zone(const char *mnt)
+{
+	int	fd, rc;
+
+	if ((fd = open(mnt, O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+	    O_CLOEXEC)) < 0) {
+		warn("%s", mnt);
+		return (-1);
+	}
+	rc = fill_zone(fd);
+	(void)close(fd);
+	return (rc);
+}
+
 /*
  * add's packages; update's every package, xbps first: xbps-install
  * refuses a system update while xbps itself has one.  Then every
@@ -7201,7 +7217,7 @@ add_nvidia_conf(const char *mnt)
  * no -u: it installs the ones the root lacks and leaves the rest, all
  * current now, so a tool that joined the list after a world was
  * installed reaches it at the next update (else it does
- * not).
+ * not); and the zone of a root laid with none (add_zone).
  * update's xbps said only when it fails: its words kept aside, then to
  * stderr.
  */
@@ -7228,7 +7244,7 @@ add_xbps(struct add_in *in, const char *mnt)
 	rc = add_xbps_run(in, mnt, "-Syu", first, 1) != 0 ||
 	    add_xbps_run(in, mnt, "-Syu", in->pkg, 0) != 0 ||
 	    add_xbps_run(in, mnt, "-Sy", (char *const *)answer_essentials,
-	    ne) != 0 ? -1 : 0;
+	    ne) != 0 || add_zone(mnt) != 0 ? -1 : 0;
 	exec_log(-1);
 	if (rc != 0 && lseek(fd, 0, SEEK_SET) == 0) {
 		(void)fflush(stdout);
