@@ -31,6 +31,7 @@
 
 #include "installer/appliance.h"
 #include "lib/libdigest/sha256.h"
+#include "lib/libcompat/zone.h"
 #include "lib/libkeys/keys.h"
 #include "lib/libtpm/tpm2.h"	/* TPM2_SEALED_MAX: the TOTP seal */
 #include "lib/libsession/gpu.h"	/* gpu_scan, gpu_is_net */
@@ -989,9 +990,9 @@ appliance_compute(const struct install_answer *ans,
 		warn("strdup");
 		return (-1);
 	}
-	if (strcmp(ans->timezone, "UTC") != 0) {
-		warnx("timezone %s: dom0 with worlds runs UTC (zone of "
-		    "its own is not laid down yet)", ans->timezone);
+	/* Each world's, in its record: dom0 has no zone files to read. */
+	if ((a->zone = zone_find(ans->timezone)) == NULL) {
+		warnx("timezone %s: unknown timezone", ans->timezone);
 		return (-1);
 	}
 	if ((a->disk = strdup(t->disk)) == NULL ||
@@ -1005,6 +1006,7 @@ appliance_compute(const struct install_answer *ans,
 	a->in.release_pk = release_pk;
 	a->in.esp = a->esp;
 	a->in.kbd = a->kbd;
+	a->in.zone = a->zone;
 	/* The one time every file of the install is given. */
 	return (provision_now(&a->in.stamp));
 }

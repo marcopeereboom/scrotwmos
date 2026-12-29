@@ -55,9 +55,9 @@
  *     partition 2 with swmdata after it; a disk with just room taken, one
  *     MiB less and a swap under 256 MiB refused; the ESP at its floor, and
  *     past it (within bounds) for a large image;
- *   - refused: a keyboard other than the media's, a zone other than UTC,
- *     a plain-http repo (a local one is taken), more slots than keys.wrap
- *     holds (eight taken);
+ *   - refused: a keyboard other than the media's, a zone not of the
+ *     table, a plain-http repo (a local one is taken), more slots than
+ *     keys.wrap holds (eight taken);
  *   - the passwords file: taken, bound by name in any order; refused when
  *     readable by others, when a slot has none, when a name is unknown or
  *     given twice, when a line is not "username password" -- and no
@@ -6136,6 +6136,8 @@ rekey_legs(struct built *b)
 	    sizeof(st.rec.wifi[0].pass));
 	st.rec.settings.speed = 3;
 	st.rec.settings.tap = KEYS_SET_ON;
+	(void)strlcpy(st.rec.settings.zone, "Asia/Tokyo",
+	    sizeof(st.rec.settings.zone));
 	st.conflen = strlen(conf);
 	memcpy(st.conf, conf, st.conflen);
 	memcpy(st.host, "deadbox", 7);
@@ -6262,7 +6264,9 @@ rekey_legs(struct built *b)
 	ok = ok && (n = open_blob(store, mo, KEYS_BLOB_PLACE, NULL, rb,
 	    sizeof(rb))) > 0 && keys_place_rec_parse(rb, (size_t)n, &rec) ==
 	    0 && rec.kind == KEYS_PLACE_NONE && rec.settings.speed == 3 &&
-	    rec.settings.tap == KEYS_SET_ON && rec.wifi[0].ssid_len == 4 &&
+	    rec.settings.tap == KEYS_SET_ON &&
+	    strcmp(rec.settings.zone, "Asia/Tokyo") == 0 &&
+	    rec.wifi[0].ssid_len == 4 &&
 	    memcmp(rec.wifi[0].ssid, "home", 4) == 0 &&
 	    strcmp(rec.wifi[0].pass, "wifipass") == 0;
 	(void)snprintf(p, sizeof(p), "%s/%s", store, PROVISION_ADDING);
@@ -11101,8 +11105,8 @@ answers(struct built *b)
 	size_t		 i;
 	int		 ok;
 
-	TEST("a layout the media has not, another zone: refused; de, plain "
-	    "http taken");
+	TEST("a layout the media has not, a zone not of the table: refused; "
+	    "de, Lisbon, plain http taken");
 	ok = 1;
 	{
 		static const struct {
@@ -11110,8 +11114,8 @@ answers(struct built *b)
 		} bad[] = {
 			{ "fr", "UTC", "https://m.example/current",
 			    "install media has no such layout" },
-			{ "us", "Europe/Amsterdam", "https://m.example/current",
-			    "runs UTC" },
+			{ "us", "US/Central", "https://m.example/current",
+			    "timezone US/Central: unknown timezone" },
 		};
 
 		for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
@@ -11126,9 +11130,11 @@ answers(struct built *b)
 			unbuild(b);
 		}
 		/* A layout the media compiled: taken. */
-		answer_at("abad.conf", "de", FAKE_DISK, "UTC",
+		answer_at("abad.conf", "de", FAKE_DISK, "Europe/Lisbon",
 		    "https://m.example/current", NULL);
 		if (caught(build, b, buf, sizeof(buf)) != 0 ||
+		    b->app.in.zone == NULL ||
+		    strcmp(b->app.in.zone, "Europe/Lisbon") != 0 ||
 		    b->app.keymap == NULL ||
 		    strstr(b->app.keymap, "/de.xkb") == NULL) {
 			printf("\n    de: %s", buf);
@@ -15378,7 +15384,7 @@ install_loop(struct built *b)
 		if (ok) {
 			mode_t	om;
 
-			answer_at("i.conf", "us", dev, "UTC", REPO,
+			answer_at("i.conf", "us", dev, "Pacific/Chatham", REPO,
 			    "allow_hotplug = yes\nswap = 512M\n");
 			nic_sys("nicbox");
 			/* The modes it lays are its own, not its caller's. */
@@ -15631,6 +15637,24 @@ install_loop(struct built *b)
 				    sizeof(buf)) == KEYS_SHARE_BLOB_LEN;
 				for (j = 0; ok && j < KEYS_SHARE_BLOB_LEN; j++)
 					ok = buf[j] == 0;
+			}
+			/* Each world's record: the zone answered, no more. */
+			for (k = 0; ok && k < 3; k++) {
+				static struct keys_place_rec	 rec, want;
+
+				memset(&want, 0, sizeof(want));
+				(void)strlcpy(want.settings.zone,
+				    "Pacific/Chatham",
+				    sizeof(want.settings.zone));
+				ok = open_blob(store, master[k],
+				    KEYS_BLOB_PLACE, NULL, (uint8_t *)buf,
+				    sizeof(buf)) == KEYS_PLACE_REC_LEN &&
+				    keys_place_rec_parse((uint8_t *)buf,
+				    KEYS_PLACE_REC_LEN, &rec) == 0 &&
+				    memcmp(&rec, &want, sizeof(rec)) == 0;
+				if (!ok)
+					printf("\n    world %d: its record is "
+					    "not the zone's", k);
 			}
 			for (k = 0; ok && k < 4; k++) {
 				(void)snprintf(img, sizeof(img), "%s/%s", store,

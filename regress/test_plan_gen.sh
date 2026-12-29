@@ -61,8 +61,9 @@
 # nothing asked.  A dom0 is asked
 # its keyboard after the base
 # (first on the media, the base given), as a byol is, and only a layout the release compiled (keymaps/) is
-# taken; with none on the media the wizard refuses.  Its timezone is UTC,
-# not asked or said.  The wizard never offers the
+# taken; with none on the media the wizard refuses.  Its timezone is
+# asked as a byol's, UTC by default, and only one of the table of names
+# is taken, another asked again with names to try.  The wizard never offers the
 # static address install refuses, and install still refuses one in a
 # plan.  On the media (its mark, -M), which runs the install itself, the
 # screen never names the tool: a plain heading, and at the end only that
@@ -75,7 +76,7 @@
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SWMTOOL="${1:-$ROOT/build/installer/swmtool}"
 . "$ROOT/regress/tally.sh"
-PLAN=87
+PLAN=89
 
 [ -x "$SWMTOOL" ] || skip "swmtool not built (make -C installer)"
 
@@ -170,7 +171,7 @@ wizard() {
 
 # --- dom0 on the media: DHCP, A/B, rescue, decoy -------------------------
 printf '%s\n' \
-    "" "" \
+    "" "" Mars/Phobos Europe/Lisboa US/Central denver America/Chicago \
     "" \
     "" root marco marco marcob "" host none 16384 "shell,emacs" \
     "shell,firefox,c-development" "htop mpv" nosuch htop mpv htop \
@@ -207,7 +208,7 @@ gpu_box() {
 # The answers with the GPU's two questions in: vm1 on the default, which
 # is the GPU's first taker; vm2, a VM too, on its default, none.
 printf '%s\n' \
-    "" "" \
+    "" "" "" \
     "" \
     "" marco marcob "" host none 16384 "shell,firefox" "" yes yes "" \
     ab host vm1 3-5 "" "" "" "" "" "" browser "" "" "gvim -f -- x" \
@@ -243,7 +244,7 @@ GPUS="$W/amd" wizard "$W/gpu.in" "$W/amd.out" "$W/amd.plan"
 # The answers of gpu.in less the two Held GPU ones: a box with no second
 # GPU is asked none.
 printf '%s\n' \
-    "" "" \
+    "" "" "" \
     "" \
     "" marco marcob "" host none 16384 "shell,firefox" "" yes yes "" \
     ab host vm1 3-5 "" "" "" "" "" "" \
@@ -521,10 +522,26 @@ _rc=$?
     pass "-B takes dom0 or byol alone: another is a usage error" ||
     { show "$W/badb.out"; fail "-B took a base that is none (rc $_rc)"; }
 grep -qx "keyboard       = de" "$W/dom0.plan" &&
-    grep -qx "timezone       = UTC" "$W/dom0.plan" &&
-    ! grep -q "Keyboard layout\|timezone are you in" "$W/dom0.out" &&
-    pass "dom0: the keyboard and the base given, not asked; timezone UTC" ||
-    { show "$W/dom0.out"; fail "dom0: the keyboard or timezone is wrong"; }
+    ! grep -q "Keyboard layout" "$W/dom0.out" &&
+    pass "dom0: the keyboard and the base given, not asked" ||
+    { show "$W/dom0.out"; fail "dom0: the keyboard is wrong"; }
+[ "$(grep -o "What timezone are you in? \[UTC\] " "$W/dom0.out" | wc -l)" \
+    = 5 ] &&
+    grep -qx "timezone       = America/Chicago" "$W/dom0.plan" &&
+    grep -qx "timezone       = UTC" "$W/nv.plan" &&
+    grep -q "video sites stop a video in UTC" "$W/nv.out" &&
+    ! grep -q "video sites" "$W/dom0.out" &&
+    pass "dom0: the timezone asked, UTC by default and what it costs" ||
+    { show "$W/dom0.out"; fail "dom0: the timezone is wrong"; }
+grep -q "'Mars/Phobos': unknown timezone\.$" "$W/dom0.out" &&
+    grep -q "'US/Central': unknown timezone\.$" "$W/dom0.out" &&
+    grep -q "  try: Europe/Amsterdam, .*, Europe/[A-Z][a-z]*$" \
+    "$W/dom0.out" &&
+    grep -qx "  try: America/Denver" "$W/dom0.out" &&
+    [ "$(grep -c "^Type a name such as America/Chicago\.$" \
+    "$W/dom0.out")" = 2 ] &&
+    pass "dom0: a timezone not in the table asked again, names to try" ||
+    { show "$W/dom0.out"; fail "dom0: a timezone not in the table"; }
 MEDIA_KBD=xx
 wizard "$W/dom0.in" "$W/kbdx.out" "$W/kbdx.plan"
 unset MEDIA_KBD
@@ -752,7 +769,7 @@ on_media
 # --- dom0's advanced repo: the worlds' packages, so the glibc mirror ------
 # swap (a size here) and swap_fill (no here) asked after allow_hotplug
 # and thunderbolt, a dom0's only.
-printf '%s\n' "" "" yes "" "" 8G no "" "" a b "" "" "" "" "" "" "" "" done \
+printf '%s\n' "" "" "" yes "" "" 8G no "" "" a b "" "" "" "" "" "" "" "" done \
     > "$W/dom0r.in"
 wizard "$W/dom0r.in" "$W/dom0r.out" "$W/dom0r.plan"
 [ "$_rc" = 0 ] &&
@@ -768,7 +785,7 @@ grep -q "Disposables for " "$W/dom0r.out" &&
     ! grep -o "Disposables for [^?]*? ([^)]*)" "$W/dom0r.out" | grep -q egpu &&
     pass "dom0: thunderbolt no, egpu not offered" ||
     { show "$W/dom0r.out"; fail "dom0: egpu offered with thunderbolt off"; }
-printf '%s\n' "" "" yes "" yes 8G no "" "" a b "" "" "" "" "" "" "" "" done \
+printf '%s\n' "" "" "" yes "" yes 8G no "" "" a b "" "" "" "" "" "" "" "" done \
     > "$W/dom0t.in"
 wizard "$W/dom0t.in" "$W/dom0t.out" "$W/dom0t.plan"
 [ "$_rc" = 0 ] && grep -qx "thunderbolt    = yes" "$W/dom0t.plan" &&
@@ -784,7 +801,7 @@ grep -q "Fill the swap with random data? \[yes\] " "$W/dom0r.out" &&
     ! grep -q serial_console "$W/dom0r.plan" &&
     pass "dom0: advanced asks no serial console, byol's alone" ||
     { show "$W/dom0r.out"; fail "dom0: the serial console was asked"; }
-printf '%s\n' "" "" yes "" "" "" "" "" "" a b "" "" "" "" "" "" "" "" done \
+printf '%s\n' "" "" "" yes "" "" "" "" "" "" a b "" "" "" "" "" "" "" "" done \
     > "$W/dom0f.in"
 wizard "$W/dom0f.in" "$W/dom0f.out" "$W/dom0f.plan"
 [ "$_rc" = 0 ] && grep -qx "swap_fill      = yes" "$W/dom0f.plan" &&
@@ -796,7 +813,7 @@ grep -qx "swap           = 8G" "$W/dom0r.plan" &&
     { show "$W/dom0r.plan";
       fail "dom0: the swap size not asked or not written"; }
 # A bad size is asked again; none asks no fill.
-printf '%s\n' "" "" yes "" "" 7 none "" "" a b "" "" "" "" "" "" "" "" done \
+printf '%s\n' "" "" "" yes "" "" 7 none "" "" a b "" "" "" "" "" "" "" "" done \
     > "$W/dom0n.in"
 wizard "$W/dom0n.in" "$W/dom0n.out" "$W/dom0n.plan"
 [ "$_rc" = 0 ] && grep -qx "swap           = none" "$W/dom0n.plan" &&
@@ -851,7 +868,7 @@ ln -s ../../sdm "$W/dev/disk/by-id/usb-Stick_SM-0:0"
 ln -s ../../sdz "$W/dev1/disk/by-id/ata-Fixture_Disk_SZ"
 # After the worlds: the install disk, the SATA disk, the stick and the
 # disk with no name each refused by name, then sdu, its serial's link.
-printf '%s\n' "" "" yes "" "" "" "" "" "" a b "" "" "" "" "" "" "" "" done \
+printf '%s\n' "" "" "" yes "" "" "" "" "" "" a b "" "" "" "" "" "" "" "" done \
     sdz sdx sdm sdv sdu > "$W/bk.in"
 SYS="$W/bsys" DEVROOT="$W/dev" wizard "$W/bk.in" "$W/bk.out" "$W/bk.plan"
 [ "$_rc" = 0 ] && grep -q "Backup disk? (sdu or none) \[none\] " "$W/bk.out" &&
@@ -865,7 +882,7 @@ SYS="$W/bsys" DEVROOT="$W/dev" wizard "$W/bk.in" "$W/bk.out" "$W/bk.plan"
     "backup_disk    = /dev/disk/by-id/usb-WD_Elements_SU-0:0" ] &&
     pass "dom0: a USB backup disk asked after the worlds, by-id in the plan" ||
     { show "$W/bk.out"; fail "dom0: the backup disk not asked or not written"; }
-printf '%s\n' "" "" yes "" "" "" "" "" "" a b "" "" "" "" "" "" "" "" done "" \
+printf '%s\n' "" "" "" yes "" "" "" "" "" "" a b "" "" "" "" "" "" "" "" done "" \
     > "$W/bkn.in"
 SYS="$W/bsys" DEVROOT="$W/dev" wizard "$W/bkn.in" "$W/bkn.out" "$W/bkn.plan"
 [ "$_rc" = 0 ] && grep -q "Backup disk? (" "$W/bkn.out" &&
@@ -873,10 +890,10 @@ SYS="$W/bsys" DEVROOT="$W/dev" wizard "$W/bkn.in" "$W/bkn.out" "$W/bkn.plan"
     pass "dom0: backup disk none by default, no key" ||
     { show "$W/bkn.out"; fail "dom0: backup disk none wrote a key"; }
 # No second USB disk by id; no advanced; an A/B world a VM: none asked.
-printf '%s\n' "" "" yes "" "" "" "" "" "" a b "" "" "" "" "" "" "" "" done \
+printf '%s\n' "" "" "" yes "" "" "" "" "" "" a b "" "" "" "" "" "" "" "" done \
     > "$W/bk1.in"
 SYS="$W/bsys" DEVROOT="$W/dev1" wizard "$W/bk1.in" "$W/bk1.out" "$W/bk1.plan"
-printf '%s\n' "" "" yes "" "" "" "" "" "" a b vm "" "" "" "" "" "" done \
+printf '%s\n' "" "" "" yes "" "" "" "" "" "" a b vm "" "" "" "" "" "" done \
     > "$W/bkv.in"
 SYS="$W/bsys" DEVROOT="$W/dev" wizard "$W/bkv.in" "$W/bkv.out" "$W/bkv.plan"
 [ "$_rc" = 0 ] && ! grep -q "Backup disk" "$W/bk1.out" "$W/dom0r.out" \
@@ -898,7 +915,7 @@ MEDIA_BASE=
 # --- other packages: a repo on a path; no network --------------------------
 # A path's own index is asked (nothing fetched); a name not there, again.
 # A path with no nonfree is no fault: a name only there is not found.
-printf '%s\n' "" "" yes "" "" "" "" "$W/repo-dir" "" a b "" "" "" \
+printf '%s\n' "" "" "" yes "" "" "" "" "$W/repo-dir" "" a b "" "" "" \
     "" nosuch nvidia-libs htop "" "" "" "" done > "$W/appdir.in"
 wizard "$W/appdir.in" "$W/appdir.out" "$W/appdir.plan"
 [ "$_rc" = 0 ] && grep -q "'nosuch': not in $W/repo-dir" "$W/appdir.out" &&
@@ -908,7 +925,7 @@ wizard "$W/appdir.in" "$W/appdir.out" "$W/appdir.plan"
     { show "$W/appdir.out"; fail "other packages from a path repo are wrong"; }
 # No network (the fetch fails): a name cannot be found, so is asked again;
 # empty asks nothing of the repo, and is taken.
-printf '%s\n' "" "" "" "" a b "" "" "" "" htop "" "" "" "" done > "$W/nonet.in"
+printf '%s\n' "" "" "" "" "" a b "" "" "" "" htop "" "" "" "" done > "$W/nonet.in"
 FETCH=false
 wizard "$W/nonet.in" "$W/nonet.out" "$W/nonet.plan"
 FETCH=
@@ -934,7 +951,7 @@ grep -q "^Which disk to install on? (all its data is erased) \[sdz\] " "$W/byol.
     pass "the disk prompt says it is wiped, the blank disk the default" ||
     { show "$W/byol.out"; fail "the disk prompt is wrong"; }
 # On the media, which runs the install itself: taken, no more said.
-printf '%s\n' sdx "" "" "" a b "" "" "" "" "" "" "" "" done > "$W/sdxm.in"
+printf '%s\n' sdx "" "" "" "" a b "" "" "" "" "" "" "" "" done > "$W/sdxm.in"
 wizard "$W/sdxm.in" "$W/sdxm.out" "$W/sdxm.plan"
 [ "$_rc" = 0 ] && ! grep -q "holds data\|erases\|--force" "$W/sdxm.out" &&
     grep -qx "disk           = /dev/sdx" "$W/sdxm.plan" &&
@@ -943,7 +960,7 @@ wizard "$W/sdxm.in" "$W/sdxm.out" "$W/sdxm.plan"
 # A build box: the release beside the wizard, no mark.  Off the media: the
 # base asked, the tool's words, a dom0's keyboard asked, one the release
 # has: the layouts listed, again for '?'; xx, which it has not, asked again.
-printf '%s\n' "" "?" xx de sdx "" "" "" a b "" "" "" "" "" "" "" "" done \
+printf '%s\n' "" "?" xx de sdx "" "" "" "" a b "" "" "" "" "" "" "" "" done \
     > "$W/box.in"
 REL="$W/rel"
 MARK="$W/nomedia"
@@ -987,7 +1004,7 @@ fi
 
 # --- an abort: out of answers mid-world; the old plan stays --------------
 echo "the old plan" > "$W/old.plan"
-printf '%s\n' "" "" "" "" a > "$W/short.in"
+printf '%s\n' "" "" "" "" "" a > "$W/short.in"
 wizard "$W/short.in" "$W/short.out" "$W/old.plan"
 [ "$_rc" != 0 ] && grep -q "aborted" "$W/short.out" &&
     pass "a wizard out of answers stops with 'aborted'" ||
@@ -998,7 +1015,7 @@ wizard "$W/short.in" "$W/short.out" "$W/old.plan"
     fail "an abort touched the plan or left a temp file"
 
 # --- stdout: the plan printed whole, after the questions -----------------
-printf '%s\n' sdy "" "" "" a b "" "" "" "" "" "" "" "" done > "$W/std.in"
+printf '%s\n' sdy "" "" "" "" a b "" "" "" "" "" "" "" "" done > "$W/std.in"
 wizard "$W/std.in" "$W/std.out"
 sed -n '/^# ---- plan ----$/,$p' "$W/std.out" > "$W/std.plan"
 [ "$_rc" = 0 ] && grep -qx "world_users\[ab\]	= a,b" "$W/std.plan" &&
@@ -1015,7 +1032,7 @@ grep -qx "disk           = /dev/sdy" "$W/std.plan" &&
 # Each choice by its letter, its default the letter; a letter, an
 # upper-case one, or a word in capitals taken; an answer no menu takes
 # said with the letters it takes; done's letter o, as decoy holds d.
-printf '%s\n' sdy "" "" "" a b x V N SHELL "" "" "" "" "" x O > "$W/menu.in"
+printf '%s\n' sdy "" "" "" "" a b x V N SHELL "" "" "" "" "" x O > "$W/menu.in"
 wizard "$W/menu.in" "$W/menu.out" "$W/menu.plan"
 [ "$_rc" = 0 ] &&
     grep -q "Isolation? (C)ontainer or (V)M \[c\] " "$W/menu.out" &&
@@ -1033,7 +1050,7 @@ wizard "$W/menu.in" "$W/menu.out" "$W/menu.plan"
 mkdir -p "$W/full/sdx/sdx1"
 echo 67108864 > "$W/full/sdx/size"
 echo 0 > "$W/full/sdx/removable"
-printf '%s\n' "" sdx "" "" "" a b "" "" "" "" "" "" "" "" done > "$W/full.in"
+printf '%s\n' "" sdx "" "" "" "" a b "" "" "" "" "" "" "" "" done > "$W/full.in"
 SYS="$W/full" wizard "$W/full.in" "$W/full.out" "$W/full.plan"
 [ "$_rc" = 0 ] &&
     grep -q "Type the name of a disk, such as sdx\.$" "$W/full.out" &&
@@ -1043,7 +1060,7 @@ SYS="$W/full" wizard "$W/full.in" "$W/full.out" "$W/full.plan"
 
 # --- the world cap: an A/B world and seven more, then no more asked ------
 {
-	printf '%s\n' "" "" "" "" a0 b0 "" "" "" "" "" yes yes "" ""
+	printf '%s\n' "" "" "" "" "" a0 b0 "" "" "" "" "" yes yes "" ""
 	# The first extra world is first given the name already taken, "ab",
 	# and four VM sessions, the most: a fifth is not asked.
 	printf '%s\n' ab ab w1 a1 b1 "" "" "" "" "" yes no "" s1 1 "" "" "" \

@@ -238,8 +238,20 @@ lock, sleep, reboot, and power off
 .It F11 backups
 points and the backup place
 .It F12 settings
-the pointer, the keyboard, and the sound
+the pointer, the keyboard, the time zone, and the sound
 .El
+.Pp
+Each world has its own time zone.
+Some video sites stop a video in UTC.
+It starts with the one given at install; a world added later starts with
+UTC.
+Enter on the
+.Dq time zone
+row of F12 asks for another: type part of its name, such as a city.
+The bar and the tabs show the time in it at once, and each program that a
+session starts from then on gets it as
+.Ev TZ .
+A program that runs keeps its zone until it starts again.
 .Pp
 The volume keys change the onboard sound's volume and mute from any tab,
 and while the screen is locked.

@@ -246,7 +246,8 @@ v_psk(const char *s)
  * there, so a merely-well-formed name like "Foo/Bar" would give a dangling
  * symlink and a wrong clock.  On a host with no tzdata the format check stands
  * alone (the charset above already forbids '..' and shell metachars, so the
- * stat path is safe to build).
+ * stat path is safe to build).  A dom0's is one of zone.h's table too
+ * (appliance_compute): it has no tz database.
  */
 static const char *
 v_timezone(const char *s)

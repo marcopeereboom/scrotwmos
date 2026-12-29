@@ -181,6 +181,8 @@ struct prov_install {
 	struct timespec		 stamp;
 	/* The layout keys.wrap names, its credentials typed in (NULL: US). */
 	const char		*kbd;
+	/* Each world's time zone, F12's setting; NULL: not set, UTC. */
+	const char		*zone;
 	/*
 	 * A world added to an install (swmtool world): its keys.wrap, its
 	 * disk key and its store, open, in place of a swmdata.  The worlds'

@@ -141,6 +141,7 @@ struct appliance {
 	struct appliance_disk	 layout;
 	char			*keymap;	/* the layout's keymap file */
 	char			*kbd;		/* its name: keys.wrap's */
+	const char		*zone;		/* each world's, zone.h's own */
 	struct prov_install	 in;
 	struct prov_world	 world[PROV_WORLDS_MAX];
 	struct prov_image	 image[PROVISION_IMAGES_MAX];
@@ -240,9 +241,9 @@ void	 appliance_altgr_note(const char *kbd);
  * one), swmdata the
  * rest, each partition named; each image thin, filled by t->fill.
  * Refused: an answer keyboard other than the media's keymap, a timezone
- * other than UTC, a repo that is not https or a local path, a disk with no
- * room for swmdata.  No password yet
- * (appliance_passwords).  0, or -1 with the reason on stderr.
+ * not in zone.h's table, a repo that is not https or a local path, a disk
+ * with no room for swmdata.  No password yet (appliance_passwords).  0,
+ * or -1 with the reason on stderr.
  */
 int	appliance_compute(const struct install_answer *ans,
 	    const struct appliance_target *t, struct appliance *a);

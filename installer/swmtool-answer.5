@@ -124,12 +124,18 @@ The default is
 .Li scrotwmos .
 .It Ic timezone
 A zone under
-.Pa /usr/share/zoneinfo .
+.Pa /usr/share/zoneinfo ,
+such as
+.Li America/Chicago .
 Required.
 For
 .Li dom0 ,
-it is
-.Li UTC .
+one of the names in
+.Pa zone.tab
+or
+.Li UTC :
+the time zone each world starts with, its own to change on
+.Cm MOD+F12 .
 .It Ic repo
 Where the packages and the firmware come from: an http or https URL, or
 an absolute path.

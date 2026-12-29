@@ -1977,18 +1977,30 @@ share_blobs(struct prov_keys *k, const struct prov_install *in)
 }
 
 /*
- * The world's record for each world, the decoy too, all zeros: no setting
- * set.  Every world has one blob of one size, so its presence names no
- * world; F12 writes a world's in place, at its size.  0, or -1.
+ * The world's record for each world, the decoy too: the zone answered at
+ * install its one setting; all zeros with none.  Every world has one blob
+ * of one size, so its presence names no world; F12 writes a world's in
+ * place, at its size.  0, or -1.
  */
 static int
 place_blobs(struct prov_keys *k, const struct prov_install *in)
 {
-	static const uint8_t	 none[KEYS_PLACE_REC_LEN];
-	size_t			 w;
+	static struct keys_place_rec	 r;
+	static uint8_t			 rec[KEYS_PLACE_REC_LEN];
+	size_t				 w;
 
+	memset(&r, 0, sizeof(r));
+	if (in->zone != NULL && strlcpy(r.settings.zone, in->zone,
+	    sizeof(r.settings.zone)) >= sizeof(r.settings.zone)) {
+		warnx("time zone %s: name too long", in->zone);
+		return (-1);
+	}
+	if (keys_place_rec_build(&r, rec) != 0) {
+		warnx("time zone %s: no record of it", r.settings.zone);
+		return (-1);
+	}
 	for (w = 0; w < in->nworld; w++)
-		if (sblob_put(k, w, KEYS_BLOB_PLACE, none, sizeof(none)) != 0)
+		if (sblob_put(k, w, KEYS_BLOB_PLACE, rec, sizeof(rec)) != 0)
 			return (-1);
 	return (0);
 }
