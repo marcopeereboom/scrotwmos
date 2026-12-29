@@ -80,7 +80,7 @@ TESTS = $(B)/test_libswm $(B)/test_e2elib $(B)/test_safe_text $(B)/test_panel_ga
 	$(B)/test_guru_set \
 	$(B)/test_conflex $(B)/test_answer \
 	$(B)/test_plan \
-	$(B)/test_disk $(B)/test_execute $(B)/test_vm_conf $(B)/test_vm_nic $(B)/test_vm_addr $(B)/test_vm_top $(B)/test_vm_deps $(B)/test_vm_image_fedora $(B)/test_vm_build $(B)/test_vm_range $(B)/test_ct $(B)/test_vm_ns $(B)/test_vm_image_openbsd $(B)/test_keys $(B)/test_keys_layout $(B)/test_keys_place $(B)/test_firmware \
+	$(B)/test_disk $(B)/test_execute $(B)/test_vm_conf $(B)/test_vm_nic $(B)/test_vm_addr $(B)/test_vm_top $(B)/test_vm_deps $(B)/test_vm_image_fedora $(B)/test_vm_build $(B)/test_vm_range $(B)/test_ct $(B)/test_vm_ns $(B)/test_vm_image_openbsd $(B)/test_keys $(B)/test_keys_layout $(B)/test_keys_place $(B)/test_zone $(B)/test_firmware \
 	$(B)/test_media_done $(B)/test_tpm2
 BUS_TESTS = $(B)/test_bus_msg $(B)/test_bus_conn $(B)/test_bus_chan
 SESSION_TESTS = $(B)/test_session $(B)/test_dom0_paths $(B)/test_driver $(B)/test_helper_wire $(B)/test_seat $(B)/test_net_tap $(B)/test_net_nat $(B)/test_net_router $(B)/test_net_isolation $(B)/test_byol_ctr_net $(B)/test_net_dns $(B)/test_net_time $(B)/test_swap_part $(B)/test_swm_ntp $(B)/test_net_switch $(B)/test_net_trunk $(B)/test_mon_sync $(B)/test_mon_async $(B)/test_mon_gfx $(B)/test_dom0_floor $(B)/test_mon_gfxvm $(B)/test_mon_screen $(B)/test_job_record $(B)/test_mon_log $(B)/test_mon_netfw $(B)/test_net_wifi $(B)/test_mon_wifi $(B)/test_gpu_top $(B)/test_mon_points $(B)/test_mon_tm $(B)/test_qz $(B)/test_libtt $(B)/test_mon_place_wire $(B)/test_backup_place $(B)/test_backup_wire $(B)/test_points_root $(B)/test_libtt_root $(B)/test_net_dhcp $(B)/test_dmcrypt $(B)/test_monitor_keys $(B)/test_provision $(B)/test_appliance $(B)/test_appliance_release
@@ -487,6 +487,10 @@ $(B)/test_keys_layout: private CFLAGS += -D_GNU_SOURCE
 
 $(B)/test_keys_place: $(LIBKEYS)
 $(B)/test_keys_place: private CFLAGS += -D_GNU_SOURCE
+
+# The zones' table and the time told by it.
+$(B)/test_zone: $(LIBCOMPAT)
+$(B)/test_zone: private CFLAGS += -D_GNU_SOURCE
 
 $(B)/test_bus_msg: $(LIBBUS) $(LIBCOMPAT)
 $(B)/test_bus_chan: $(LIBBUS) $(LIBCOMPAT)
@@ -2483,6 +2487,7 @@ SUITES = test_tally \
 	test_agent_deps \
 	test_keys \
 	test_keys_place \
+	test_zone \
 	test_tpm2 \
 	test_firmware \
 	test_home_keys \
@@ -3115,6 +3120,12 @@ $(OK)/test_keys: $(B)/test_keys $(wildcard signify/*) | $(OK)
 $(OK)/test_keys_layout: $(B)/test_keys_layout | $(OK)
 	@echo "=== Running the password layouts' tests ==="
 	@$(B)/test_keys_layout
+	@echo ""
+	@touch $@
+
+$(OK)/test_zone: $(B)/test_zone | $(OK)
+	@echo "=== Running the time zones' tests ==="
+	@$(B)/test_zone
 	@echo ""
 	@touch $@
 
